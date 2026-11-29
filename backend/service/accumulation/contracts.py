@@ -27,6 +27,10 @@ class AccumulationLifecycle(StrEnum):
     STOPPED = "stopped"
 
 
+# A sale or teardown is blocked while base sits off-exchange beyond tolerance.
+OFF_EXCHANGE_CUSTODY_ACTIVE = "OFF_EXCHANGE_CUSTODY_ACTIVE"
+
+
 class AccumulationStateError(ValueError):
     """Persisted accumulation state is invalid and must block evaluation."""
 

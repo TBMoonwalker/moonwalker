@@ -71,6 +71,8 @@ export function useAccumulationPanel(symbol?: string) {
   const adjustmentNote = ref('')
   const ownershipConfirmation = ref('')
   const ownershipNote = ref('')
+  const custodyTolerance = ref('')
+  const custodyReconciliation = ref('')
   const { versions: strategies, cursor: strategyCursor, loading: strategyLoading,
     error: strategyError, load: loadStrategies } = useAccumulationStrategies(
       () => 'Compatible strategies could not be loaded. Refresh the strategy list before switching.',
@@ -230,6 +232,8 @@ export function useAccumulationPanel(symbol?: string) {
     draft.value = null
     quantity.value = ''
     csv.value = ''
+    custodyTolerance.value = ''
+    custodyReconciliation.value = ''
     targetVersion.value = null
     await refreshDetail()
     connectStream()
@@ -309,6 +313,16 @@ export function useAccumulationPanel(symbol?: string) {
       error.value = 'Select the interrupted command to retire.'
       return
     }
+    if (action === 'set_custody_tolerance' && (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(custodyTolerance.value.trim()) ||
+        !/[1-9]/.test(custodyTolerance.value.trim()) || custodyTolerance.value.trim().length > 128)) {
+      error.value = 'Enter a positive base-asset tolerance using decimal digits.'
+      return
+    }
+    if (action === 'reconcile_custody' && (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(custodyReconciliation.value.trim()) ||
+        custodyReconciliation.value.trim().length > 128)) {
+      error.value = 'Enter the exact off-exchange base quantity using decimal digits (zero is allowed).'
+      return
+    }
     const command: AccumulationCommand = {
       symbol: row.symbol, action, operation_id: createOrderOperationId(`acc-${action}`), expected_revision: row.revision,
     }
@@ -337,6 +351,8 @@ export function useAccumulationPanel(symbol?: string) {
       command.note = note
     }
     if (action === 'sell_partial') command.quantity = quantity.value.trim()
+    if (action === 'set_custody_tolerance') command.dust_tolerance = custodyTolerance.value.trim()
+    if (action === 'reconcile_custody') command.off_exchange_base = custodyReconciliation.value.trim()
     if (action === 'correct_import') command.csv_content = csv.value
     if (action === 'repair_order') command.placement_operation_id = repairTarget.value!
     if (action === 'acknowledge_settlement') command.previous_operation_id = row.settled_commands![0]!.operation_id
@@ -474,5 +490,5 @@ export function useAccumulationPanel(symbol?: string) {
     disposed = true
     suspend()
   })
-  return { confirmBlockedReason, pendingRequest, streamAvailable, streamStatus: stream.status, visible, available, rows, portfolio, next, selected, detail, loading, fresh, busy, error, notice, draft, uncertain, quantity, csv, adjustmentDirection, adjustmentQuantity, adjustmentCost, adjustmentNote, ownershipConfirmation, ownershipNote, actions, disabled, loadPage, selectSymbol, refreshDetail, prepare, submit, strategies, strategyCursor, targetVersion, repairTarget, retirementTarget, strategyError, strategyLoading, loadStrategies }
+  return { confirmBlockedReason, pendingRequest, streamAvailable, streamStatus: stream.status, visible, available, rows, portfolio, next, selected, detail, loading, fresh, busy, error, notice, draft, uncertain, quantity, csv, adjustmentDirection, adjustmentQuantity, adjustmentCost, adjustmentNote, ownershipConfirmation, ownershipNote, custodyTolerance, custodyReconciliation, actions, disabled, loadPage, selectSymbol, refreshDetail, prepare, submit, strategies, strategyCursor, targetVersion, repairTarget, retirementTarget, strategyError, strategyLoading, loadStrategies }
 }

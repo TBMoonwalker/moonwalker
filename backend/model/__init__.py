@@ -2,6 +2,7 @@
 
 from .accumulation import AccumulationActivation as AccumulationActivation
 from .accumulation import AccumulationAttempt as AccumulationAttempt
+from .accumulation import AccumulationCustody as AccumulationCustody
 from .accumulation import AccumulationFillCheckpoint as AccumulationFillCheckpoint
 from .accumulation import (
     AccumulationLifecycleOperation as AccumulationLifecycleOperation,
@@ -40,6 +41,7 @@ from .upnlhistory import UpnlHistory as UpnlHistory
 __all__ = [
     "AccumulationActivation",
     "AccumulationAttempt",
+    "AccumulationCustody",
     "AccumulationFillCheckpoint",
     "AccumulationLifecycleOperation",
     "AccumulationOpportunity",
@@ -76,6 +78,7 @@ if __name__ == "__main__":
     __models__ = [
         "AccumulationActivation",
         "AccumulationAttempt",
+        "AccumulationCustody",
         "AccumulationFillCheckpoint",
         "AccumulationLifecycleOperation",
         "AccumulationOpportunity",

@@ -407,3 +407,246 @@ No blocking findings remain. The 1 open minor finding(s) below are recorded for 
 
 > State explicitly that a mismatched aged-out reversal must always be surfaced for reconcile, or scope the 'ignore' branch of the 'Cross-check alerting' question to operator UI sales so it cannot apply to a venue-undetectable aged-out reversal; extend the regression test to assert the latch is not held silently when the cross-check would otherwise be ignored for an aged-out reversal.
 <!-- gstack:office-hours:concerns:end -->
+
+## Addendum (2026-11-26): pre-build status catch-up
+
+Written 2026-11-26, one month after approval, before implementation started.
+**RESOLVED** = closed with evidence; **DECIDED** = operator decision recorded during
+the 2026-11-26 gap review; **BUILD NOTE** = implementation obligation, not an open
+decision.
+
+### Status at catch-up
+
+- Implementation has **not started**: no `backend/service/accumulation/custody.py`,
+  no `AccumulationCustody` model in `main` (2026-11-26).
+- **No plan reference has gone stale.** Verified against current `main`:
+  `sales.py._claim_sale` (the single exit chokepoint), `lifecycle_mutation_coordinator`,
+  `run_sqlite_write_with_retry` (`service/database.py`),
+  `accumulation_input_notifications` (balance-change pub/sub),
+  `AccumulationReturnTotals`, `dust.py:archive_accumulation_dust`,
+  `ownership_declaration.py` — all present and unchanged.
+- The "model + migration" step is low-risk: new tables are auto-created by
+  `Tortoise.generate_schemas()` at startup; the repo has no separate migration tool.
+- The "Branch: feature/background-recovery-watcher" header records where this
+  document was generated; the implementation lands on a fresh feature branch.
+
+### Open-question dispositions (2026-11-26)
+
+1. **Bybit EU capability — RESOLVED.** The pinned `ccxt 4.5.93` reports
+   `fetchLedger`, `fetchWithdrawals`, `fetchDeposits` and `fetchTransfers` all
+   available on the `bybiteu` class, so the D8 disable branch does **not** trigger
+   for Bybit EU. The per-run capability probe (R1-8) still verifies live at runtime.
+2. **Key-scope proof (R1-1) — RESOLVED by decision.** CCXT has no unified
+   key-scope introspection, and neither Binance nor Bybit exposes an API-key
+   permissions-introspection endpoint. The guarantee is settled as
+   *by-construction test + operator attestation at enable time*; no best-effort
+   scope probe is added for the target venues.
+3. **Cross-check alerting — RESOLVED with the R3-1 remedy.** The *ignore* branch is
+   scoped to on-exchange events the operator can act on themselves (UI sales); a
+   venue-undetectable aged-out reversal is **always** surfaced for reconcile. What
+   remains is notification wording, a build detail.
+4. **`dust_tolerance` default — DECIDED (2026-11-26).** Derived from the venue fee
+   config at enable time (Gap 6 below).
+5. **Move finality / debounce window, and the aged-out edge — DECIDED (2026-11-26).**
+   The operator's chain is **BTC**. Default finality/debounce horizon: **60 minutes**
+   (6+ confirmations). This also bounds the re-check set (Gap 3). The aged-out
+   boundary remains the venue's queryable window, with the balance cross-check as
+   standing backstop.
+6. **`internal` sub-account transfers — DECIDED (2026-11-26).** Confirmed: recorded,
+   never latching. Sub-account transfers are not a "moved to wallet" intent; no
+   config flag.
+
+### Gap resolutions (2026-11-26)
+
+1. **Position-teardown paths — DECIDED: gate `ARCHIVE_DUST`.** Verified: only two
+   paths call `archive_accumulation_dust` — the operator `ARCHIVE_DUST` command
+   (`runtime.py:submit_command`) and `sales.py:_archive_remainder`, which runs only
+   after a sale settlement that already passed the `_claim_sale` latch (safe).
+   `ARCHIVE_DUST` is therefore rejected with `OFF_EXCHANGE_CUSTODY_ACTIVE` while
+   `off_exchange_base > dust_tolerance`, with a regression test asserting no
+   non-sale path can archive the position while custody is active. Repair/rebind/
+   restore flows do not tear positions down — no change.
+2. **Per-venue source selection — BUILD NOTE (revised).** Verified against pinned
+   `ccxt 4.5.93`: `binance.fetch_ledger` raises `NotSupported` for spot (contract
+   wallets only) while `exchange.has['fetchLedger']` is `True` — so the capability
+   probe must be **behavior-based** (tolerate `NotSupported`) or market-type-aware,
+   not a bare `has` check. Source selection is venue-explicit: Binance spot →
+   `fetch_withdrawals` (`sapi/v1/capital/withdraw/history`) + `fetch_deposits`
+   (`sapi/v1/capital/deposit/hisrec`), `startTime`/`endTime` ms cursor, dedupe by
+   `id`, withdrawal statuses `WITHDRAW_PENDING/PROCESSING/SUCCESS/FAILED`, deposit
+   statuses `emitted/confirming/confirmed/failed`, window ~1 year; Bybit/Bybit EU →
+   `fetch_ledger` (v5 transaction log, `startTime` + `cursor`, 50/page; `bybiteu`
+   subclasses `bybit` — same path). Each venue's status vocabulary is normalized to
+   `pending/final/failed`. **The Bybit v5 history window length must be pinned at
+   build time** — a shorter window shortens the aged-out horizon on Bybit.
+3. **Re-check set and cadence — DECIDED: age-bounded, slower cadence.** The detector
+   re-checks only moves younger than the finality horizon (60 min for the BTC
+   default), not the full in-window history, and on a slower cadence than the
+   new-event poll (e.g. 15–30 min); older moves are trusted as final.
+4. **Dry-run mode — DECIDED: no-op.** While `dry_run` is on, the detector does not
+   poll, create rows, latch, or notify; the status surface shows "custody detection
+   disabled (dry run)". Custody is a statement about real coins, not simulated
+   positions.
+5. **Revert notification — DECIDED: distinct template.** A third notification
+   template, separate from detect and deposit-return: "move <txid>
+   reverted/cancelled — custody released".
+6. **`dust_tolerance` — DECIDED: venue fee config.** Default =
+   `max(withdrawal fee for the base, tiny epsilon)`, fetched read-only at enable
+   time (Binance: `fetch_deposit_withdraw_fees`; max across networks), cached on the
+   custody row, operator-overridable per activation. A venue without fee config
+   falls back to the fixed epsilon default, noted in the status surface.
+7. **Base with no active accumulation — DECIDED: log-only.** A move of a base with
+   no active accumulation writes no row, sets no latch, sends no notification;
+   documented as expected behavior, not a missed edge.
+
+### Follow-up (2026-11-26): Bybit funding wallet vs trading wallet
+
+The operator noted that Bybit differentiates a **funding wallet** from a **trading
+wallet** (unified account structure). The existing rule "internal/sub-account moves
+are recorded but never latch" covers the intent, but the investigation surfaced two
+required revisions, verified against pinned `ccxt 4.5.93`:
+
+1. **Type-first classification is mandatory.** CCXT's unified ledger `direction` is
+   **sign-based** (`'in' if amount >= 0 else 'out'`) — it does not look at the
+   transaction type. A funding→trading wallet transfer appears in Bybit's v5
+   transaction log as an **`out` + `in` entry pair** (different `wallet_id`s). If the
+   detector keyed on `direction` without classifying the type first, any internal
+   wallet transfer would be counted as a custody move. The normalized seam must
+   classify the type first (`withdraw | deposit | internal | other-ignored`) and only
+   then use `direction` for classified withdraw/deposit entries.
+2. **Bybit's primary source is the withdrawal/deposit *record* endpoints, not the
+   transaction log.** Bybit's v5 account transaction log entries carry **no status
+   field** (CCXT's `parse_ledger_entry` hardcodes `status: 'ok'`), so "re-check the
+   status of every previously-counted move" cannot run from `fetch_ledger` on
+   Bybit. Finality/failure/reversal data lives in `v5/asset/withdraw/query-record`
+   (`status` success/pending/withdraw-failed, `txID`, `withdrawId`, `withdrawFee`)
+   and `v5/asset/deposit/query-record` (`status`, `chainTxid`, `successAt`,
+   `confirmations`, `depositFee`). **The primary source is therefore
+   `fetch_withdrawals` + `fetch_deposits` on all three target venues** (Binance spot
+   already was); the "prefer `fetch_ledger`" ordering is retired. On Bybit the v5
+   transaction log serves as a cross-check and the internal-transfer classifier only.
+   This unifies the design across venues.
+3. **Balance cross-check scope — BUILD NOTE.** The cross-check must compare the
+   off-exchange total against the **total base-asset balance across the unified
+   account** (funding + trading wallets combined), not a wallet-scoped free balance;
+   otherwise an ordinary funding→trading transfer raises a false cross-check
+   mismatch.
+4. **Bonus for Gap 6.** Bybit's withdrawal records carry a per-record
+   `withdrawFee`, so the fee-derived `dust_tolerance` works on Bybit as well, not
+   only Binance.
+5. **Build-time pin.** The exact `type` strings Bybit's v5 transaction log uses for
+   funding↔trading wallet transfers must be pinned at build time and mapped to
+   `internal` (never counted, never latched).
+
+### Follow-up (2026-11-29): Binance wallet-structure verification
+
+The operator asked whether Binance has an analog of Bybit's funding/trading wallet
+split. Verified against pinned `ccxt 4.5.93`:
+
+1. **No wallet split — the operator's assessment is correct.** Binance spot has a
+   single account balance; there is no funding/trading wallet layering within the
+   spot account, so no Bybit-style wallet split exists on Binance.
+2. **The data-level analog exists regardless.** Internal transfers (spot↔futures,
+   main↔sub-account) **do appear** in `sapi/v1/capital/withdraw/history` and
+   `sapi/v1/capital/deposit/hisrec` — with raw `transferType: 1` and a `txId` of the
+   form "Internal transfer <id>". CCXT strips the "Internal transfer" prefix from the
+   `txid`, but the semantic marker survives in the unified entry as
+   `internal: True/False` (derived from `transferType != 0`; the full raw payload
+   remains in `info`). Type-first classification therefore applies on Binance too:
+   an entry whose `internal` flag is true: recorded, never latched.
+3. **Status normalization must come from the raw payload — hard rule.** CCXT's
+   unified `status` for Binance is incomplete and, for several numeric codes, does
+   not match Binance's documented semantics (e.g. deposit `1`/"confirming" maps to
+   `ok`; withdrawal `4`/"canceled" maps to `pending`; several codes pass through
+   unmapped). Those are exactly the premature-final / never-reverts failure classes
+   this design exists to prevent. The normalized seam therefore maps status **from
+   the raw `info.status` numeric vocabulary against a pinned per-venue table**
+   (verified by unit test); CCXT's unified `status` is treated as untrusted on all
+   venues.
+
+### Follow-up (2026-11-29): custody transfer fees in the P&L
+
+The operator asked whether withdrawal/deposit fees are accounted for so that token
+amounts and net P&L are computed correctly afterwards. Verified against the existing
+P&L machinery:
+
+1. **Token amounts — already correct.** The withdrawal record reports `amount`
+   (what arrives off-exchange) and `withdrawFee` separately; the exchange debits
+   `amount + fee`. `off_exchange_base` is incremented by `amount`. The fee delta is
+   absorbed by `dust_tolerance`; a deposit-side short-credit residual is handled by
+   the dedicated clearing rule (retained in the ledger, running total reset to 0).
+2. **Net P&L — gap found, closed by decision.** The existing machinery already treats
+   *execution* fees as an explicit first-class cost (per-order `fees_json`, the
+   `fees_complete` gate, explicit deduction in `performance.py`). Custody transfer
+   fees were not part of it: they are preserved in the audit ledger, but at close
+   they would surface only as a dust write-off (lost principal) instead of a custody
+   cost. **DECIDED (2026-11-29): explicit tracking, mirroring the trading-fee
+   treatment:**
+   - When a move finalizes, its `withdrawFee`/`depositFee` is accumulated into
+     `custody_fee_base` on the `AccumulationCustody` row (per-move values stay in
+     the ledger entries).
+   - While custody is active, the status surface shows "N base in wallet ·
+     M base paid in transfer fees".
+   - At close, `custody_fee_base` is deducted as an **explicit cost line** in the
+     position's realized P&L alongside the existing execution-fee deduction.
+     uPNL/valuation remain unchanged during the custody cycle (the move changes
+     nothing; the fee is a realized cost, recognized at close).
+3. **`dust_tolerance` sizing correction — DECIDED.** `dust_tolerance =
+   max(withdrawal fee, deposit fee, tiny epsilon)` — sized to *both* fee types, not
+   the withdrawal fee alone: a deposit-fee residual larger than the tolerance would
+   fall outside the clearing rule's band and hang the latch.
+4. **Stated premise.** The fee is debited from the *account* balance, not the
+   position itself; if the operator holds extra base beyond the position, the fee
+   debit may not literally come from position coins. Attributing it to the position
+   is still the economically correct call (it was incurred to move the position's
+   coins) and matches the attribution logic already used for execution fees.
+
+
+### Follow-up (2026-11-29): operator surface and commit points
+
+The detection, latch, ledger and cross-check machinery is implemented (see the
+`feature/accumulation-custody` commit). This section records the operator-surface
+decisions that close the loop between the detector and the person who actually
+moves the coins.
+
+1. **Single source of truth: the persisted row.** The dashboard projection is
+   database-only and reads the `AccumulationCustody` row directly; the runtime's
+   in-memory custody status surface was removed. The `publish_status` fingerprint
+   now includes the custody rows, so a latch flip or cross-check change reaches
+   every connected dashboard client without a trading-status change.
+2. **Cross-check persistence.** `last_cross_check` / `last_cross_check_ms` live on
+   the row. The alert dedupe keys off the persisted kind, so a process restart
+   does not re-alert a mismatch the operator has already been told about, and the
+   dashboard shows the standing mismatch without a live poll. Reconciliation (or
+   a venue deposit that makes the ledger match the balance) clears it; the next
+   15-minute check re-detects any real mismatch.
+3. **`reconcile_custody` — the operator commit.** The command takes the exact
+   declared off-exchange base (any nonnegative canonical decimal) and appends one
+   reconciliation entry to the ledger: counted immediately, never subject to the
+   finality debounce or the venue window, fee zero. The latch follows the
+   declared total at once, the persisted cross-check is cleared, and the next
+   cross-check re-detects reality. Audit op `reconcile_custody` / reason
+   `custody_reconciled`; notification `accumulation.custody.reconciled`. This is
+   what makes the aged-out reversal (R2-1) resolvable: the operator declares the
+   truth, the bot's ledger follows, the sell leg unstrands.
+4. **`set_custody_tolerance` — the operator override.** Replaces the derived
+   venue-fee tolerance; `dust_tolerance_source` records `derived` vs `operator`.
+   The latch follows the new threshold immediately (it was always threshold-
+   keyed, never state-keyed). A scope/venue row reset re-derives the tolerance —
+   a credential change carries no tolerance across, mirroring the no-evidence-
+   carried rule.
+5. **Command placement.** Both actions go through the standard lifecycle command
+   path (idle states only, revisioned, journaled, retry-identity stable): the
+   blocked close rolls back to an idle state before the operator reconciles, so
+   the idle-state guard is exactly right. `lifecycle.py` keeps no import of
+   `custody.py` (the import cycle through the exchange adapter); the ledger
+   helpers it needs are the six-line mirror of the detector's parser, and the
+   `reconciliation` entry format is the ledger contract shared by both sides.
+6. **UI.** The trade panel shows a warning banner while latched ("N base
+   off-exchange … M base paid in transfer fees; the sell leg is blocked") and a
+   second one for a standing cross-check mismatch. Two review-then-confirm
+   controls follow the existing command pattern: *Custody reconciliation*
+   (offered while latched or while a mismatch is standing) and *Custody
+   tolerance* (offered whenever detection has initialized). Declared and
+   committed values are shown in the review step; nothing is sent without the
+   explicit confirm.

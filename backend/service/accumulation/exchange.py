@@ -29,6 +29,12 @@ from service.accumulation.lifecycle import (
     AccumulationReadiness,
     AccumulationValidationRequest,
 )
+from service.accumulation.movements import (
+    MOVEMENT_IN,
+    MOVEMENT_OUT,
+    AccountMovement,
+    normalize_movements,
+)
 from service.accumulation.portfolio import (
     AccumulationAdmissionInputs,
     AccumulationOffer,
@@ -266,6 +272,142 @@ class AccumulationExchangeAdapter:
                         continue
             await self.account_scope(config)
             return result
+
+    async def account_movements(
+        self,
+        config: dict[str, Any],
+        symbol: str,
+        since_ms: int,
+        *,
+        limit: int = 50,
+    ) -> list[AccountMovement]:
+        """Bounded read-only withdrawal/deposit history for the base asset.
+
+        Read-only by construction: this path calls only ``fetch_withdrawals``
+        and ``fetch_deposits``. No capital-mutating method is reachable from
+        it, and a regression test asserts the invariant across the custody
+        modules.
+        """
+        async with self._read_lock, asyncio.timeout(30):
+            client = await self._client(config, symbol)
+            has = getattr(client, "has", {})
+            if not has.get("fetchWithdrawals") or not has.get("fetchDeposits"):
+                raise AccumulationStateError(
+                    "The venue does not expose account movement history."
+                )
+            base = symbol.split("/")[0]
+            withdrawals = await client.fetch_withdrawals(
+                base, since=since_ms, limit=limit
+            )
+            deposits = await client.fetch_deposits(base, since=since_ms, limit=limit)
+            tagged = [(entry, MOVEMENT_OUT) for entry in (withdrawals or [])] + [
+                (entry, MOVEMENT_IN) for entry in (deposits or [])
+            ]
+            return normalize_movements(str(client.id), tagged)
+
+    async def movement_capability(self, config: dict[str, Any], symbol: str) -> bool:
+        """Behavior probe that the venue answers withdrawal history.
+
+        Returns False only for a capability refusal (a missing method or a
+        NotSupported answer, which can occur even while the capability table
+        says available); transport or authentication errors propagate so the
+        detector backs off and alerts instead of silently degrading.
+        """
+        async with self._read_lock, asyncio.timeout(30):
+            client = await self._client(config, symbol)
+            has = getattr(client, "has", {})
+            if not has.get("fetchWithdrawals") or not has.get("fetchDeposits"):
+                return False
+            try:
+                await client.fetch_withdrawals(symbol.split("/")[0], limit=1)
+            except ccxt.NotSupported:
+                return False
+            return True
+
+    async def custody_balance(
+        self, config: dict[str, Any], symbol: str
+    ) -> tuple[str, str, str]:
+        """Read free/used base and the amount quantum for the custody cross-check."""
+        async with self._read_lock, asyncio.timeout(10):
+            client = await self._client(config, symbol)
+            started = self.clock_ms()
+            balance = await client.fetch_balance()
+            if not isinstance(balance, dict) or not isinstance(
+                balance.get("free"), dict
+            ):
+                raise AccumulationStateError("Fresh wallet evidence is unavailable.")
+            balance = await self._reconcile_spot_wallet(client, symbol, balance)
+            _balance_observed_at(
+                client, balance, started_ms=started, now_ms=self.clock_ms()
+            )
+            base = symbol.split("/")[0]
+
+            def base_amount(value: Any) -> str:
+                # The cross-check is a surfacing backstop, not a strict gate:
+                # a venue that omits an asset reports no base there.
+                if value is None:
+                    return "0"
+                try:
+                    return decimal_evidence(value)
+                except AccumulationStateError:
+                    return "0"
+
+            free = base_amount(balance["free"].get(base))
+            used = base_amount((balance.get("used") or {}).get(base))
+            market = client.markets.get(symbol) or {}
+            raw = (market.get("precision") or {}).get("amount")
+            quantum = "0"
+            if raw is not None:
+                try:
+                    quantum = canonical_decimal(str(raw), positive=True)
+                except AccumulationStateError:
+                    quantum = "0"
+            return free, used, quantum
+
+    async def custody_fee_default(
+        self, config: dict[str, Any], symbol: str
+    ) -> str | None:
+        """Read-only max venue withdrawal/deposit fee for the base asset.
+
+        The dust tolerance default derives from this at enable time; a venue
+        without a published fee config answers None so the caller falls back
+        to fee evidence, then the fixed epsilon.
+        """
+        async with self._read_lock, asyncio.timeout(10):
+            client = await self._client(config, symbol)
+            if not getattr(client, "has", {}).get("fetchDepositWithdrawFees"):
+                return None
+            try:
+                fees = await client.fetch_deposit_withdraw_fees([symbol.split("/")[0]])
+            except ccxt.BaseError:
+                return None
+            base = symbol.split("/")[0]
+            entry = (fees or {}).get(base) if isinstance(fees, dict) else None
+            if not isinstance(entry, dict):
+                return None
+            values: list[str] = []
+
+            def collect(node: Any) -> None:
+                if not isinstance(node, dict):
+                    return
+                fee = node.get("fee")
+                if fee is not None:
+                    try:
+                        values.append(decimal_evidence(fee))
+                    except AccumulationStateError:
+                        pass
+
+            collect(entry.get("withdraw"))
+            collect(entry.get("deposit"))
+            networks = entry.get("networks")
+            if isinstance(networks, dict):
+                for network in networks.values():
+                    if isinstance(network, dict):
+                        collect(network.get("withdraw"))
+                        collect(network.get("deposit"))
+            if not values:
+                return None
+            return str(max(Decimal(value) for value in values))
 
     def config(self) -> dict[str, Any]:
         """Read and validate server configuration before taking an account action."""

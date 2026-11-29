@@ -12,7 +12,7 @@ const panel = props.context ?? useAccumulationPanel(requestedSymbol.value)
 watch(requestedSymbol, symbol => {
   if (symbol && symbol !== panel.selected.value) void panel.selectSymbol(symbol)
 })
-const { visible, available, rows, selected, detail, loading, fresh, busy, error, notice, draft, uncertain, csv, actions, disabled } = panel
+const { visible, available, rows, selected, detail, loading, fresh, busy, error, notice, draft, uncertain, csv, actions, disabled, custodyTolerance, custodyReconciliation } = panel
 
 const fieldId = (name: string) => `${selected.value ?? 'accumulation'}-${name}`
 const quote = computed(() => detail.value?.symbol.split('/')[1] ?? '')
@@ -95,6 +95,12 @@ watch([() => props.intent?.id, fresh], async () => {
       <n-alert v-if="detail.state === 'closing'" type="warning">
         Closing blocks new buys. Any remaining quantity stays recorded, including dust below the exchange minimum. Retry a sellable remainder, or explicitly archive unsellable dust. Unsettled orders must reconcile first.
       </n-alert>
+      <n-alert v-if="detail.custody?.latched" type="warning" role="alert">
+        {{ detail.custody.off_exchange_base ?? 'Unknown' }} {{ base }} sits off-exchange beyond the {{ detail.custody.dust_tolerance ?? 'unknown' }} {{ base }} tolerance{{ detail.custody.custody_fee_base && detail.custody.custody_fee_base !== '0' ? ` · ${detail.custody.custody_fee_base} ${base} paid in transfer fees` : '' }}. The sell leg is blocked: close, sell part and dust archival are rejected until the coins return to the exchange, or the off-exchange total is reconciled or the tolerance raised.
+      </n-alert>
+      <n-alert v-if="detail.custody && !detail.custody.latched && detail.custody.cross_check" type="warning" role="alert">
+        Custody cross-check: the exchange balance no longer matches the custody ledger ({{ detail.custody.cross_check === 'venue_surplus' ? 'more base on the exchange than the ledger expects' : 'less base on the exchange than the ledger expects' }}). Reconcile the off-exchange total so the recorded number matches reality before closing.
+      </n-alert>
       <n-alert v-if="draft" type="warning" role="region" aria-label="Review trade action">
         <h4 ref="reviewHeading" tabindex="-1">Review {{ accumulationActionLabels[draft.action].toLowerCase() }} · {{ draft.symbol }}</h4>
         <p>{{ accumulationActionCopy(draft.action, draft.symbol) }}</p>
@@ -105,6 +111,8 @@ watch([() => props.intent?.id, fresh], async () => {
           <p>Reason: {{ draft.note }}</p>
         </template>
         <p v-if="draft.action === 'declare_ownership'">Ownership declared for <strong>{{ draft.confirmation }}</strong>: {{ draft.note }}</p>
+        <p v-if="draft.action === 'reconcile_custody'">Declare <strong>{{ draft.off_exchange_base }}</strong> {{ base }} off-exchange (current ledger: <strong>{{ detail.custody?.off_exchange_base ?? 'unknown' }}</strong>). The sell latch follows the declared total immediately.</p>
+        <p v-if="draft.action === 'set_custody_tolerance'">Set the tolerance to <strong>{{ draft.dust_tolerance }}</strong> {{ base }} (current: <strong>{{ detail.custody?.dust_tolerance ?? 'unknown' }}</strong> {{ base }}{{ detail.custody?.dust_tolerance_source === 'operator' ? ', operator-set' : ', derived from the venue fee' }}).</p>
         <p v-if="reviewedRepair">Selected order: {{ reviewedRepair.label }}</p>
         <p v-if="draft.action === 'retire_command' && reviewedRetirement">Selected command: {{ reviewedRetirement.label }}</p>
         <pre v-if="draft.csv_content" class="accumulation-csv-review">{{ draft.csv_content }}</pre>
@@ -154,6 +162,20 @@ watch([() => props.intent?.id, fresh], async () => {
         </template>
         <label :for="fieldId('accumulation-adjustment-note')">Correction reason</label>
         <n-input v-model:value="panel.adjustmentNote.value" :disabled="disabled" :input-props="{ id: fieldId('accumulation-adjustment-note'), maxlength: 500 }" placeholder="Why this inventory declaration needs correction" />
+      </details>
+      <details v-if="actions.includes('reconcile_custody')" class="accumulation-input">
+        <summary>Custody reconciliation</summary>
+        <p>Declare the exact {{ base }} quantity held off-exchange, for example in a hardware wallet. The statement commits to the custody ledger as a reconciliation entry; the sell latch follows the declared total, and the next balance cross-check re-detects any real mismatch. No coins are moved.</p>
+        <label :for="fieldId('custody-reconciliation')">Off-exchange quantity · {{ base }}</label>
+        <n-input v-model:value="custodyReconciliation" :disabled="disabled" :input-props="{ id: fieldId('custody-reconciliation'), inputmode: 'decimal' }" placeholder="Exact off-exchange quantity (0 to release the latch)" />
+        <n-button :disabled="disabled || !custodyReconciliation" @click="prepare('reconcile_custody', $event)">Review custody reconciliation</n-button>
+      </details>
+      <details v-if="actions.includes('set_custody_tolerance')" class="accumulation-input">
+        <summary>Custody tolerance</summary>
+        <p>The residual threshold under which off-exchange quantities stop blocking the sell leg. {{ detail.custody?.dust_tolerance_source === 'operator' ? 'An operator value is in effect.' : 'The venue-fee value was derived automatically.' }} A credential change re-derives it.</p>
+        <label :for="fieldId('custody-tolerance')">Tolerance · {{ base }}</label>
+        <n-input v-model:value="custodyTolerance" :disabled="disabled" :input-props="{ id: fieldId('custody-tolerance'), inputmode: 'decimal' }" placeholder="New tolerance in base units" />
+        <n-button :disabled="disabled || !custodyTolerance" @click="prepare('set_custody_tolerance', $event)">Review custody tolerance</n-button>
       </details>
       <div v-if="actions.includes('repair_order')" class="accumulation-input">
         <label :for="fieldId('accumulation-repair-order')">Quarantined order</label>

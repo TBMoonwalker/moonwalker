@@ -18,6 +18,8 @@ export const accumulationActionLabels: Record<AccumulationAction, string> = {
   restore_inventory: 'Restore recorded inventory link',
   acknowledge_settlement: 'Acknowledge recorded sale settlement',
   declare_ownership: 'Declare ownership under changed credentials',
+  reconcile_custody: 'Reconcile custody ledger',
+  set_custody_tolerance: 'Set custody tolerance',
 }
 
 export function accumulationActions(row: AccumulationDetail): AccumulationAction[] {
@@ -77,6 +79,10 @@ function regularActions(row: AccumulationDetail): AccumulationAction[] {
     if (row.state !== 'blocked') actions.push('sell_partial')
     actions.push('close')
   }
+  if (row.custody) {
+    if (row.custody.latched || row.custody.cross_check !== null) actions.push('reconcile_custody')
+    actions.push('set_custody_tolerance')
+  }
   return actions
 }
 
@@ -100,6 +106,8 @@ export function accumulationActionCopy(action: AccumulationAction, symbol: strin
   acknowledge_settlement: 'Acknowledge a sale whose terminal fill and complete fees are already recorded. This updates only the interrupted command. It does not look up, place or cancel an order. Remaining coins stay in Closing after a full-close request and require an explicit retry. Buying remains paused.',
     declare_ownership: 'Explicitly declare that the recorded coins belong to you in the newly configured account. Fresh free wallet balance must cover the recorded quantity. This is an operator declaration, not proof of the original account. Buying remains paused, inventory and purchase guards are retained, and return history becomes unverified. No exchange order is submitted.',
     adjust_inventory: 'Record an inventory declaration after checking fresh free wallet balance. Add only the stated coins, or remove part using proportional remaining cost. No coins are traded, transferred or automatically adopted. Order history and purchase guards stay recorded; buying stays paused. Unknown acquisition cost stays unknown, and this correction is not an exchange fill.',
+    reconcile_custody: 'Declare the exact base quantity that is off-exchange in your wallet. This is an operator statement, committed to the custody ledger as a reconciliation entry: the sell latch follows the declared total immediately, and the next balance cross-check re-detects any real mismatch. No coins are moved and no order is placed.',
+    set_custody_tolerance: 'Set the residual threshold under which off-exchange quantities no longer block the sell leg. The derived venue-fee default applies until you override it; the change takes effect immediately and a credential change re-derives it. No coins are moved and no order is placed.',
   }
   return `${symbol}: ${copy[action]}`
 }

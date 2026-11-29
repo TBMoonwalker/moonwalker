@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import ccxt.async_support as ccxt
@@ -20,7 +21,11 @@ from service.accumulation.commands import (
     AccumulationCommand,
     AccumulationCommandResult,
 )
-from service.accumulation.contracts import AccumulationStateError
+from service.accumulation.contracts import (
+    OFF_EXCHANGE_CUSTODY_ACTIVE,
+    AccumulationStateError,
+)
+from service.accumulation.custody import AccumulationCustodyDetector
 from service.accumulation.entry import AccumulationEntryService
 from service.accumulation.evaluation import AccumulationDecision, evaluate_accumulation
 from service.accumulation.exchange import (
@@ -104,6 +109,7 @@ class AccumulationRuntime:
         self._failures: dict[tuple[str, str], tuple[str, str]] = {}
         self._status_fingerprint: str | None = None
         self.entry = AccumulationEntryService(adapter, self.notify)
+        self.custody = AccumulationCustodyDetector(adapter)
 
     def _failed(self, symbol: str, stage: str, wait: str, exc: Exception) -> None:
         """Log a controlled failure once; name our own invariant, never exchange.
@@ -173,13 +179,103 @@ class AccumulationRuntime:
             await load_accumulation_strategy_version(command.target_version_id)
         scope = await self.adapter.account_scope(self.adapter.config())
         if command.action == AccumulationAction.ARCHIVE_DUST:
-            from service.accumulation.dust import archive_accumulation_dust
-
-            result = await archive_accumulation_dust(payload, self.adapter)
+            result = await self._archive_dust_gated(payload, scope)
         else:
             result = await self.lifecycle.submit(payload, account_scope=scope)
         self.notify(normalize_order_symbol(payload["symbol"]))
         return result
+
+    async def _archive_dust_gated(
+        self, payload: dict[str, Any], scope: str
+    ) -> AccumulationCommandResult:
+        """Gate the only non-sale teardown path on the custody latch (Gap 1).
+
+        A position whose base sits off-exchange beyond tolerance cannot be
+        archived out from under the latch; the command is rejected with the
+        custody reason and the operator re-issues after the coins return.
+        """
+        activation = await model.AccumulationActivation.get_or_none(
+            symbol=payload["symbol"]
+        )
+        if activation is not None:
+            custody = await model.AccumulationCustody.get_or_none(
+                activation_id=activation.id
+            )
+            if custody is not None and Decimal(custody.off_exchange_base) > Decimal(
+                custody.dust_tolerance
+            ):
+                command = AccumulationCommand.from_dict(payload)
+                prior = await model.AccumulationLifecycleOperation.get_or_none(
+                    operation_id=command.operation_id
+                )
+                if prior is not None:
+                    return AccumulationCommandResult.from_operation(prior)
+                await model.AccumulationLifecycleOperation.create(
+                    operation_id=command.operation_id,
+                    activation=activation,
+                    action="archive_dust",
+                    request_json=command.request_json(scope),
+                    status="rejected",
+                    previous_state=activation.state,
+                    previous_paused=activation.explicitly_paused,
+                    result_state=activation.state,
+                    result_revision=activation.revision,
+                    reason=OFF_EXCHANGE_CUSTODY_ACTIVE,
+                )
+                return AccumulationCommandResult(
+                    command.operation_id,
+                    str(activation.id),
+                    "rejected",
+                    activation.state,
+                    activation.revision,
+                    OFF_EXCHANGE_CUSTODY_ACTIVE,
+                )
+        from service.accumulation.dust import archive_accumulation_dust
+
+        return await archive_accumulation_dust(payload, self.adapter)
+
+    async def _observe_custody(
+        self, activation: model.AccumulationActivation, config: dict[str, Any]
+    ) -> None:
+        """Drive the custody detector without letting it mask trading status.
+
+        Dry run is a full no-op by design (custody is a statement about real
+        coins, not simulated positions); detection stops for activations with
+        no position and no enabled lifecycle. The persisted custody row is
+        the dashboard surface. A failed poll never overwrites the trading
+        wait reason; it is logged and stays out of the trading status.
+        """
+        if config.get("dry_run", True) is True:
+            return
+        if activation.state != "enabled" and activation.holding_id is None:
+            return
+        try:
+            await self.custody.observe(activation, config)
+        except _EXPECTED_FAILURES as exc:
+            failure = ("WAIT_CUSTODY", type(exc).__name__)
+            marker = (activation.symbol, "custody")
+            if self._failures.get(marker) != failure:
+                detail = (
+                    str(exc)[:200] if isinstance(exc, AccumulationStateError) else ""
+                )
+                if detail:
+                    logging.warning(
+                        "Custody detection failure: symbol=%s stage=custody "
+                        "wait=WAIT_CUSTODY exception=%s (%s)",
+                        activation.symbol,
+                        failure[1],
+                        detail,
+                    )
+                else:
+                    logging.warning(
+                        "Custody detection failure: symbol=%s stage=custody "
+                        "wait=WAIT_CUSTODY exception=%s",
+                        activation.symbol,
+                        failure[1],
+                    )
+            self._failures[marker] = failure
+            return
+        self._failures.pop((activation.symbol, "custody"), None)
 
     def notify(self, symbol: str | None = None) -> None:
         """Coalesce changed candle, wallet, quote or lifecycle inputs on this loop."""
@@ -530,9 +626,21 @@ class AccumulationRuntime:
             .order_by("symbol")
             .values("id", "symbol", "revision")
         )
+        custody = await model.AccumulationCustody.all().values(
+            "activation_id",
+            "off_exchange_base",
+            "custody_fee_base",
+            "dust_tolerance",
+            "state",
+            "last_cross_check",
+            "last_cross_check_ms",
+            "latched_since_ms",
+            "updated_at",
+        )
         fingerprint = json.dumps(
             [
                 rows,
+                custody,
                 self.status,
                 self.wait_conditions,
                 self.current_account_scope if rows else None,
@@ -573,6 +681,7 @@ class AccumulationRuntime:
             rows = await model.AccumulationActivation.all().order_by("symbol")
             symbols = {row.symbol for row in rows}
             self._input_symbols = symbols
+            self.custody.prune(symbols)
             self._failures = {
                 key: value
                 for key, value in self._failures.items()
@@ -604,6 +713,7 @@ class AccumulationRuntime:
                     return
                 if recover and await self._recover_symbol(activation, config):
                     dirty.add(activation.symbol)
+                await self._observe_custody(activation, config)
                 if activation.state == "enabled" and not activation.explicitly_paused:
                     try:
                         version = await load_accumulation_strategy_version(

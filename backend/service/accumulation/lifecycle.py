@@ -26,10 +26,15 @@ from service.accumulation.commands import (
     validate_operation_id,
 )
 from service.accumulation.contracts import (
+    OFF_EXCHANGE_CUSTODY_ACTIVE,
     AccumulationLifecycle,
     AccumulationStateError,
     canonical_decimal,
     encode_observations,
+)
+from service.accumulation.custody_notifications import (
+    build_custody_payload,
+    notify_accumulation_custody,
 )
 from service.accumulation.imports import AccumulationImport
 from service.accumulation.inventory_evidence import inventory_restore_required
@@ -180,6 +185,153 @@ async def _require_sale_checkpoint(
         raise AccumulationConflictError(
             "Placement does not authorize this manual sale."
         )
+
+
+async def _custody_latched(
+    activation: model.AccumulationActivation, connection: BaseDBAsyncClient
+) -> bool:
+    """Whether the custody latch blocks this activation's exits right now.
+
+    The latch keys off the persisted threshold, never the presentation state;
+    a missing row (detection disabled, dry run, capability-less venue) never
+    blocks.
+    """
+    custody = await model.AccumulationCustody.get_or_none(
+        activation_id=activation.id
+    ).using_db(connection)
+    if custody is None:
+        return False
+    return Decimal(custody.off_exchange_base) > Decimal(custody.dust_tolerance)
+
+
+def _custody_ledger(row: model.AccumulationCustody) -> list[dict[str, Any]]:
+    """Parse the append-only ledger; corrupt evidence is dropped, never guessed.
+
+    Mirrors the detector's parser so command-side reconciliation stays import
+    cycle free (custody.py imports the exchange adapter, which imports here).
+    """
+    try:
+        value = json.loads(row.ledger_json or "[]")
+    except ValueError:
+        return []
+    if not isinstance(value, list):
+        return []
+    return [
+        entry for entry in value if isinstance(entry, dict) and "movement_id" in entry
+    ]
+
+
+def _custody_totals(entries: list[dict[str, Any]]) -> tuple[Decimal, Decimal]:
+    """(off-exchange total, fee total) exactly as the detector recomputes them."""
+    total = Decimal(0)
+    fee_total = Decimal(0)
+    for entry in entries:
+        if not entry.get("counted") or entry.get("internal"):
+            continue
+        fee_total += Decimal(entry.get("fee", "0"))
+        if not entry.get("cleared"):
+            amount = Decimal(entry["amount"])
+            total += amount if entry["direction"] == "out" else -amount
+    return total, fee_total
+
+
+def _custody_presentation_state(total: Decimal, tolerance: str) -> str:
+    """Threshold-only presentation state; the detector refines it next poll."""
+    if total > Decimal(tolerance):
+        return "active"
+    if total > 0:
+        return "dust_pending"
+    return "none"
+
+
+async def _apply_custody_command(
+    command: AccumulationCommand,
+    activation: model.AccumulationActivation,
+    connection: Any,
+) -> tuple[str, str | None]:
+    """Operator commits over the custody ledger: reconcile or re-tolerance.
+
+    The latch always keys off the persisted threshold, so both commands take
+    effect immediately without a detector poll. Only the persisted ledger is
+    mutated; no exchange call is made and no sale is authorized.
+    """
+    custody = await model.AccumulationCustody.get_or_none(
+        activation_id=activation.id
+    ).using_db(connection)
+    if custody is None:
+        raise AccumulationConflictError(
+            "Custody detection has not initialized for this activation."
+        )
+    base = activation.symbol.split("/")[0]
+    if command.action == AccumulationAction.SET_CUSTODY_TOLERANCE:
+        assert command.dust_tolerance is not None
+        custody.dust_tolerance = command.dust_tolerance
+        custody.dust_tolerance_source = "operator"
+        total, fee_total = _custody_totals(_custody_ledger(custody))
+        custody.off_exchange_base = canonical_decimal(str(max(total, Decimal(0))))
+        custody.custody_fee_base = canonical_decimal(str(fee_total))
+        custody.state = _custody_presentation_state(total, custody.dust_tolerance)
+        await custody.save(using_db=connection)
+        return "applied", "custody_tolerance_updated"
+
+    assert command.action == AccumulationAction.RECONCILE_CUSTODY
+    assert command.off_exchange_base is not None
+    declared = Decimal(command.off_exchange_base)
+    entries = _custody_ledger(custody)
+    total, fee_total = _custody_totals(entries)
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    delta = declared - total
+    if delta != 0:
+        # A reconciliation is operator authority: it counts immediately, never
+        # reverses through the venue window, and survives the poll cadence.
+        entries.append(
+            {
+                "movement_id": f"reconciliation-{command.operation_id}",
+                "txid": None,
+                "direction": "out" if delta > 0 else "in",
+                "amount": canonical_decimal(str(abs(delta))),
+                "fee": "0",
+                "internal": False,
+                "first_seen_ms": now_ms,
+                "observed_ms": now_ms,
+                "status": "final",
+                "final_since_ms": now_ms,
+                "counted": True,
+                "counted_ms": now_ms,
+                "reconciliation": True,
+            }
+        )
+    custody.ledger_json = json.dumps(entries, sort_keys=True, separators=(",", ":"))
+    custody.off_exchange_base = command.off_exchange_base
+    custody.custody_fee_base = canonical_decimal(str(fee_total))
+    custody.state = _custody_presentation_state(declared, custody.dust_tolerance)
+    # The declaration is the operator's reconciliation of the last mismatch;
+    # the next 15-minute cross-check re-detects any real one.
+    custody.last_cross_check = "none"
+    custody.last_cross_check_ms = 0
+    await custody.save(using_db=connection)
+    payload = build_custody_payload(
+        "reconciled",
+        symbol=activation.symbol,
+        base=base,
+        message=(
+            f"custody reconciled: {command.off_exchange_base} {base} "
+            f"off-exchange declared for {activation.symbol}."
+        ),
+        off_exchange_base=command.off_exchange_base,
+    )
+    await notify_accumulation_custody(payload, await _custody_config())
+    return "applied", "custody_reconciled"
+
+
+async def _custody_config() -> dict[str, Any]:
+    """Config snapshot for the reconciliation notification; never blocks it."""
+    try:
+        from service.config import Config
+
+        return (await Config.instance()).snapshot()
+    except Exception:  # noqa: BLE001 - notification config is best effort.
+        return {}
 
 
 class AccumulationLifecycleService:
@@ -576,6 +728,11 @@ class AccumulationLifecycleService:
                 raise AccumulationStateError("Target strategy version does not exist.")
             activation.state = "switching"
             return "pending", "settlement_and_validation_required"
+        if action in {
+            AccumulationAction.RECONCILE_CUSTODY,
+            AccumulationAction.SET_CUSTODY_TOLERANCE,
+        }:
+            return await _apply_custody_command(command, activation, connection)
         holding = await model.OpenTrades.get_or_none(id=activation.holding_id).using_db(
             connection
         )
@@ -607,12 +764,16 @@ class AccumulationLifecycleService:
             )
         if action in CLOSE_ACTIONS:
             canonical_decimal(holding.accumulation_net_quantity, positive=True)
+            if await _custody_latched(activation, connection):
+                return "rejected", OFF_EXCHANGE_CUSTODY_ACTIVE
             activation.state = "closing"
             return "pending", "settlement_and_manual_execution_required"
         if activation.state == "blocked":
             raise AccumulationConflictError(
                 "Repair blocked ownership before a partial sale."
             )
+        if await _custody_latched(activation, connection):
+            return "rejected", OFF_EXCHANGE_CUSTODY_ACTIVE
         quantity = Decimal(
             canonical_decimal(holding.accumulation_net_quantity, positive=True)
         )

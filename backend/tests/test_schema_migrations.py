@@ -703,7 +703,7 @@ async def test_prior_release_fixture_resumes_and_migrates_idempotently(
     assert all(status == MIGRATION_STATUS_APPLIED for _, status in ledger_rows)
     assert (FLOOR_CONFIG_MIGRATION_ROW,) not in config_rows
     assert accumulation_defaults == ("classic_dca", None, None, None)
-    assert len(accumulation_tables) == 9
+    assert len(accumulation_tables) == 10
     assert open_trade is not None
     assert open_trade[:3] == ("BTC/USDC", 1.0, 100.0)
     assert open_trade[3]
