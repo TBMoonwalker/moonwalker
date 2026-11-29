@@ -28,6 +28,8 @@ class AccumulationAction(StrEnum):
     SELL_PARTIAL = "sell_partial"
     SWITCH_STRATEGY = "switch_strategy"
     REACTIVATE = "reactivate"
+    RECONCILE_CUSTODY = "reconcile_custody"
+    SET_CUSTODY_TOLERANCE = "set_custody_tolerance"
 
 
 CLOSE_ACTIONS = frozenset({"close", "retry_close"})
@@ -57,6 +59,8 @@ class AccumulationCommand:
     target_version_id: int | None = None
     quantity: str | None = None
     previous_operation_id: str | None = None
+    off_exchange_base: str | None = None
+    dust_tolerance: str | None = None
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> AccumulationCommand:
@@ -78,6 +82,10 @@ class AccumulationCommand:
             in {AccumulationAction.RETRY_CLOSE, AccumulationAction.ARCHIVE_DUST}
             else {"target_version_id"}
             if action == AccumulationAction.SWITCH_STRATEGY
+            else {"off_exchange_base"}
+            if action == AccumulationAction.RECONCILE_CUSTODY
+            else {"dust_tolerance"}
+            if action == AccumulationAction.SET_CUSTODY_TOLERANCE
             else set()
         )
         if set(payload) != required | optional:
@@ -99,6 +107,16 @@ class AccumulationCommand:
             if action == AccumulationAction.SELL_PARTIAL
             else None
         )
+        declared = (
+            canonical_decimal(payload["off_exchange_base"])
+            if action == AccumulationAction.RECONCILE_CUSTODY
+            else None
+        )
+        tolerance = (
+            canonical_decimal(payload["dust_tolerance"], positive=True)
+            if action == AccumulationAction.SET_CUSTODY_TOLERANCE
+            else None
+        )
         if not isinstance(payload["symbol"], str):
             raise AccumulationStateError("Invalid symbol.")
         return cls(
@@ -112,6 +130,8 @@ class AccumulationCommand:
             if action
             in {AccumulationAction.RETRY_CLOSE, AccumulationAction.ARCHIVE_DUST}
             else None,
+            declared,
+            tolerance,
         )
 
     def request_json(self, account_scope: str) -> str:
@@ -120,6 +140,10 @@ class AccumulationCommand:
         if self.previous_operation_id is None:
             # Preserve retry identity for commands persisted before close retries.
             request.pop("previous_operation_id")
+        for field in ("off_exchange_base", "dust_tolerance"):
+            if request.get(field) is None:
+                # Preserve retry identity for commands persisted before custody.
+                request.pop(field)
         return json.dumps(
             {**request, "account_scope": account_scope},
             sort_keys=True,

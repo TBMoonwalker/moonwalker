@@ -18,7 +18,10 @@ import model
 import pytest
 import pytest_asyncio
 from service.accumulation.accounting import persist_accumulation_order
-from service.accumulation.commands import AccumulationCommandResult
+from service.accumulation.commands import (
+    AccumulationCommand,
+    AccumulationCommandResult,
+)
 from service.accumulation.contracts import (
     OFF_EXCHANGE_CUSTODY_ACTIVE,
     AccumulationStateError,
@@ -1299,3 +1302,335 @@ async def test_archive_dust_is_gated_while_custody_is_active(custody_db, monkeyp
     )
     assert released.status == "applied"
     assert archived.await_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Operator commands over the custody ledger: reconcile and re-tolerance
+# ---------------------------------------------------------------------------
+
+LEDGER_WITHDRAWAL = {
+    "amount": "1.5",
+    "counted": True,
+    "counted_ms": T0 + HORIZON,
+    "direction": "out",
+    "fee": "0.0003",
+    "final_since_ms": T0,
+    "first_seen_ms": T0,
+    "internal": False,
+    "movement_id": "m1",
+    "observed_ms": T0 - 10 * MINUTE,
+    "status": "final",
+    "txid": "chain-tx-1",
+}
+
+
+async def _latched_custody_with_ledger(activation, cross_check="none"):
+    return await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope="account-1",
+        off_exchange_base="1.5",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        state="active",
+        ledger_json=json.dumps([LEDGER_WITHDRAWAL], sort_keys=True),
+        last_cross_check=cross_check,
+        last_cross_check_ms=T0 if cross_check != "none" else 0,
+    )
+
+
+def _spy_command_notifications(monkeypatch):
+    notify = AsyncMock()
+    monkeypatch.setattr(
+        "service.accumulation.lifecycle.notify_accumulation_custody", notify
+    )
+    monkeypatch.setattr(
+        "service.accumulation.lifecycle._custody_config",
+        AsyncMock(return_value={}),
+    )
+    return notify
+
+
+@pytest.mark.asyncio
+async def test_reconcile_declares_the_off_exchange_total(custody_db, monkeypatch):
+    """The operator's declaration commits into the ledger and releases the latch."""
+    notify = _spy_command_notifications(monkeypatch)
+    activation = await _activation(holding_quantity="10")
+    await _latched_custody_with_ledger(activation, cross_check="venue_surplus")
+    service = AccumulationLifecycleService(None)
+
+    payload = {
+        "symbol": "BTC/USDC",
+        "action": "reconcile_custody",
+        "operation_id": "rc-1",
+        "expected_revision": activation.revision,
+        "off_exchange_base": "0",
+    }
+    result = await service.submit(payload, account_scope="account-1")
+    assert result.status == "applied"
+    assert result.reason == "custody_reconciled"
+
+    row = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert row.off_exchange_base == "0"
+    assert row.state == "none"
+    assert row.last_cross_check == "none"
+    assert row.last_cross_check_ms == 0
+    # The fee stays recorded until the close recognizes it.
+    assert row.custody_fee_base == "0.0003"
+    ledger = json.loads(row.ledger_json)
+    assert len(ledger) == 2
+    reconciliation = ledger[1]
+    assert reconciliation["movement_id"] == "reconciliation-rc-1"
+    assert reconciliation["direction"] == "in"
+    assert reconciliation["amount"] == "1.5"
+    assert reconciliation["counted"] is True
+    assert reconciliation["reconciliation"] is True
+
+    operation = await model.AccumulationLifecycleOperation.get(operation_id="rc-1")
+    assert operation.status == "applied"
+    assert operation.reason == "custody_reconciled"
+    assert [call.args[0]["kind"] for call in notify.await_args_list] == ["reconciled"]
+
+    # The reconciled total is below tolerance: the re-issued close proceeds.
+    await activation.refresh_from_db()
+    close_payload = {
+        "symbol": "BTC/USDC",
+        "action": "close",
+        "operation_id": "close-1",
+        "expected_revision": activation.revision,
+    }
+    result = await service.submit(close_payload, account_scope="account-1")
+    assert result.status == "pending"
+    await activation.refresh_from_db()
+    assert activation.state == "closing"
+
+
+@pytest.mark.asyncio
+async def test_reconcile_declarating_more_base_stays_latched(custody_db, monkeypatch):
+    _spy_command_notifications(monkeypatch)
+    activation = await _activation(holding_quantity="10")
+    await _latched_custody_with_ledger(activation)
+    service = AccumulationLifecycleService(None)
+    payload = {
+        "symbol": "BTC/USDC",
+        "action": "reconcile_custody",
+        "operation_id": "rc-2",
+        "expected_revision": activation.revision,
+        "off_exchange_base": "4",
+    }
+    result = await service.submit(payload, account_scope="account-1")
+    assert result.status == "applied"
+    row = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert row.off_exchange_base == "4"
+    assert row.state == "active"
+    await activation.refresh_from_db()
+    close_payload = {
+        "symbol": "BTC/USDC",
+        "action": "close",
+        "operation_id": "close-2",
+        "expected_revision": activation.revision,
+    }
+    result = await service.submit(close_payload, account_scope="account-1")
+    assert result.status == "rejected"
+    assert result.reason == OFF_EXCHANGE_CUSTODY_ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_reconcile_requires_an_initialized_custody_row(custody_db):
+    activation = await _activation()
+    service = AccumulationLifecycleService(None)
+    payload = {
+        "symbol": "BTC/USDC",
+        "action": "reconcile_custody",
+        "operation_id": "rc-3",
+        "expected_revision": activation.revision,
+        "off_exchange_base": "0",
+    }
+    with pytest.raises(AccumulationStateError):
+        await service.submit(payload, account_scope="account-1")
+    assert (
+        await model.AccumulationLifecycleOperation.filter(operation_id="rc-3").count()
+        == 0
+    )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_validates_the_declared_quantity(custody_db):
+    for value in ("-0.5", "1e308", "not-a-number", ""):
+        payload = {
+            "symbol": "BTC/USDC",
+            "action": "reconcile_custody",
+            "operation_id": "rc-4",
+            "expected_revision": 0,
+            "off_exchange_base": value,
+        }
+        with pytest.raises(AccumulationStateError):
+            AccumulationCommand.from_dict(payload)
+
+
+@pytest.mark.asyncio
+async def test_set_custody_tolerance_releases_the_latch(custody_db):
+    activation = await _activation(holding_quantity="10")
+    await _latched_custody_with_ledger(activation)
+    service = AccumulationLifecycleService(None)
+    payload = {
+        "symbol": "BTC/USDC",
+        "action": "set_custody_tolerance",
+        "operation_id": "tol-1",
+        "expected_revision": activation.revision,
+        "dust_tolerance": "2",
+    }
+    result = await service.submit(payload, account_scope="account-1")
+    assert result.status == "applied"
+    assert result.reason == "custody_tolerance_updated"
+    row = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert row.dust_tolerance == "2"
+    assert row.dust_tolerance_source == "operator"
+    assert row.state == "dust_pending"  # off-exchange but within tolerance
+    operation = await model.AccumulationLifecycleOperation.get(operation_id="tol-1")
+    assert operation.status == "applied"
+    assert operation.reason == "custody_tolerance_updated"
+
+    # The operator's tolerance is the threshold: the close now proceeds.
+    await activation.refresh_from_db()
+    close_payload = {
+        "symbol": "BTC/USDC",
+        "action": "close",
+        "operation_id": "close-3",
+        "expected_revision": activation.revision,
+    }
+    result = await service.submit(close_payload, account_scope="account-1")
+    assert result.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_set_custody_tolerance_validates_positive(custody_db):
+    for value in ("0", "-1", "abc"):
+        payload = {
+            "symbol": "BTC/USDC",
+            "action": "set_custody_tolerance",
+            "operation_id": "tol-2",
+            "expected_revision": 0,
+            "dust_tolerance": value,
+        }
+        with pytest.raises(AccumulationStateError):
+            AccumulationCommand.from_dict(payload)
+
+
+# ---------------------------------------------------------------------------
+# Dashboard projection and the persisted cross-check
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_projection_exposes_the_custody_dimension(custody_db):
+    from service.accumulation.status import (
+        get_accumulation_status,
+        list_accumulation_status,
+    )
+
+    activation = await _activation(holding_quantity="10")
+    row = await _latched_custody_with_ledger(activation, cross_check="venue_surplus")
+    ledger = json.loads(row.ledger_json)
+    ledger.append(
+        {
+            "movement_id": "d1",
+            "txid": "chain-tx-2",
+            "direction": "in",
+            "amount": "0.2",
+            "fee": "0",
+            "internal": False,
+            "first_seen_ms": T0,
+            "observed_ms": T0,
+            "status": "pending",
+            "final_since_ms": None,
+            "counted": False,
+        }
+    )
+    row.ledger_json = json.dumps(ledger, sort_keys=True)
+    await row.save()
+
+    service = AccumulationLifecycleService(None)
+    result = await service.submit(
+        {
+            "symbol": "BTC/USDC",
+            "action": "set_custody_tolerance",
+            "operation_id": "tol-proj",
+            "expected_revision": activation.revision,
+            "dust_tolerance": "0.0003",
+        },
+        account_scope="account-1",
+    )
+    assert result.status == "applied"
+
+    page = await list_accumulation_status(wait_reasons={})
+    listed = page["activations"][0]
+    assert listed["custody"]["latched"] is True
+    assert listed["custody"]["off_exchange_base"] == "1.5"
+    assert listed["custody"]["cross_check"] == "venue_surplus"
+    # The operator command above committed an explicit tolerance.
+    assert listed["custody"]["dust_tolerance_source"] == "operator"
+
+    detail = await get_accumulation_status("BTC/USDC", wait_reasons={})
+    assert detail["custody"]["latched"] is True
+    movements = detail["custody_movements"]
+    assert [m["movement_id"] for m in movements] == ["m1", "d1"]
+    assert movements[1]["counted"] is False
+    assert detail["older_custody_movements"] is False
+    tolerance_ops = [
+        op for op in detail["operations"] if op["action"] == "set_custody_tolerance"
+    ]
+    # The operator's committed value is projected, not hidden in the request.
+    assert tolerance_ops[0]["dust_tolerance"] == "0.0003"
+
+
+@pytest.mark.asyncio
+async def test_cross_check_is_not_realerted_after_a_restart(custody_db, monkeypatch):
+    """The persisted mismatch kind dedupes across detector instances."""
+    notify = _spy_notifications(monkeypatch)
+    activation = await _activation(holding_quantity="10")
+    adapter, state = _detector_adapter(
+        movements=[_movement(amount="10")],
+        balance=("0", "0", "0.00000001"),
+        fee_default="0.0003",
+    )
+    detector = AccumulationCustodyDetector(adapter)
+    assert (await detector.observe(activation, CONFIG)).latched is False
+    state["now"] = T0 + HORIZON
+    assert (await detector.observe(activation, CONFIG)).latched is True
+    state["movements"] = []
+    state["balance"] = ("10", "0", "0.00000001")
+    state["now"] = T0 + HORIZON + 15 * MINUTE
+    result = await detector.observe(activation, CONFIG)
+    assert result.cross_check == "venue_surplus"
+    assert len(notify.await_args_list) == 2  # latched + cross_check
+
+    # A fresh detector (process restart) sees the persisted kind: no re-alert.
+    state["now"] += 15 * MINUTE
+    restarted = AccumulationCustodyDetector(adapter)
+    result = await restarted.observe(activation, CONFIG)
+    assert result.cross_check == "venue_surplus"
+    assert len(notify.await_args_list) == 2
+    row = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert row.last_cross_check == "venue_surplus"
+
+    # The operator returns part of the coins; the venue deposit shrinks the
+    # ledger to the venue balance and the mismatch resolves by itself.
+    deposit = _movement(
+        movement_id="d1",
+        direction=MOVEMENT_IN,
+        amount="5",
+        observed_at_ms=T0 + 2 * HORIZON,
+    )
+    state["balance"] = ("5", "0", "0.00000001")
+    state["movements"] = [deposit]
+    state["now"] = T0 + 2 * HORIZON
+    assert (await restarted.observe(activation, CONFIG)).cross_check == (
+        "venue_surplus"  # deposit not yet final-stable
+    )
+    state["now"] += HORIZON
+    result = await restarted.observe(activation, CONFIG)
+    assert result.cross_check is None
+    row = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert row.last_cross_check == "none"
+    assert len(notify.await_args_list) == 2

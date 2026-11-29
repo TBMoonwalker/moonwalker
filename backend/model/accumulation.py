@@ -268,6 +268,12 @@ class AccumulationCustody(Model):
     state = fields.CharField(max_length=24, default="none")
     latched_since_ms = fields.BigIntField(null=True)
     ledger_json = fields.TextField(default="[]")
+    # "derived" until the operator explicitly overrides the tolerance.
+    dust_tolerance_source = fields.CharField(max_length=16, default="derived")
+    # Standing cross-check mismatch, persisted so restarts do not re-alert
+    # and the dashboard can surface it without a live poll.
+    last_cross_check = fields.CharField(max_length=24, default="none")
+    last_cross_check_ms = fields.BigIntField(default=0)
     updated_at = fields.DatetimeField(auto_now=True)
 
     class Meta:

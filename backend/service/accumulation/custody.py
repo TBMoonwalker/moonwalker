@@ -332,15 +332,12 @@ class AccumulationCustodyDetector:
         self.adapter = adapter
         self._next_poll_ms: dict[str, int] = {}
         self._next_cross_check_ms: dict[str, int] = {}
-        self._cross_check_alerted: dict[str, str | None] = {}
 
     def prune(self, symbols: set[str]) -> None:
         """Forget cadence state for activations that no longer exist."""
         for mapping in (self._next_poll_ms, self._next_cross_check_ms):
             for key in [key for key in mapping if key not in symbols]:
                 del mapping[key]
-        for key in [key for key in self._cross_check_alerted if key not in symbols]:
-            del self._cross_check_alerted[key]
 
     async def observe(
         self, activation: model.AccumulationActivation, config: dict[str, Any]
@@ -437,7 +434,7 @@ class AccumulationCustodyDetector:
             if now >= self._next_cross_check_ms.get(symbol, 0):
                 self._next_cross_check_ms[symbol] = now + CUSTODY_CROSS_CHECK_MS
                 cross_check = await self._cross_check(
-                    activation, config, symbol, total, tolerance
+                    activation, config, symbol, total, tolerance, now
                 )
             last = max(
                 (entry for entry in entries if entry.get("observed_ms")),
@@ -592,6 +589,7 @@ class AccumulationCustodyDetector:
         symbol: str,
         total: Decimal,
         tolerance: str,
+        now: int,
     ) -> str | None:
         """Standing backstop: a venue balance that no longer matches the ledger.
 
@@ -618,9 +616,15 @@ class AccumulationCustodyDetector:
             mismatch = "venue_surplus"
         elif venue < expected - check_tolerance:
             mismatch = "venue_deficit"
-        previous = self._cross_check_alerted.get(symbol)
+        # The persisted kind dedupes across restarts: a mismatch that already
+        # surfaced is not re-alerted on the next cross-check cycle.
+        row = await model.AccumulationCustody.get_or_none(activation_id=activation.id)
+        previous = row.last_cross_check if row is not None else "none"
         if mismatch != previous:
-            self._cross_check_alerted[symbol] = mismatch
+            if row is not None:
+                row.last_cross_check = mismatch or "none"
+                row.last_cross_check_ms = now if mismatch else 0
+                await row.save()
             if mismatch is not None:
                 base = symbol.split("/")[0]
                 payload = build_custody_payload(

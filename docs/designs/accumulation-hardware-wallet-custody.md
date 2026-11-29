@@ -600,3 +600,53 @@ P&L machinery:
    debit may not literally come from position coins. Attributing it to the position
    is still the economically correct call (it was incurred to move the position's
    coins) and matches the attribution logic already used for execution fees.
+
+
+### Follow-up (2026-11-29): operator surface and commit points
+
+The detection, latch, ledger and cross-check machinery is implemented (see the
+`feature/accumulation-custody` commit). This section records the operator-surface
+decisions that close the loop between the detector and the person who actually
+moves the coins.
+
+1. **Single source of truth: the persisted row.** The dashboard projection is
+   database-only and reads the `AccumulationCustody` row directly; the runtime's
+   in-memory custody status surface was removed. The `publish_status` fingerprint
+   now includes the custody rows, so a latch flip or cross-check change reaches
+   every connected dashboard client without a trading-status change.
+2. **Cross-check persistence.** `last_cross_check` / `last_cross_check_ms` live on
+   the row. The alert dedupe keys off the persisted kind, so a process restart
+   does not re-alert a mismatch the operator has already been told about, and the
+   dashboard shows the standing mismatch without a live poll. Reconciliation (or
+   a venue deposit that makes the ledger match the balance) clears it; the next
+   15-minute check re-detects any real mismatch.
+3. **`reconcile_custody` — the operator commit.** The command takes the exact
+   declared off-exchange base (any nonnegative canonical decimal) and appends one
+   reconciliation entry to the ledger: counted immediately, never subject to the
+   finality debounce or the venue window, fee zero. The latch follows the
+   declared total at once, the persisted cross-check is cleared, and the next
+   cross-check re-detects reality. Audit op `reconcile_custody` / reason
+   `custody_reconciled`; notification `accumulation.custody.reconciled`. This is
+   what makes the aged-out reversal (R2-1) resolvable: the operator declares the
+   truth, the bot's ledger follows, the sell leg unstrands.
+4. **`set_custody_tolerance` — the operator override.** Replaces the derived
+   venue-fee tolerance; `dust_tolerance_source` records `derived` vs `operator`.
+   The latch follows the new threshold immediately (it was always threshold-
+   keyed, never state-keyed). A scope/venue row reset re-derives the tolerance —
+   a credential change carries no tolerance across, mirroring the no-evidence-
+   carried rule.
+5. **Command placement.** Both actions go through the standard lifecycle command
+   path (idle states only, revisioned, journaled, retry-identity stable): the
+   blocked close rolls back to an idle state before the operator reconciles, so
+   the idle-state guard is exactly right. `lifecycle.py` keeps no import of
+   `custody.py` (the import cycle through the exchange adapter); the ledger
+   helpers it needs are the six-line mirror of the detector's parser, and the
+   `reconciliation` entry format is the ledger contract shared by both sides.
+6. **UI.** The trade panel shows a warning banner while latched ("N base
+   off-exchange … M base paid in transfer fees; the sell leg is blocked") and a
+   second one for a standing cross-check mismatch. Two review-then-confirm
+   controls follow the existing command pattern: *Custody reconciliation*
+   (offered while latched or while a mismatch is standing) and *Custody
+   tolerance* (offered whenever detection has initialized). Declared and
+   committed values are shown in the review step; nothing is sent without the
+   explicit confirm.
