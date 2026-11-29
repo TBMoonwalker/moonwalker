@@ -67,6 +67,17 @@ async def record_return_delta(
                     - Decimal(canonical_decimal(delta["fees"].get(quote, "0")))
                     - Decimal(canonical_decimal(delta["allocated_basis"]))
                 )
+                if Decimal(inventory.quantity) == 0:
+                    # A full close recognizes the accumulated custody transfer
+                    # fees as an explicit realized cost, mirroring the
+                    # execution-fee deduction above; the cycle is then reset.
+                    custody = await model.AccumulationCustody.get_or_none(
+                        activation=activation
+                    ).using_db(connection)
+                    if custody is not None and Decimal(custody.custody_fee_base) > 0:
+                        profit -= Decimal(custody.custody_fee_base)
+                        custody.custody_fee_base = "0"
+                        await custody.save(using_db=connection)
                 totals.realized_quote = format(
                     Decimal(totals.realized_quote) + profit, "f"
                 )

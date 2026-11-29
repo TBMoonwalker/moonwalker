@@ -229,6 +229,24 @@ async def archive_accumulation_dust(
                     last_cost="0",
                 )
             )
+            custody = await model.AccumulationCustody.get_or_none(
+                activation=activation
+            ).using_db(connection)
+            if custody is not None and Decimal(custody.custody_fee_base) > 0:
+                # Transfer fees that moved this position's coins are a realized
+                # cost of the closed cycle, recognized here instead of surfacing
+                # as a dust write-off.
+                custody_fee = Decimal(custody.custody_fee_base)
+                custody.custody_fee_base = "0"
+                await custody.save(using_db=connection)
+                totals = await model.AccumulationReturnTotals.get_or_none(
+                    activation=activation
+                ).using_db(connection)
+                if totals is not None:
+                    totals.realized_quote = format(
+                        Decimal(totals.realized_quote) - custody_fee, "f"
+                    )
+                    await totals.save(using_db=connection)
             close.status, close.reason = "applied", "remainder_archived"
             close.result_state, close.result_revision = "stopped", activation.revision
             await close.save(using_db=connection)

@@ -26,6 +26,7 @@ from service.accumulation.commands import (
     validate_operation_id,
 )
 from service.accumulation.contracts import (
+    OFF_EXCHANGE_CUSTODY_ACTIVE,
     AccumulationLifecycle,
     AccumulationStateError,
     canonical_decimal,
@@ -180,6 +181,23 @@ async def _require_sale_checkpoint(
         raise AccumulationConflictError(
             "Placement does not authorize this manual sale."
         )
+
+
+async def _custody_latched(
+    activation: model.AccumulationActivation, connection: BaseDBAsyncClient
+) -> bool:
+    """Whether the custody latch blocks this activation's exits right now.
+
+    The latch keys off the persisted threshold, never the presentation state;
+    a missing row (detection disabled, dry run, capability-less venue) never
+    blocks.
+    """
+    custody = await model.AccumulationCustody.get_or_none(
+        activation_id=activation.id
+    ).using_db(connection)
+    if custody is None:
+        return False
+    return Decimal(custody.off_exchange_base) > Decimal(custody.dust_tolerance)
 
 
 class AccumulationLifecycleService:
@@ -607,12 +625,16 @@ class AccumulationLifecycleService:
             )
         if action in CLOSE_ACTIONS:
             canonical_decimal(holding.accumulation_net_quantity, positive=True)
+            if await _custody_latched(activation, connection):
+                return "rejected", OFF_EXCHANGE_CUSTODY_ACTIVE
             activation.state = "closing"
             return "pending", "settlement_and_manual_execution_required"
         if activation.state == "blocked":
             raise AccumulationConflictError(
                 "Repair blocked ownership before a partial sale."
             )
+        if await _custody_latched(activation, connection):
+            return "rejected", OFF_EXCHANGE_CUSTODY_ACTIVE
         quantity = Decimal(
             canonical_decimal(holding.accumulation_net_quantity, positive=True)
         )

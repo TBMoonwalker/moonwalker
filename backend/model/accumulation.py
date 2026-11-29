@@ -238,3 +238,37 @@ class AccumulationReturnDay(Model):
         table = "accumulation_return_days"
         unique_together = (("activation", "date"),)
         indexes = (("date",),)
+
+
+class AccumulationCustody(Model):
+    """Custody dimension: base assets the operator holds off the exchange.
+
+    One row per activation. ``off_exchange_base`` accumulates final, unreturned
+    withdrawal evidence minus returned deposits; ``ledger_json`` is the
+    append-only per-move audit trail; ``custody_fee_base`` accumulates the
+    transfer fees paid to move coins (an explicit realized cost at close). The
+    sell latch keys off ``off_exchange_base`` versus ``dust_tolerance``, never
+    off the presentation-only ``state``.
+    """
+
+    id = fields.IntField(primary_key=True)
+    activation = fields.OneToOneField(
+        "models.AccumulationActivation",
+        related_name="custody",
+        on_delete=fields.CASCADE,
+    )
+    venue = fields.CharField(max_length=32, default="")
+    # Credential scope fingerprint the ledger was observed under; a change
+    # resets the row, so a stale account's coins never latch a new account.
+    scope = fields.CharField(max_length=128, default="")
+    off_exchange_base = fields.TextField(default="0")
+    custody_fee_base = fields.TextField(default="0")
+    dust_tolerance = fields.TextField(default="0")
+    last_seen_cursor = fields.BigIntField(default=0)
+    state = fields.CharField(max_length=24, default="none")
+    latched_since_ms = fields.BigIntField(null=True)
+    ledger_json = fields.TextField(default="[]")
+    updated_at = fields.DatetimeField(auto_now=True)
+
+    class Meta:
+        table = "accumulation_custody"
