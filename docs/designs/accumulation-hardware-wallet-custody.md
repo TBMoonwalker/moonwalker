@@ -600,3 +600,90 @@ P&L machinery:
    debit may not literally come from position coins. Attributing it to the position
    is still the economically correct call (it was incurred to move the position's
    coins) and matches the attribution logic already used for execution fees.
+
+
+### Follow-up (2026-11-29): operator surface and commit points
+
+The detection, latch, ledger and cross-check machinery is implemented (see the
+`feature/accumulation-custody` commit). This section records the operator-surface
+decisions that close the loop between the detector and the person who actually
+moves the coins.
+
+1. **Single source of truth: the persisted row.** The dashboard projection is
+   database-only and reads the `AccumulationCustody` row directly; the runtime's
+   in-memory custody status surface was removed. The `publish_status` fingerprint
+   now includes the custody rows, so a latch flip or cross-check change reaches
+   every connected dashboard client without a trading-status change.
+2. **Cross-check persistence.** `last_cross_check` / `last_cross_check_ms` live on
+   the row. The alert dedupe keys off the persisted kind, so a process restart
+   does not re-alert a mismatch the operator has already been told about, and the
+   dashboard shows the standing mismatch without a live poll. Reconciliation (or
+   a venue deposit that makes the ledger match the balance) clears it; the next
+   15-minute check re-detects any real mismatch.
+3. **`reconcile_custody` — the operator commit.** The command takes the exact
+   declared off-exchange base (any nonnegative canonical decimal) and appends one
+   reconciliation entry to the ledger: counted immediately, never subject to the
+   finality debounce or the venue window, fee zero. The latch follows the
+   declared total at once, the persisted cross-check is cleared, and the next
+   cross-check re-detects reality. Audit op `reconcile_custody` / reason
+   `custody_reconciled`; notification `accumulation.custody.reconciled`. This is
+   what makes the aged-out reversal (R2-1) resolvable: the operator declares the
+   truth, the bot's ledger follows, the sell leg unstrands.
+4. **`set_custody_tolerance` — the operator override.** Replaces the derived
+   venue-fee tolerance; `dust_tolerance_source` records `derived` vs `operator`.
+   The latch follows the new threshold immediately (it was always threshold-
+   keyed, never state-keyed). A scope/venue row reset re-derives the tolerance —
+   a credential change carries no tolerance across, mirroring the no-evidence-
+   carried rule.
+5. **Command placement.** The review-based custody actions go through the
+   standard lifecycle command path (revisioned, journaled, retry-identity
+   stable). They are admitted in the idle states and beside an in-flight
+   `closing` or `selling_partial`: the blocked exit stays current because
+   the admitted commands mutate only the custody row and never advance the
+   activation revision (the pending sale's preflight re-checks the latch
+   before submission), so the operator can reconcile, acknowledge the
+   cross-check or adjust the tolerance without abandoning the exit.
+   `RETRY_CLOSE` stays `closing`-only, and `PAUSE` stays refused beside
+   `closing`, `selling_partial` and `stopped`. `lifecycle.py` keeps no
+   import of `custody.py` (the import cycle through the exchange adapter);
+   the ledger helpers it needs are the six-line mirror of the detector's
+   parser, and the `reconciliation` entry format is the ledger contract
+   shared by both sides.
+6. **UI.** The trade panel shows a warning banner while latched ("N base
+   off-exchange … M base paid in transfer fees; the sell leg is blocked",
+   with the latched-since time and the latest movement txid, per the
+   Recommended Approach's operator-visibility item) and a second one for
+   a standing cross-check mismatch. The
+   review-then-confirm controls follow the existing command pattern:
+   *Custody reconciliation* (offered while latched or while a mismatch
+   is standing) and *Custody tolerance* (offered whenever detection has
+   initialized); they stay offered beside an in-flight close or partial
+   sale - the recovery controls for a blocked exit. Declared and
+   committed values are shown in the review step; nothing is sent without
+   the explicit confirm.
+
+### Follow-up (2026-11-29, second pass): attestation and dry-run surface
+
+Two approved items from the original record were still open at ship time and
+are closed here.
+
+1. **Operator attestation is recorded (R1-1, Success Criteria).** The
+   read-only guarantee is by-construction test **plus** the operator's
+   attestation that the configured exchange API key carries no withdrawal
+   permission. The attestation is persisted on the `AccumulationCustody` row
+   (`key_scope_attested`, `attested_at_ms`) and committed through the standard
+   lifecycle path as `attest_custody_key_scope` (reason
+   `custody_key_scope_attested`): idle states only, revisioned, journaled. It
+   is an acknowledgment, not a money event — no notification is sent and it
+   does not gate the latch (which keys off the threshold). A credential or
+   venue reset clears it with the row's other evidence, so a new key requires
+   a new statement. The UI offers it (review-then-confirm) while a custody row
+   exists and is unattested.
+2. **Dry-run status surface.** While `dry_run` is on the custody dimension of
+   every activation carries `disabled: "dry_run"` on the dashboard projection
+   (alone when no row exists, alongside stale live evidence when detection has
+   stopped polling), rendering "Custody detection disabled (dry run)". The
+   runtime's `publish_status` fingerprint includes the dry-run flag so a mode
+   toggle reaches connected dashboards. The flag is threaded from the runtime
+   (which owns the config cache) through the controller into the projection —
+   the projection itself stays database-only and takes no config read.

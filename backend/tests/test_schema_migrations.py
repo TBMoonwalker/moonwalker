@@ -1616,12 +1616,123 @@ async def test_fresh_install_ledger_is_pruned_on_first_startup(
     await database._run_backfill_init_steps()
 
     rows = await SchemaMigration.all()
-    assert [row.version for row in rows] == [LEDGER_PRUNE_VERSION]
-    assert rows[0].status == MIGRATION_STATUS_APPLIED
+    # The pre-boundary rows are pruned in the same boot; the post-boundary
+    # custody steps and the prune marker are the surviving history.
+    assert {row.version for row in rows} == {
+        "2026-11-30-022-accumulation-custody-expand",
+        "2026-12-03-023-accumulation-custody-recognized-fees",
+        "2026-12-04-024-accumulation-custody-review-revision",
+        LEDGER_PRUNE_VERSION,
+    }
+    assert all(row.status == MIGRATION_STATUS_APPLIED for row in rows)
 
     # The second startup keeps the pruned state: the retire rule holds the
     # retired schema and data definitions off the ledger.
     await database._run_schema_init_steps()
     await database._run_backfill_init_steps()
     rows = await SchemaMigration.all()
-    assert [row.version for row in rows] == [LEDGER_PRUNE_VERSION]
+    assert {row.version for row in rows} == {
+        "2026-11-30-022-accumulation-custody-expand",
+        "2026-12-03-023-accumulation-custody-recognized-fees",
+        "2026-12-04-024-accumulation-custody-review-revision",
+        LEDGER_PRUNE_VERSION,
+    }
+
+
+@pytest.mark.asyncio
+async def test_custody_table_expand_migration_adds_missing_columns(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A custody ledger table in the pre-attestation shape is expanded in
+    place on the first post-upgrade startup: the ordered migration ledger
+    records the step, every row survives, and the new columns default."""
+    await Tortoise.close_connections()
+    db_path = tmp_path / "custody-expand.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    version = await model.StrategyVersion.create(
+        strategy_slug="accumulation",
+        version=1,
+        ir_json="{}",
+        validation_json="{}",
+        explanation="fixture",
+    )
+    activation = await model.AccumulationActivation.create(
+        symbol="BTC/USDC",
+        account_scope="account-1",
+        state="enabled",
+        explicitly_paused=False,
+        strategy_version=version,
+    )
+    row = await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope="account-1",
+        off_exchange_base="2.5",
+        custody_fee_base="0.1",
+        dust_tolerance="0.0003",
+        state="active",
+        ledger_json="[]",
+    )
+    connection = Tortoise.get_connection("default")
+    # Downgrade the table to the exact shape every pre-upgrade install has.
+    await connection.execute_script(
+        "ALTER TABLE accumulation_custody DROP COLUMN key_scope_attested; "
+        "ALTER TABLE accumulation_custody DROP COLUMN attested_at_ms; "
+        "ALTER TABLE accumulation_custody DROP COLUMN cross_check_force; "
+        "ALTER TABLE accumulation_custody DROP COLUMN recognized_fees_json; "
+        "ALTER TABLE accumulation_custody DROP COLUMN cross_check_acknowledged_at_ms; "
+        "ALTER TABLE accumulation_custody DROP COLUMN revision;"
+    )
+    _, columns = await connection.execute_query(
+        "PRAGMA table_info('accumulation_custody')"
+    )
+    assert {c["name"] for c in columns} == {
+        "id",
+        "activation_id",
+        "venue",
+        "scope",
+        "off_exchange_base",
+        "custody_fee_base",
+        "dust_tolerance",
+        "last_seen_cursor",
+        "state",
+        "latched_since_ms",
+        "ledger_json",
+        "dust_tolerance_source",
+        "last_cross_check",
+        "last_cross_check_ms",
+        "updated_at",
+    }
+    await Tortoise.close_connections()
+
+    monkeypatch.setenv("MOONWALKER_DB_URL", f"sqlite://{db_path}")
+    database = Database()
+    await database.init()
+    await database.shutdown()
+    await Tortoise.close_connections()
+
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    applied_022 = await SchemaMigration.filter(
+        version="2026-11-30-022-accumulation-custody-expand"
+    )
+    assert len(applied_022) == 1
+    applied_023 = await SchemaMigration.filter(
+        version="2026-12-03-023-accumulation-custody-recognized-fees"
+    )
+    assert len(applied_023) == 1
+    applied_024 = await SchemaMigration.filter(
+        version="2026-12-04-024-accumulation-custody-review-revision"
+    )
+    assert len(applied_024) == 1
+    updated = await model.AccumulationCustody.get(id=row.id)
+    assert updated.off_exchange_base == "2.5"
+    assert updated.key_scope_attested is False
+    assert updated.attested_at_ms is None
+    assert updated.cross_check_force is False
+    assert updated.recognized_fees_json == "[]"
+    assert updated.cross_check_acknowledged_at_ms is None
+    # The pre-revision counter starts from a fresh zero on every row.
+    assert updated.revision == 0
+    await Tortoise.close_connections()

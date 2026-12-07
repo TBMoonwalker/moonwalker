@@ -51,6 +51,7 @@ def test_real_websocket_pushes_to_two_clients_and_preserves_origin_gate(monkeypa
     events = AccumulationStatusEvents()
     runtime = SimpleNamespace(
         ready=True,
+        dry_run=False,
         status={},
         wait_conditions={},
         current_account_scope="account",
@@ -109,6 +110,7 @@ async def test_new_client_cannot_reuse_a_condition_after_its_candle_expires(
 ):
     events = AccumulationStatusEvents()
     runtime = SimpleNamespace(
+        dry_run=False,
         status={"BTC/USDC": "WAIT_DROP"},
         wait_conditions={
             "BTC/USDC": {"observed_close_ms": 1000, "next_close_ms": 2000}

@@ -144,8 +144,14 @@ class AccumulationCommandExecutor:
                 custody = await model.AccumulationCustody.get_or_none(
                     activation_id=activation.id
                 ).using_db(connection)
-                if custody is not None and Decimal(custody.off_exchange_base) > Decimal(
-                    custody.dust_tolerance
+                # A row observed under another credential scope is stale
+                # evidence for this account and can never latch it (the
+                # rebind reset is the repair).
+                if (
+                    custody is not None
+                    and custody.scope == scope
+                    and Decimal(custody.off_exchange_base)
+                    > Decimal(custody.dust_tolerance)
                 ):
                     raise AccumulationCustodyBlockedError
                 expected_state = {
@@ -280,7 +286,9 @@ class AccumulationCommandExecutor:
                 custody = await model.AccumulationCustody.get_or_none(
                     activation_id=activation.id
                 ).using_db(connection)
-                if custody is None:
+                # A row observed under another credential scope is stale
+                # evidence for this account: it cannot drop the sale.
+                if custody is None or custody.scope != scope:
                     return None
                 if Decimal(custody.off_exchange_base) <= Decimal(
                     custody.dust_tolerance
@@ -289,17 +297,48 @@ class AccumulationCommandExecutor:
                 previous_state = operation.previous_state
                 previous_paused = operation.previous_paused
                 if operation.action == "retry_close":
-                    # Roll back before the whole close chain: the predecessor
-                    # is "continued" and no pending close would remain to
-                    # drive the activation out of "closing".
-                    predecessor = await model.AccumulationLifecycleOperation.get(
-                        operation_id=json.loads(operation.request_json)[
-                            "previous_operation_id"
-                        ],
-                        activation_id=activation.id,
-                    ).using_db(connection)
-                    previous_state = predecessor.previous_state
-                    previous_paused = predecessor.previous_paused
+                    # Roll back before the whole close chain: each
+                    # predecessor is "continued" and no pending close would
+                    # remain to drive the activation out of "closing". The
+                    # walk must reach the original close, which alone carries
+                    # the true pre-close state; an intermediate retry carries
+                    # "closing" itself, so stopping one hop early would
+                    # strand the activation.
+                    seen = {operation.operation_id}
+                    cursor = operation
+                    while cursor.action == "retry_close":
+                        if len(seen) >= 1000:
+                            raise AccumulationConflictError(
+                                "Invalid close retry chain."
+                            )
+                        try:
+                            predecessor_id = json.loads(cursor.request_json)[
+                                "previous_operation_id"
+                            ]
+                        except (ValueError, TypeError, KeyError) as exc:
+                            raise AccumulationConflictError(
+                                "Invalid close retry chain."
+                            ) from exc
+                        predecessor = await (
+                            model.AccumulationLifecycleOperation.get_or_none(
+                                operation_id=predecessor_id,
+                                activation_id=activation.id,
+                            ).using_db(connection)
+                        )
+                        if (
+                            predecessor is None
+                            or predecessor.action not in CLOSE_ACTIONS
+                            or predecessor.status != "continued"
+                            or predecessor.reason != "explicit_close_retry"
+                            or predecessor.operation_id in seen
+                        ):
+                            raise AccumulationConflictError(
+                                "A settled close predecessor is required."
+                            )
+                        seen.add(predecessor.operation_id)
+                        cursor = predecessor
+                    previous_state = cursor.previous_state
+                    previous_paused = cursor.previous_paused
                 activation.state = previous_state
                 activation.explicitly_paused = previous_paused
                 activation.reason = "OFF_EXCHANGE_CUSTODY_ACTIVE"

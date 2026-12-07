@@ -1184,8 +1184,102 @@ class Database:
                     apply=self._drop_legacy_campaign_columns,
                     compatibility=CONTRACT_DROP_COMPATIBILITY,
                 ),
+                MigrationDefinition(
+                    version="2026-11-30-022-accumulation-custody-expand",
+                    phase="schema",
+                    description="Add custody attestation and cross-check force "
+                    "columns to existing custody ledgers.",
+                    apply=self._ensure_accumulation_custody_columns,
+                ),
+                MigrationDefinition(
+                    version="2026-12-03-023-accumulation-custody-recognized-fees",
+                    phase="schema",
+                    description="Add the durable recognized-fee record and the "
+                    "cross-check acknowledgment timestamp to the custody ledger.",
+                    apply=self._ensure_accumulation_custody_recognized_fees,
+                ),
+                MigrationDefinition(
+                    version="2026-12-04-024-accumulation-custody-review-revision",
+                    phase="schema",
+                    description="Add the review-revision counter the "
+                    "review-based custody commands commit against.",
+                    apply=self._ensure_accumulation_custody_review_revision,
+                ),
             )
         )
+
+    async def _ensure_accumulation_custody_columns(self) -> None:
+        """Ensure additive custody columns exist on existing SQLite databases."""
+        if not self.db_url.startswith("sqlite://"):
+            return
+
+        connection = Tortoise.get_connection("default")
+        _, columns = await connection.execute_query(
+            "PRAGMA table_info('accumulation_custody')"
+        )
+        existing = {row["name"] for row in columns}
+        alter_statements = _plan_additive_column_statements(
+            "accumulation_custody",
+            existing,
+            (
+                ("key_scope_attested", "INTEGER NOT NULL DEFAULT 0"),
+                ("attested_at_ms", "BIGINT NULL"),
+                ("cross_check_force", "INTEGER NOT NULL DEFAULT 0"),
+            ),
+        )
+        if alter_statements:
+            await connection.execute_script("\n".join(alter_statements))
+            logging.info(
+                "Added missing accumulation_custody columns: %s",
+                ", ".join(_extract_added_column_names(alter_statements)),
+            )
+
+    async def _ensure_accumulation_custody_recognized_fees(self) -> None:
+        """Ensure the additive recognized-fee column exists on older databases."""
+        if not self.db_url.startswith("sqlite://"):
+            return
+
+        connection = Tortoise.get_connection("default")
+        _, columns = await connection.execute_query(
+            "PRAGMA table_info('accumulation_custody')"
+        )
+        existing = {row["name"] for row in columns}
+        alter_statements = _plan_additive_column_statements(
+            "accumulation_custody",
+            existing,
+            (
+                ("recognized_fees_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("cross_check_acknowledged_at_ms", "BIGINT NULL"),
+            ),
+        )
+        if alter_statements:
+            await connection.execute_script("\n".join(alter_statements))
+            logging.info(
+                "Added missing accumulation_custody columns: %s",
+                ", ".join(_extract_added_column_names(alter_statements)),
+            )
+
+    async def _ensure_accumulation_custody_review_revision(self) -> None:
+        """Ensure the additive review-revision column exists on older databases."""
+        if not self.db_url.startswith("sqlite://"):
+            return
+
+        connection = Tortoise.get_connection("default")
+        _, columns = await connection.execute_query(
+            "PRAGMA table_info('accumulation_custody')"
+        )
+        existing = {row["name"] for row in columns}
+        alter_statements = _plan_additive_column_statements(
+            "accumulation_custody",
+            existing,
+            (("revision", "INTEGER NOT NULL DEFAULT 0"),),
+        )
+        if alter_statements:
+            await connection.execute_script("\n".join(alter_statements))
+            logging.info(
+                "Added missing accumulation_custody columns: %s",
+                ", ".join(_extract_added_column_names(alter_statements)),
+            )
 
     async def _drop_legacy_campaign_columns(self) -> None:
         """Drop the dead campaign columns once every install is at the MSV floor.

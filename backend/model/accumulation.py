@@ -261,6 +261,12 @@ class AccumulationCustody(Model):
     # Credential scope fingerprint the ledger was observed under; a change
     # resets the row, so a stale account's coins never latch a new account.
     scope = fields.CharField(max_length=128, default="")
+    # Optimistic-concurrency counter for operator custody commands: every
+    # custody mutation increments it, and a review-based command (reconcile,
+    # tolerance, cross-check acknowledgment) must reference the revision it
+    # reviewed, so a review outlived by another client or a poll cannot be
+    # applied over the state the operator no longer sees.
+    revision = fields.IntField(default=0)
     off_exchange_base = fields.TextField(default="0")
     custody_fee_base = fields.TextField(default="0")
     dust_tolerance = fields.TextField(default="0")
@@ -268,6 +274,34 @@ class AccumulationCustody(Model):
     state = fields.CharField(max_length=24, default="none")
     latched_since_ms = fields.BigIntField(null=True)
     ledger_json = fields.TextField(default="[]")
+    # Durable quote-denominated custody transfer fees recognized at close or
+    # archive: a list of {"date": ..., "quote": ...}. The derived totals are
+    # rebuildable from execution evidence alone, so the fee charges live here
+    # and the rebuild subtracts them; carrying them on the derived rows would
+    # drift against the checkpoints.
+    recognized_fees_json = fields.TextField(default="[]")
+    # "derived" until the operator explicitly overrides the tolerance.
+    dust_tolerance_source = fields.CharField(max_length=16, default="derived")
+    # Standing cross-check mismatch, persisted so restarts do not re-alert
+    # and the dashboard can surface it without a live poll.
+    last_cross_check = fields.CharField(max_length=24, default="none")
+    last_cross_check_ms = fields.BigIntField(default=0)
+    # A re-anchored baseline forces the balance cross-check until the deficit
+    # comparison actually completes; a failed or interrupted check keeps it
+    # set so the next due check retries the comparison.
+    cross_check_force = fields.BooleanField(default=False)
+    # The operator's recorded acceptance of the standing cross-check mismatch
+    # (for example a deliberate same-venue DCA position): it stops the
+    # re-alert loop while that exact mismatch stands, and is cleared whenever
+    # the mismatch kind changes or resolves, so a new or different mismatch
+    # always alerts again. It never touches the total, the latch or the ledger.
+    cross_check_acknowledged_at_ms = fields.BigIntField(null=True)
+    # The operator's recorded statement that the configured exchange API key
+    # carries no withdrawal permission; the read-only guarantee is by
+    # construction plus this attestation. Resets with the row on a credential
+    # or venue change.
+    key_scope_attested = fields.BooleanField(default=False)
+    attested_at_ms = fields.BigIntField(null=True)
     updated_at = fields.DatetimeField(auto_now=True)
 
     class Meta:

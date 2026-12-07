@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, localcontext
@@ -240,6 +241,167 @@ async def test_activity_distinguishes_valid_csv_declarations(accounting_db):
     ).exists()
 
 
+async def _close_evidence(activation, placement):
+    """A restored database mid-close: checkpoint evidence exists, the
+    derived totals do not, and a custody transfer fee is pending."""
+    await model.AccumulationFillCheckpoint.create(
+        placement=placement,
+        activation=activation,
+        deal_id="44444444-4444-4444-4444-444444444444",
+        filled="1",
+        quote_cost="100",
+        fees_json="{}",
+        fees_complete=True,
+        terminal=False,
+        evidence_json="{}",
+    )
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_close_fee_is_recognized_without_a_totals_row(accounting_db):
+    """A full close on a restored database must still recognize the
+    custody fee durably. The derived totals are rebuildable from execution
+    evidence alone, which carries no fee: a fee left pending here would
+    vanish from lifetime P&L when the rebuild re-books the realized."""
+    from service.accumulation.return_totals import record_return_delta
+
+    activation, _opportunity, placement = await _buy()
+    await _close_evidence(activation, placement)
+    await record_return_delta(
+        activation,
+        AccumulationInventory(
+            quantity="0",
+            remaining_cost="0",
+            contributed_quote=None,
+            disposal_proceeds="105",
+            fees={},
+        ),
+        {"quote_cost": "105", "fees": {}, "allocated_basis": "100", "filled": "1"},
+        side="sell",
+        timestamp_ms=1_800_000_000_000,
+        connection=Tortoise.get_connection("default"),
+    )
+    # The rebuildable-history path does not book the derived totals ...
+    assert not await model.AccumulationReturnTotals.filter(
+        activation=activation
+    ).exists()
+    # ... but the fee is recognized durably at the close's mark (105).
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0"
+    assert json.loads(custody.ledger_json)[0].get("fee_recognized_ms") is not None
+    fees = json.loads(custody.recognized_fees_json)
+    assert len(fees) == 1
+    assert fees[0]["date"] == "2027-01-15"
+    assert Decimal(fees[0]["quote"]) == Decimal("0.0315")
+
+
+@pytest.mark.asyncio
+async def test_dateless_close_leaves_the_custody_fee_pending(accounting_db, caplog):
+    """Without a convertible fill timestamp the fee cannot be durably
+    recorded (the record is keyed by its date): it stays pending for a
+    later dated close or the archive path, instead of being deducted from
+    a profit that the rebuild would re-book without it."""
+    from service.accumulation.return_totals import record_return_delta
+
+    activation, _opportunity, placement = await _buy()
+    await _close_evidence(activation, placement)
+    with caplog.at_level(logging.WARNING, logger="service.accumulation.return_totals"):
+        await record_return_delta(
+            activation,
+            AccumulationInventory(
+                quantity="0",
+                remaining_cost="0",
+                contributed_quote=None,
+                disposal_proceeds="105",
+                fees={},
+            ),
+            {
+                "quote_cost": "105",
+                "fees": {},
+                "allocated_basis": "100",
+                "filled": "1",
+            },
+            side="sell",
+            timestamp_ms=10**18,
+            connection=Tortoise.get_connection("default"),
+        )
+    assert not await model.AccumulationReturnTotals.filter(
+        activation=activation
+    ).exists()
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0.0003"
+    assert json.loads(custody.recognized_fees_json) == []
+    assert json.loads(custody.ledger_json)[0].get("fee_recognized_ms") is None
+    assert any(
+        "Custody close fee left unrecognized" in record.message
+        for record in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_close_fails_clean_on_an_unreadable_fee_record(accounting_db):
+    """A corrupt fee record blocks the close with the state error the
+    runtime classifies as expected - never a raw decode error - and leaves
+    the fee pending for the operator's reconcile repair."""
+    from service.accumulation.return_totals import record_return_delta
+
+    activation, _opportunity, placement = await _buy()
+    await _close_evidence(activation, placement)
+    await model.AccumulationCustody.filter(activation=activation).update(
+        recognized_fees_json="{broken"
+    )
+    with pytest.raises(AccumulationStateError, match="unreadable"):
+        await record_return_delta(
+            activation,
+            AccumulationInventory(
+                quantity="0",
+                remaining_cost="0",
+                contributed_quote=None,
+                disposal_proceeds="105",
+                fees={},
+            ),
+            {
+                "quote_cost": "105",
+                "fees": {},
+                "allocated_basis": "100",
+                "filled": "1",
+            },
+            side="sell",
+            timestamp_ms=1_800_000_000_000,
+            connection=Tortoise.get_connection("default"),
+        )
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0.0003"
+    assert json.loads(custody.ledger_json)[0].get("fee_recognized_ms") is None
+
+
 @pytest.mark.parametrize(
     ("quantity", "cost", "expected"),
     [
@@ -292,6 +454,7 @@ async def _rebind_fixture():
         account_inventory=AsyncMock(
             return_value=AccumulationWalletEvidence("rotated-account-scope", "10", 1000)
         ),
+        custody_fee_default=AsyncMock(return_value=None),
         exchange=SimpleNamespace(
             lookup_spot_order=AsyncMock(
                 return_value=ExchangeOrderLookupResult(

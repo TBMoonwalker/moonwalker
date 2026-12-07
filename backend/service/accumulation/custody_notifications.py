@@ -4,7 +4,9 @@ The shared MonitoringService owns the transport, the monitoring_enabled gate
 and the message format. Each flip kind is a distinct event type:
 ``accumulation.custody.latched`` (detect), ``.returned`` (deposit return),
 ``.reverted`` (reverted/cancelled move - custody released), ``.cleared``
-(fee-residual clearing) and ``.cross_check`` (balance backstop mismatch).
+(fee-residual clearing), ``.reconciliation_absorbed`` (the venue evidence
+reproduced the operator's declared total; the reconciliation markers are
+retired) and ``.cross_check`` (balance backstop mismatch).
 """
 
 from __future__ import annotations

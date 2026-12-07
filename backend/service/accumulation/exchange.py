@@ -109,6 +109,40 @@ def accumulation_account_scope(config: dict[str, Any]) -> str:
     return exchange_execution_scope(config)
 
 
+def _market_amount_precision(client: Any, symbol: str) -> Decimal | None:
+    """The market's amount precision (trading quantum), or None if unknown."""
+    market = (getattr(client, "markets", {}) or {}).get(symbol)
+    if not isinstance(market, dict):
+        return None
+    raw = (market.get("precision") or {}).get("amount")
+    if raw is None:
+        return None
+    try:
+        lot = Decimal(str(raw))
+    except (InvalidOperation, ValueError):
+        return None
+    return lot if lot > 0 else None
+
+
+def _custody_allowance(custody: model.AccumulationCustody) -> Decimal:
+    """The custody-justified deficit for one position's custody row.
+
+    The persisted off-exchange total plus the transfer fees the ledger
+    recorded: base this position legitimately does not hold on the venue
+    right now. Corrupt evidence yields zero allowance, which fails the
+    ownership guard closed - the safe direction for spending and selling.
+    """
+    total = Decimal(0)
+    for raw in (custody.off_exchange_base, custody.custody_fee_base):
+        try:
+            value = Decimal(raw)
+        except (InvalidOperation, TypeError, ValueError):
+            return Decimal(0)
+        if value.is_finite() and value > 0:
+            total += value
+    return total
+
+
 @dataclass(frozen=True)
 class AccumulationBuyPrecision:
     """Requested and executable principal; precision may reduce but never top up."""
@@ -137,10 +171,30 @@ class AccumulationWalletEvidence:
 
 
 class AccumulationSaleSizeError(AccumulationStateError):
-    """A known sale-size restriction leaves the exact holding managed and unsold."""
+    """A known sale-size restriction leaves the exact holding managed and unsold.
 
-    def __init__(self, reason: str) -> None:
+    The sizing call carries the fresh evidence it used: the free base, the
+    base every position of the account claims, the on-venue base the other
+    co-located positions still claim, and the market's amount precision.
+    The dust archive needs exactly that evidence to distinguish a sub-lot
+    remainder (dust) from inventory the venue simply does not hold free
+    (unavailable).
+    """
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        free_base: str | None = None,
+        total_owned_base: str | None = None,
+        other_on_venue_base: str | None = None,
+        quantum: str | None = None,
+    ) -> None:
         self.reason = reason
+        self.free_base = free_base
+        self.total_owned_base = total_owned_base
+        self.other_on_venue_base = other_on_venue_base
+        self.quantum = quantum
         super().__init__(reason)
 
 
@@ -482,22 +536,40 @@ class AccumulationExchangeAdapter:
             return unified
         return balance
 
-    async def _owned_base(
-        self,
-        symbol: str,
-        free: Any,
-        imported_quantity: str = "0",
-        client: Any = None,
-    ) -> None:
-        """Surplus wallet coins stay unmanaged; encumbered or missing base blocks.
+    @staticmethod
+    def _verified_zero_free(balance: dict[str, Any], symbol: str) -> Any:
+        """The sale, archive and buy free base, with a reported-no-position zero.
 
-        A deficit at or below one trading quantum (the market's amount
-        precision) is treated as an exchange-reporting precision artifact and
-        does not trip the guard, so accumulation can round-trip a sub-lot
-        rounding difference between the exchange's balance endpoint and the
-        DB-stored accumulated quantity. A real encumbrance (an order hold, a
-        pending fill, or an external transfer) is at least one quantum and
-        still trips the invariant.
+        Every ownership-guard caller must distinguish a venue that reports no
+        position in the base at all (the asset is omitted from every balance
+        section: the free balance is zero, proven by the venue itself) from a
+        venue that reports the base somewhere but no free value (an
+        encumbrance the deficit logic must see). Exchanges omit
+        zero-balance assets from their balance payloads, so treating an
+        omitted base as missing evidence would strand a fee-only remainder
+        that the fee already consumed off the venue (the sale can never
+        produce the WAIT_PRECISION evidence the dust archive needs) and would
+        block buys on a fully swept position whose off-exchange quantity the
+        custody allowance covers. A base present in another section without a
+        free value stays missing evidence and fails closed.
+        """
+        base = symbol.split("/")[0]
+        free = balance["free"].get(base)
+        if free is None and not any(
+            base in (balance.get(section) or {}) for section in ("used", "total")
+        ):
+            return "0"
+        return free
+
+    async def _owned_base_quantities(
+        self, symbol: str, imported_quantity: str = "0"
+    ) -> Decimal:
+        """The base every position of this account claims on this venue base.
+
+        Shared by the ownership guard (which may add back a custody
+        allowance) and the sale sizing (which must reserve the other
+        positions' on-venue quantities). A holding with a broken ownership
+        link fails closed in both.
         """
         base = symbol.split("/")[0]
         quantities = [Decimal(canonical_decimal(imported_quantity))]
@@ -519,11 +591,105 @@ class AccumulationExchangeAdapter:
                 raise AccumulationStateError("Unknown holding ownership mode.")
         with localcontext() as context:
             context.prec = 512
-            quantity = sum(quantities, Decimal(0))
+            return sum(quantities, Decimal(0))
+
+    async def _on_venue_claims(
+        self, symbol: str, requested: Decimal
+    ) -> tuple[Decimal, Decimal]:
+        """The on-venue base every co-located position still claims.
+
+        Returns ``(current_reserve, other_reserve)``: the current position's
+        unrequested on-venue base, and the sum of every other position's
+        on-venue claim. A claim is the holding's recorded quantity minus
+        the custody-justified deficit of its own in-scope custody row,
+        clamped at zero per holding: a latched position's off-exchange base
+        is not on the venue, so reserving it would size a genuine on-venue
+        sale to zero, and the per-holding clamp keeps a request larger than
+        the current holding from subtracting into a sibling's claim. A
+        holding with a broken ownership link fails closed, as in the shared
+        total.
+        """
+        base = symbol.split("/")[0]
+        current_scope = accumulation_account_scope(self.config())
+        activation = await model.AccumulationActivation.get_or_none(symbol=symbol)
+        current_reserve = Decimal(0)
+        other_reserve = Decimal(0)
+        for holding in await model.OpenTrades.filter(symbol__startswith=base + "/"):
+            if holding.lifecycle_mode == "accumulation":
+                owner = await model.AccumulationActivation.get_or_none(
+                    holding_id=holding.id
+                )
+                if owner is None or owner.account_scope != current_scope:
+                    raise AccumulationStateError("Holding ownership requires repair.")
+                recorded = Decimal(canonical_decimal(holding.accumulation_net_quantity))
+                custody = await model.AccumulationCustody.get_or_none(
+                    activation_id=owner.id
+                )
+                allowance = (
+                    _custody_allowance(custody)
+                    if custody is not None and custody.scope == current_scope
+                    else Decimal(0)
+                )
+            elif holding.lifecycle_mode == "classic_dca":
+                recorded = Decimal(decimal_evidence(holding.amount))
+                allowance = Decimal(0)
+            else:
+                raise AccumulationStateError("Unknown holding ownership mode.")
+            claim = max(recorded - allowance, Decimal(0))
+            if activation is not None and holding.id == activation.holding_id:
+                current_reserve = max(claim - requested, Decimal(0))
+            else:
+                other_reserve += claim
+        return current_reserve, other_reserve
+
+    async def _owned_base(
+        self,
+        symbol: str,
+        free: Any,
+        imported_quantity: str = "0",
+        client: Any = None,
+    ) -> None:
+        """Surplus wallet coins stay unmanaged; encumbered or missing base blocks.
+
+        A deficit at or below one trading quantum (the market's amount
+        precision) is treated as an exchange-reporting precision artifact and
+        does not trip the guard, so accumulation can round-trip a sub-lot
+        rounding difference between the exchange's balance endpoint and the
+        DB-stored accumulated quantity. A real encumbrance (an order hold, a
+        pending fill, or an external transfer) is at least one quantum and
+        still trips the invariant.
+
+        A custody-justified deficit is not an encumbrance: base this account's
+        own accumulation positions moved off-exchange, plus the transfer fees
+        their custody rows recorded, is added back as an allowance. A latched
+        position therefore keeps admitting buys, and a fully returned
+        position can still close and archive its fee residual. The allowance
+        is never spent: sale sizing stays bounded by the fresh free balance.
+        """
+        base = symbol.split("/")[0]
+        current_scope = accumulation_account_scope(self.config())
+        quantity = await self._owned_base_quantities(symbol, imported_quantity)
+        allowance = Decimal(0)
+        for holding in await model.OpenTrades.filter(symbol__startswith=base + "/"):
+            if holding.lifecycle_mode != "accumulation":
+                continue
+            owner = await model.AccumulationActivation.get_or_none(
+                holding_id=holding.id
+            )
+            if owner is None or owner.account_scope != current_scope:
+                raise AccumulationStateError("Holding ownership requires repair.")
+            custody = await model.AccumulationCustody.get_or_none(
+                activation_id=owner.id
+            )
+            # A row observed under another credential scope is stale evidence
+            # for this account and must not widen the allowed deficit (the
+            # rebind reset is the repair); the guard fails closed meanwhile.
+            if custody is not None and custody.scope == current_scope:
+                allowance += _custody_allowance(custody)
         if quantity <= 0:
             return
         free_decimal = Decimal(decimal_evidence(free))
-        if free_decimal >= quantity:
+        if free_decimal + allowance >= quantity:
             return
         # A deficit at or below one trading quantum *and* a small fraction
         # of the owned quantity is treated as an exchange-reporting
@@ -535,22 +701,20 @@ class AccumulationExchangeAdapter:
         # portion of the base unmanaged): a real shortfall is many
         # quanta, not a sub-percent rounding of the held total.
         factor = Decimal(1) / Decimal(100)  # 1% of the owned quantity
-        if client is not None:
-            market = (getattr(client, "markets", {}) or {}).get(symbol)
-            if isinstance(market, dict):
-                raw = (market.get("precision") or {}).get("amount")
-                if raw is not None:
-                    try:
-                        lot = Decimal(str(raw))
-                        if lot > 0:
-                            tolerance = min(lot, quantity * factor)
-                    except (InvalidOperation, ValueError):
-                        pass
-        if free_decimal + tolerance < quantity:
+        # Zero by default: with no market evidence there is no artifact
+        # allowance, and the guard fails closed on any deficit.
+        tolerance = Decimal(0)
+        quantum = (
+            _market_amount_precision(client, symbol) if client is not None else None
+        )
+        if quantum is not None:
+            tolerance = min(quantum, quantity * factor)
+        if free_decimal + tolerance + allowance < quantity:
             raise AccumulationStateError(
                 "Owned base is missing or encumbered: "
                 f"free={free_decimal} owned={quantity} "
-                f"deficit={quantity - free_decimal}."
+                f"custody_allowance={allowance} "
+                f"deficit={quantity - free_decimal - allowance}."
             )
 
     async def account_inventory(
@@ -697,7 +861,7 @@ class AccumulationExchangeAdapter:
             )
             await self._owned_base(
                 symbol,
-                balance["free"].get(base),
+                self._verified_zero_free(balance, symbol),
                 imported_quantity,
                 client=client,
             )
@@ -757,9 +921,8 @@ class AccumulationExchangeAdapter:
             balance_time = _balance_observed_at(
                 client, balance, started_ms=started, now_ms=self.clock_ms()
             )
-            await self._owned_base(
-                symbol, balance["free"].get(symbol.split("/")[0]), client=client
-            )
+            raw_free = self._verified_zero_free(balance, symbol)
+            await self._owned_base(symbol, raw_free, client=client)
             orders = await client.fetch_open_orders(symbol)
             if not isinstance(orders, list) or orders:
                 raise AccumulationStateError(
@@ -781,19 +944,61 @@ class AccumulationExchangeAdapter:
             ):
                 raise AccumulationStateError("Executable bid is stale.")
             requested = Decimal(canonical_decimal(quantity, positive=True))
+            # A sale can never spend base the venue does not currently hold
+            # free: a custody-justified deficit (off-exchange coins, a fee
+            # deducted from the return) is not sellable. Nor can it spend
+            # base another co-located position still owns on the venue: the
+            # reservation keeps every other position's on-venue quantity
+            # intact, so a fee deducted from the shared wallet can never be
+            # sold out of a co-located position's requirement.
+
+            # The reservation is custody-aware - a latched position
+            # reserves only the base its venue still holds, not the coins
+            # moved to hardware - so a sibling's latch cannot zero a
+            # genuine on-venue sale. The clamped remainder stays recorded
+            # and flows through the retry and dust-archive path, where the
+            # custody fee is recognized.
+            try:
+                free_base = (
+                    Decimal(decimal_evidence(raw_free))
+                    if raw_free is not None
+                    else Decimal(0)
+                )
+            except ValueError:
+                free_base = Decimal(0)
+            total_owned = await self._owned_base_quantities(symbol)
+            current_reserve, other_reserve = await self._on_venue_claims(
+                symbol, requested
+            )
+            other_owned = current_reserve + other_reserve
+            sellable = min(requested, max(free_base - other_owned, Decimal(0)))
+            quantum = _market_amount_precision(client, symbol)
+            quantum_str = str(quantum) if quantum is not None else None
             with localcontext() as context:
                 context.prec = 80
                 try:
                     amount = Decimal(
                         canonical_decimal(
-                            client.amount_to_precision(symbol, str(requested))
+                            client.amount_to_precision(symbol, str(sellable))
                         )
                     )
                 except ccxt.InvalidOrder as exc:
-                    raise AccumulationSaleSizeError("WAIT_PRECISION") from exc
+                    raise AccumulationSaleSizeError(
+                        "WAIT_PRECISION",
+                        free_base=str(free_base),
+                        total_owned_base=str(total_owned),
+                        other_on_venue_base=str(other_reserve),
+                        quantum=quantum_str,
+                    ) from exc
                 if amount == 0:
-                    raise AccumulationSaleSizeError("WAIT_PRECISION")
-            if amount > requested:
+                    raise AccumulationSaleSizeError(
+                        "WAIT_PRECISION",
+                        free_base=str(free_base),
+                        total_owned_base=str(total_owned),
+                        other_on_venue_base=str(other_reserve),
+                        quantum=quantum_str,
+                    )
+            if amount > sellable:
                 raise AccumulationStateError(
                     "Sale precision must never increase quantity."
                 )
@@ -805,7 +1010,13 @@ class AccumulationExchangeAdapter:
             if minimum is None:
                 raise AccumulationStateError("Exchange market-sale minimum is unknown.")
             if cost < Decimal(str(minimum)):
-                raise AccumulationSaleSizeError("WAIT_MINIMUM")
+                raise AccumulationSaleSizeError(
+                    "WAIT_MINIMUM",
+                    free_base=str(free_base),
+                    total_owned_base=str(total_owned),
+                    other_on_venue_base=str(other_reserve),
+                    quantum=quantum_str,
+                )
             for name, value in (("amount", amount), ("cost", cost)):
                 bounds = (market.get("limits") or {}).get(name) or {}
                 for bound in ("min", "max"):
@@ -815,6 +1026,24 @@ class AccumulationExchangeAdapter:
                     if (bound == "min" and value < limit) or (
                         bound == "max" and value > limit
                     ):
+                        if bound == "min":
+                            # A min-bound floor (amount or notional) is
+                            # the dust class: the archive proof re-derives
+                            # the dust arithmetic from this error's
+                            # evidence, and a fee-clamped remainder can
+                            # pass the minimum notional yet fall below
+                            # the venue minimum amount (limits.amount.min
+                            # implying a larger notional), which the bare
+                            # WAIT_SIZE_LIMIT stranded in Closing with no
+                            # archive path. A max-bound stays a plain size
+                            # limit: too-large is inventory to split.
+                            raise AccumulationSaleSizeError(
+                                "WAIT_MINIMUM",
+                                free_base=str(free_base),
+                                total_owned_base=str(total_owned),
+                                other_on_venue_base=str(other_reserve),
+                                quantum=quantum_str,
+                            )
                         raise AccumulationSaleSizeError("WAIT_SIZE_LIMIT")
             await self.account_scope(config)
             return AccumulationSaleInputs(

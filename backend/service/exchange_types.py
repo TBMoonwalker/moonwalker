@@ -189,7 +189,12 @@ class SoldCheckStatus(TypedDict, total=False):
 
 
 def canonical_decimal(value: str, *, positive: bool = False) -> str:
-    """Validate exact monetary strings without accepting binary float inputs."""
+    """Validate exact monetary strings without accepting binary float inputs.
+
+    The round-trip is total: every accepted value's canonical form is
+    itself within this contract's bounds, so a persisted value never
+    rejects itself when re-canonicalized.
+    """
     if not isinstance(value, str) or not value or len(value) > 128:
         raise ValueError("Expected a bounded decimal string.")
     try:
@@ -200,7 +205,10 @@ def canonical_decimal(value: str, *, positive: bool = False) -> str:
         raise ValueError("Decimal must be finite and nonnegative.")
     if abs(parsed.as_tuple().exponent) > 128:
         raise ValueError("Decimal exponent is out of bounds.")
-    return format(parsed, "f") if parsed else "0"
+    formatted = format(parsed, "f") if parsed else "0"
+    if len(formatted) > 128:
+        raise ValueError("Decimal canonical form exceeds the length bound.")
+    return formatted
 
 
 TERMINAL_ORDER_STATUSES = frozenset(

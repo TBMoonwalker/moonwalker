@@ -45,7 +45,7 @@ from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/config.log", "config")
 
-BACKUP_SCHEMA_VERSION = 3
+BACKUP_SCHEMA_VERSION = 7
 RECOVERY_MANIFEST_SCHEMA_VERSION = 1
 RECOVERY_MANIFEST_DISPOSITION = "quarantine_only"
 
@@ -61,6 +61,22 @@ TRADE_TABLE_MODELS: dict[str, type] = {
     "placement_intents": model.PlacementIntent,
     **ACCUMULATION_TABLE_MODELS,
 }
+
+
+def _accumulation_tables_missing(
+    schema_version: int, trade_data: dict[str, Any]
+) -> bool:
+    """True when a backup lacks a table its own schema version carries.
+
+    The custody section was added in schema 4; a backup from an older schema
+    never wrote it, so its absence there is that era's shape, not a partial
+    section. A schema-4 backup must carry the full table set, so a dropped
+    table still fails closed.
+    """
+    required = set(ACCUMULATION_TABLE_MODELS)
+    if schema_version < 4:
+        required.discard("accumulation_custody")
+    return not required <= set(trade_data.keys())
 
 
 def _serialize_value(value: Any) -> Any:
@@ -147,7 +163,8 @@ class BackupService:
         restore_trade_data: bool,
     ) -> dict[str, Any]:
         """Restore config-only or full backup payloads."""
-        if backup_payload.get("schema_version", 1) not in (1, 2, 3):
+        schema_version = backup_payload.get("schema_version", 1)
+        if schema_version not in (1, 2, 3, 4, 5, 6, 7):
             raise ValueError("Unsupported backup schema version.")
         config_rows = self._force_safe_restore_config(
             self._validate_config_rows(backup_payload.get("config"))
@@ -163,7 +180,7 @@ class BackupService:
             validated_trade_data = self._validate_trade_data(trade_data)
             self._assert_no_open_trade_campaign_residue(validated_trade_data)
             if any(validated_trade_data[name] for name in ACCUMULATION_TABLE_MODELS):
-                if not ACCUMULATION_TABLE_MODELS.keys() <= trade_data.keys():
+                if _accumulation_tables_missing(schema_version, trade_data):
                     raise ValueError("Accumulation backup is missing ownership tables.")
             quarantined_intents = self._validate_recovery_manifest(
                 backup_payload.get("sealed_recovery_manifest")
@@ -173,6 +190,7 @@ class BackupService:
                 quarantined_intents,
                 backup_payload.get("accumulation_strategies"),
                 config_rows,
+                schema_version=schema_version,
             )
         else:
             # A local numeric version ID is not portable without its immutable
@@ -192,10 +210,40 @@ class BackupService:
                 table_name: len(rows)
                 for table_name, rows in (validated_trade_data or {}).items()
             },
+            "custody": {"restored": 0, "retained_live": 0},
             "history_refreshed_symbols": [],
             "history_failed_symbols": [],
             "quarantined_placement_intents": len(quarantined_intents),
         }
+        # A backup that predates the custody section (schema < 4) has no say
+        # over the ledger: live rows survive the restore and reattach (the
+        # restored activations keep their stored identities). A backup that
+        # carries the section is authoritative, empty list included. The
+        # retained rows are captured before the restore transaction because
+        # the activation delete cascades to the ledger in between.
+        custody_counts = restore_summary["custody"]
+        custody_section_present = bool(validated_trade_data) and (
+            "accumulation_custody" in trade_data
+        )
+        retained_live_custody: list[dict[str, Any]] = []
+        if not custody_section_present and validated_trade_data:
+            restored_activation_ids = [
+                row["id"] for row in validated_trade_data["accumulation_activations"]
+            ]
+            if restored_activation_ids:
+                retained_live_custody = list(
+                    await model.AccumulationCustody.filter(
+                        activation_id__in=restored_activation_ids
+                    )
+                    .order_by("id")
+                    .values()
+                )
+        if custody_section_present:
+            custody_counts["restored"] = len(
+                validated_trade_data["accumulation_custody"]
+            )
+        else:
+            custody_counts["retained_live"] = len(retained_live_custody)
 
         async def _restore() -> None:
             async with in_transaction() as conn:
@@ -274,6 +322,16 @@ class BackupService:
                             ),
                             conn,
                         )
+                if not custody_section_present:
+                    # Only custody rows whose activation the backup carries
+                    # reattach to the restored identities; orphans were never
+                    # captured and are pruned by the delete above.
+                    for row in retained_live_custody:
+                        await self._create_restored_row(
+                            model.AccumulationCustody,
+                            self._deserialize_row(model.AccumulationCustody, row),
+                            conn,
+                        )
 
         config = await Config.instance()
         lock = await config._acquire_write_lock()
@@ -316,7 +374,7 @@ class BackupService:
         """
         findings: list[dict[str, Any]] = []
         schema_version = backup_payload.get("schema_version", 1)
-        if schema_version not in (1, 2, 3):
+        if schema_version not in (1, 2, 3, 4, 5, 6, 7):
             findings.append(
                 _finding(
                     "unsupported_schema_version",
@@ -387,15 +445,14 @@ class BackupService:
                     )
                 if any(
                     validated_trade_data.get(name) for name in ACCUMULATION_TABLE_MODELS
-                ):
-                    if not ACCUMULATION_TABLE_MODELS.keys() <= trade_data.keys():
-                        findings.append(
-                            _finding(
-                                "accumulation_incomplete",
-                                "blocking",
-                                "Accumulation backup is missing ownership tables.",
-                            )
+                ) and _accumulation_tables_missing(schema_version, trade_data):
+                    findings.append(
+                        _finding(
+                            "accumulation_incomplete",
+                            "blocking",
+                            "Accumulation backup is missing ownership tables.",
                         )
+                    )
                 quarantined_intents, manifest_findings = (
                     self._classify_recovery_manifest(
                         backup_payload.get("sealed_recovery_manifest")
@@ -429,6 +486,7 @@ class BackupService:
                             quarantined_intents,
                             backup_payload.get("accumulation_strategies"),
                             kept_rows,
+                            schema_version=schema_version,
                         )
                     except (ValueError, KeyError, TypeError) as exc:
                         findings.append(

@@ -1,4 +1,4 @@
-export type AccumulationAction = 'pause' | 'resume' | 'close' | 'retry_close' | 'archive_dust' | 'sell_partial' | 'reactivate' | 'retry_entry' | 'correct_import' | 'abandon_entry' | 'switch_strategy' | 'repair_order' | 'retire_command' | 'rebind_account' | 'adjust_inventory' | 'declare_ownership' | 'acknowledge_settlement' | 'restore_inventory'
+export type AccumulationAction = 'pause' | 'resume' | 'close' | 'retry_close' | 'archive_dust' | 'sell_partial' | 'reactivate' | 'retry_entry' | 'correct_import' | 'abandon_entry' | 'switch_strategy' | 'repair_order' | 'retire_command' | 'rebind_account' | 'adjust_inventory' | 'declare_ownership' | 'acknowledge_settlement' | 'restore_inventory' | 'reconcile_custody' | 'set_custody_tolerance' | 'attest_custody_key_scope' | 'acknowledge_custody_cross_check'
 
 export interface AccumulationOperation {
   operation_id: string
@@ -9,6 +9,8 @@ export interface AccumulationOperation {
   reason: string | null
   created_at?: string
   adjustment?: { direction: 'add' | 'remove'; quantity: string; note: string; before_quantity: string; after_quantity: string; before_cost: string | null; after_cost: string | null }
+  declared_off_exchange_base?: string | null
+  dust_tolerance?: string | null
 }
 
 export interface AccumulationStatus {
@@ -27,6 +29,7 @@ export interface AccumulationStatus {
   strategy_version: number | null
   inventory_restore_required?: boolean
   holding_integrity: 'unlinked' | 'owned' | 'invalid'
+  custody?: AccumulationCustody | AccumulationCustodyDisabled | null
   holding: null | {
     deal_id: string | null
     net_quantity: string | null
@@ -39,7 +42,47 @@ export interface AccumulationStatus {
   }
 }
 
+export interface AccumulationCustody {
+  venue: string
+  state: 'none' | 'active' | 'returning' | 'dust_pending'
+  // The row revision this view was taken from; review-based custody
+  // commands send it back and are rejected if the row moved on.
+  revision: number
+  latched: boolean
+  off_exchange_base: string | null
+  custody_fee_base: string | null
+  dust_tolerance: string | null
+  dust_tolerance_source: 'derived' | 'operator'
+  key_scope_attested: boolean
+  latched_since_ms: number | null
+  cross_check: 'venue_surplus' | 'venue_deficit' | null
+  cross_check_ms: number | null
+  cross_check_acknowledged_ms?: number | null
+  disabled?: 'dry_run'
+}
+
+/** The dry-run status surface: no row exists, detection is off by design. */
+export interface AccumulationCustodyDisabled {
+  disabled: 'dry_run'
+}
+
+export interface AccumulationCustodyMovement {
+  movement_id: string
+  txid: string | null
+  direction: 'in' | 'out' | null
+  status: string | null
+  amount: string | null
+  fee: string | null
+  internal: boolean
+  counted: boolean
+  cleared: boolean
+  reconciliation: boolean
+  observed_ms: number | null
+}
+
 export interface AccumulationDetail extends AccumulationStatus {
+  custody_movements?: AccumulationCustodyMovement[]
+  older_custody_movements?: boolean
   quarantined_orders?: Array<{ placement_operation_id: string; side: 'buy' | 'sell'; has_lookup_identity: boolean }>
   settled_commands?: AccumulationOperation[]
   quarantined_commands?: AccumulationOperation[]
@@ -70,6 +113,14 @@ export interface AccumulationCommand {
   expected_revision: number
   previous_operation_id?: string
   quantity?: string
+  off_exchange_base?: string
+  dust_tolerance?: string
+  // The custody row revision the operator reviewed (reconcile, tolerance
+  // and the cross-check acknowledgment are review-based).
+  custody_revision?: number
+  // The exact mismatch the acknowledgment confirms.
+  cross_check?: 'venue_surplus' | 'venue_deficit'
+  cross_check_ms?: number
   csv_content?: string
   target_version_id?: number
   placement_operation_id?: string

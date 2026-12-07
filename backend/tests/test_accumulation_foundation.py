@@ -270,6 +270,38 @@ def test_money_rejects_nonfinite_negative_and_float_values(value):
         canonical_decimal(value)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        # 130/129-char fixed-point expansions of 6-char inputs ...
+        "1e-128",
+        "1e-127",
+        # ... and 129/130/251-char expansions from coefficient digits.
+        "1e128",
+        "2.5e-127",
+        "9." + "9" * 122 + "e128",
+    ],
+)
+def test_money_rejects_expansions_beyond_the_length_bound(value):
+    # The input string is inside the length and exponent bounds, but the
+    # canonical form is not: accepting it would persist a value this same
+    # contract rejects on re-canonicalization (the round-trip is total).
+    with pytest.raises(AccumulationStateError):
+        canonical_decimal(value)
+
+
+def test_money_accepts_bounded_expansions_and_round_trips():
+    # Exactly at the 128-char bound on both sides ...
+    assert canonical_decimal("1e-126") == "0." + "0" * 125 + "1"
+    assert canonical_decimal("1e127") == "1" + "0" * 127
+    # ... and every accepted value's canonical form re-parses through
+    # the same contract without raising.
+    for value in ("0", "0.1", "1", "123.456", "1e-28", "1e-126", "1e127"):
+        once = canonical_decimal(value)
+        assert len(once) <= 128
+        assert canonical_decimal(once) == once
+
+
 def test_exact_decimals_observation_bounds_and_legacy_modes():
     assert (
         canonical_decimal("0.123456789123456789123456789")

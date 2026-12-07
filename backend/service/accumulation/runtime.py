@@ -44,17 +44,22 @@ from service.accumulation.portfolio import (
 from service.accumulation.recovery import AccumulationPlacementRecovery
 from service.accumulation.repair import AccumulationOrderRepair
 from service.accumulation.sales import AccumulationCommandExecutor
-from service.accumulation.state import load_accumulation_context
+from service.accumulation.state import (
+    AccumulationConflictError,
+    load_accumulation_context,
+)
 from service.accumulation.status_events import AccumulationStatusEvents
 from service.accumulation.strategy import (
     AccumulationParameters,
     effective_accumulation_parameters,
 )
+from service.database import run_sqlite_write_with_retry
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.order_requests import normalize_order_symbol
 from service.strategy_runtime import load_accumulation_strategy_version
 from service.trading_controls import is_global_trading_paused
 from service.trading_maintenance import trading_maintenance_barrier
+from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")
 
@@ -193,28 +198,52 @@ class AccumulationRuntime:
         A position whose base sits off-exchange beyond tolerance cannot be
         archived out from under the latch; the command is rejected with the
         custody reason and the operator re-issues after the coins return.
+        The gate resolves the activation by its normalized symbol and journals
+        the rejection atomically under the mutation coordinator, so a reused
+        operation_id never returns a receipt for another request and a
+        concurrent duplicate cannot race an integrity error. The archive commit
+        re-checks the latch (dust.py), closing the window this check leaves
+        before the exchange I/O.
         """
-        activation = await model.AccumulationActivation.get_or_none(
-            symbol=payload["symbol"]
-        )
-        if activation is not None:
-            custody = await model.AccumulationCustody.get_or_none(
-                activation_id=activation.id
-            )
-            if custody is not None and Decimal(custody.off_exchange_base) > Decimal(
-                custody.dust_tolerance
-            ):
-                command = AccumulationCommand.from_dict(payload)
+        symbol = normalize_order_symbol(payload["symbol"])
+        command = AccumulationCommand.from_dict(payload)
+        request = command.request_json(scope)
+
+        async def persist() -> AccumulationCommandResult | None:
+            async with in_transaction() as connection:
+                activation = await model.AccumulationActivation.get_or_none(
+                    symbol=symbol
+                ).using_db(connection)
+                if activation is None:
+                    return None
+                custody = await model.AccumulationCustody.get_or_none(
+                    activation_id=activation.id
+                ).using_db(connection)
+                # A row observed under another credential scope is stale
+                # evidence for this account and can never gate it (the
+                # rebind reset is the repair).
+                if (
+                    custody is None
+                    or custody.scope != scope
+                    or Decimal(custody.off_exchange_base)
+                    <= Decimal(custody.dust_tolerance)
+                ):
+                    return None
                 prior = await model.AccumulationLifecycleOperation.get_or_none(
                     operation_id=command.operation_id
-                )
+                ).using_db(connection)
                 if prior is not None:
+                    if prior.action != "archive_dust" or prior.request_json != request:
+                        raise AccumulationConflictError(
+                            "Operation ID was already used for another request."
+                        )
                     return AccumulationCommandResult.from_operation(prior)
                 await model.AccumulationLifecycleOperation.create(
+                    using_db=connection,
                     operation_id=command.operation_id,
                     activation=activation,
                     action="archive_dust",
-                    request_json=command.request_json(scope),
+                    request_json=request,
                     status="rejected",
                     previous_state=activation.state,
                     previous_paused=activation.explicitly_paused,
@@ -230,6 +259,17 @@ class AccumulationRuntime:
                     activation.revision,
                     OFF_EXCHANGE_CUSTODY_ACTIVE,
                 )
+
+        async with lifecycle_mutation_coordinator.mutation(symbol) as admitted:
+            if not admitted:
+                raise AccumulationConflictError(
+                    "Lifecycle changes are paused during maintenance."
+                )
+            rejected = await run_sqlite_write_with_retry(
+                persist, "rejecting dust archive under custody"
+            )
+        if rejected is not None:
+            return rejected
         from service.accumulation.dust import archive_accumulation_dust
 
         return await archive_accumulation_dust(payload, self.adapter)
@@ -251,7 +291,10 @@ class AccumulationRuntime:
             return
         try:
             await self.custody.observe(activation, config)
-        except _EXPECTED_FAILURES as exc:
+        except Exception as exc:  # noqa: BLE001 - a custody poll must never take
+            # down the trading lifespan: an unexpected ledger or accounting
+            # bug is logged and held out of the trading status, and the
+            # persisted row keeps the last known latch.
             failure = ("WAIT_CUSTODY", type(exc).__name__)
             marker = (activation.symbol, "custody")
             if self._failures.get(marker) != failure:
@@ -323,6 +366,13 @@ class AccumulationRuntime:
         if now >= self._next_input_wake_ms:
             self._next_input_wake_ms = now + 5000
             self._wake.set()
+
+    @property
+    def dry_run(self) -> bool:
+        """Current runtime mode for the custody status surface."""
+        if self._config is None:
+            return True
+        return self._config.get("dry_run", True) is True
 
     def _refresh_config(self) -> dict[str, Any]:
         config = self.adapter.config()
@@ -635,7 +685,12 @@ class AccumulationRuntime:
             "last_cross_check",
             "last_cross_check_ms",
             "latched_since_ms",
-            "updated_at",
+            # The revision and the acceptance timestamp are the fields a
+            # review-based custody command commits against: without them a
+            # dashboard keeps a stale view of exactly the state it is about
+            # to acknowledge.
+            "revision",
+            "cross_check_acknowledged_at_ms",
         )
         fingerprint = json.dumps(
             [
@@ -644,6 +699,7 @@ class AccumulationRuntime:
                 self.status,
                 self.wait_conditions,
                 self.current_account_scope if rows else None,
+                self.dry_run,
             ],
             sort_keys=True,
             default=str,

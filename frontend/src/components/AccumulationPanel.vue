@@ -12,11 +12,29 @@ const panel = props.context ?? useAccumulationPanel(requestedSymbol.value)
 watch(requestedSymbol, symbol => {
   if (symbol && symbol !== panel.selected.value) void panel.selectSymbol(symbol)
 })
-const { visible, available, rows, selected, detail, loading, fresh, busy, error, notice, draft, uncertain, csv, actions, disabled } = panel
+const { visible, available, rows, selected, detail, loading, fresh, busy, error, notice, draft, uncertain, csv, actions, disabled, custodyTolerance, custodyReconciliation, custodyAttestation } = panel
 
 const fieldId = (name: string) => `${selected.value ?? 'accumulation'}-${name}`
 const quote = computed(() => detail.value?.symbol.split('/')[1] ?? '')
 const base = computed(() => detail.value?.symbol.split('/')[0] ?? '')
+const custody = computed(() => (detail.value?.custody && 'latched' in detail.value.custody ? detail.value.custody : null))
+const custodyDisabled = computed(() => detail.value?.custody?.disabled === 'dry_run')
+const lastCustodyTxid = computed(() => {
+  const movements = detail.value?.custody_movements ?? []
+  // The projection concatenates every withdrawal before every deposit
+  // regardless of the venue timestamps: the latest movement is the max
+  // observed_ms, never the last appended entry.
+  let latest: { txid: string; observed: number } | null = null
+  for (const movement of movements) {
+    if (movement?.txid && movement.observed_ms != null && (!latest || movement.observed_ms > latest.observed)) {
+      latest = { txid: movement.txid, observed: movement.observed_ms }
+    }
+  }
+  return latest?.txid ?? null
+})
+function formatCustodyTime(ms: number): string {
+  return new Date(ms).toLocaleString()
+}
 const routineActions = computed(() => actions.value.filter(action => ['pause', 'resume', 'close', 'retry_close', 'archive_dust', 'reactivate', 'abandon_entry', 'retry_entry'].includes(action)))
 const secondaryActions = computed(() => actions.value.filter(action => !routineActions.value.includes(action) && action !== 'sell_partial' && action !== 'switch_strategy'))
 const repairOptions = computed(() => (detail.value?.quarantined_orders ?? []).filter(order => order.has_lookup_identity).map((order, index) => ({ value: order.placement_operation_id, label: `${order.side === 'buy' ? 'Buy' : 'Manual sale'} · restored order ${index + 1}` })))
@@ -95,6 +113,15 @@ watch([() => props.intent?.id, fresh], async () => {
       <n-alert v-if="detail.state === 'closing'" type="warning">
         Closing blocks new buys. Any remaining quantity stays recorded, including dust below the exchange minimum. Retry a sellable remainder, or explicitly archive unsellable dust. Unsettled orders must reconcile first.
       </n-alert>
+      <n-alert v-if="custodyDisabled" type="info" role="status">
+        Custody detection is disabled (dry run).
+      </n-alert>
+      <n-alert v-if="custody?.latched" type="warning" role="alert">
+        {{ custody.off_exchange_base ?? 'Unknown' }} {{ base }} sits off-exchange beyond the {{ custody.dust_tolerance ?? 'unknown' }} {{ base }} tolerance{{ custody.custody_fee_base && custody.custody_fee_base !== '0' ? ` · ${custody.custody_fee_base} ${base} paid in transfer fees` : '' }}{{ custody.latched_since_ms ? ` · detected since ${formatCustodyTime(custody.latched_since_ms)}` : '' }}{{ lastCustodyTxid ? ` · last move ${lastCustodyTxid}` : '' }}. The sell leg is blocked: close, sell part and dust archival are rejected until the coins return to the exchange, or the off-exchange total is reconciled or the tolerance raised.
+      </n-alert>
+      <n-alert v-if="custody && custody.cross_check" type="warning" role="alert">
+        Custody cross-check: the exchange balance no longer matches the custody ledger ({{ custody.cross_check === 'venue_surplus' ? 'more base on the exchange than the ledger expects' : 'less base on the exchange than the ledger expects' }}). The exchange total also carries same-base coins from other positions (DCA or manually held). Reconcile the off-exchange total so the recorded number matches reality before closing, or acknowledge the mismatch if the difference is deliberate.{{ custody.cross_check_acknowledged_ms ? ' The mismatch is acknowledged: the repeated alert stays paused until it changes.' : '' }}
+      </n-alert>
       <n-alert v-if="draft" type="warning" role="region" aria-label="Review trade action">
         <h4 ref="reviewHeading" tabindex="-1">Review {{ accumulationActionLabels[draft.action].toLowerCase() }} · {{ draft.symbol }}</h4>
         <p>{{ accumulationActionCopy(draft.action, draft.symbol) }}</p>
@@ -105,6 +132,10 @@ watch([() => props.intent?.id, fresh], async () => {
           <p>Reason: {{ draft.note }}</p>
         </template>
         <p v-if="draft.action === 'declare_ownership'">Ownership declared for <strong>{{ draft.confirmation }}</strong>: {{ draft.note }}</p>
+        <p v-if="draft.action === 'reconcile_custody'">Declare <strong>{{ draft.off_exchange_base }}</strong> {{ base }} off-exchange (current ledger: <strong>{{ custody?.off_exchange_base ?? 'unknown' }}</strong>). The sell latch follows the declared total immediately.</p>
+        <p v-if="draft.action === 'set_custody_tolerance'">Set the tolerance to <strong>{{ draft.dust_tolerance }}</strong> {{ base }} (current: <strong>{{ custody?.dust_tolerance ?? 'unknown' }}</strong> {{ base }}{{ custody?.dust_tolerance_source === 'operator' ? ', operator-set' : ', derived from the venue fee' }}).</p>
+        <p v-if="draft.action === 'attest_custody_key_scope'">Record that the configured exchange API key carries no withdrawal permission. The custody path stays read-only; this statement never moves coins or places orders.</p>
+        <p v-if="draft.action === 'acknowledge_custody_cross_check'">Record that the current exchange-balance mismatch is known and deliberate (for example a DCA or manually held position in the same base on this venue). The repeated alert stays paused while this exact mismatch stands; a different or a later mismatch alerts again. The sell latch, the custody ledger and the totals are untouched; no coins move and no order is placed.</p>
         <p v-if="reviewedRepair">Selected order: {{ reviewedRepair.label }}</p>
         <p v-if="draft.action === 'retire_command' && reviewedRetirement">Selected command: {{ reviewedRetirement.label }}</p>
         <pre v-if="draft.csv_content" class="accumulation-csv-review">{{ draft.csv_content }}</pre>
@@ -154,6 +185,28 @@ watch([() => props.intent?.id, fresh], async () => {
         </template>
         <label :for="fieldId('accumulation-adjustment-note')">Correction reason</label>
         <n-input v-model:value="panel.adjustmentNote.value" :disabled="disabled" :input-props="{ id: fieldId('accumulation-adjustment-note'), maxlength: 500 }" placeholder="Why this inventory declaration needs correction" />
+      </details>
+      <details v-if="actions.includes('reconcile_custody')" class="accumulation-input">
+        <summary>Custody reconciliation</summary>
+        <p>Declare the exact {{ base }} quantity held off-exchange, for example in a hardware wallet. The statement commits to the custody ledger as a reconciliation entry; the sell latch follows the declared total, and the next balance cross-check re-detects any real mismatch. No coins are moved.</p>
+        <label :for="fieldId('custody-reconciliation')">Off-exchange quantity · {{ base }}</label>
+        <n-input v-model:value="custodyReconciliation" :disabled="disabled" :input-props="{ id: fieldId('custody-reconciliation'), inputmode: 'decimal' }" placeholder="Exact off-exchange quantity (0 to release the latch)" />
+        <n-button :disabled="disabled || !custodyReconciliation" @click="prepare('reconcile_custody', $event)">Review custody reconciliation</n-button>
+      </details>
+      <details v-if="actions.includes('set_custody_tolerance')" class="accumulation-input">
+        <summary>Custody tolerance</summary>
+        <p>The residual threshold under which off-exchange quantities stop blocking the sell leg. {{ custody?.dust_tolerance_source === 'operator' ? 'An operator value is in effect.' : 'The venue-fee value was derived automatically.' }} A credential change re-derives it.</p>
+        <label :for="fieldId('custody-tolerance')">Tolerance · {{ base }}</label>
+        <n-input v-model:value="custodyTolerance" :disabled="disabled" :input-props="{ id: fieldId('custody-tolerance'), inputmode: 'decimal' }" placeholder="New tolerance in base units" />
+        <n-button :disabled="disabled || !custodyTolerance" @click="prepare('set_custody_tolerance', $event)">Review custody tolerance</n-button>
+      </details>
+      <details v-if="actions.includes('attest_custody_key_scope')" class="accumulation-input">
+        <summary>Exchange key scope attestation</summary>
+        <p>Record your statement that the configured exchange API key carries no withdrawal permission. The custody path is read-only by construction; the stored statement never gates, enables or moves anything. A credential change asks for it again.</p>
+        <n-checkbox v-model:checked="custodyAttestation" :disabled="disabled" aria-label="I confirm the configured exchange API key carries no withdrawal permission">
+          I confirm the configured exchange API key carries no withdrawal permission
+        </n-checkbox>
+        <n-button :disabled="disabled || !custodyAttestation" @click="prepare('attest_custody_key_scope', $event)">Review key-scope attestation</n-button>
       </details>
       <div v-if="actions.includes('repair_order')" class="accumulation-input">
         <label :for="fieldId('accumulation-repair-order')">Quarantined order</label>
