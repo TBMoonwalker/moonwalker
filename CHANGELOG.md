@@ -2,6 +2,46 @@
 
 All notable changes to Moonwalker are documented in this file.
 
+## [6.5.0.0] - 2026-12-07
+
+### Added
+
+- Hardware-wallet support for accumulation mode. The bot now watches
+  the exchange's movement history for the position's base asset, keeps
+  a running account of coins that left the exchange and coins that came
+  back, and blocks selling while managed coins remain off-exchange
+  beyond a small dust tolerance, so a sale can never spend coins that
+  are not sitting on the exchange.
+- Custody tools for the operator. The dashboard now shows the custody
+  state, including when the off-exchange position was detected and the
+  latest movement, a Reconcile command declares the actual
+  off-exchange balance when the exchange misses a movement, a
+  dust-tolerance setting controls the threshold below which an
+  off-exchange balance stops blocking a sale, and the recovery actions
+  stay available while a partial sale or close is pending.
+- A periodic balance cross-check compares the exchange balance against
+  the custody ledger and surfaces standing mismatches the operator can
+  acknowledge. It keeps running through movement-history outages and
+  against an empty ledger, so a stale off-exchange balance eventually
+  shows up even when the history endpoint is degraded.
+- Custody state in portable backups. The off-exchange account carries
+  through backup and restore and is validated on the way in, so a
+  restored instance cannot sell against a stale off-exchange balance.
+- Sub-lot remainders: a close whose unsold remainder falls below the
+  venue's minimum order size now archives it as unsellable dust
+  instead of stranding the position, and the exchange transfer fee
+  that moved the position's coins is recognized as a realized cost at
+  close or archive and survives analytics rebuilds.
+
+### Changed
+
+- Accumulation refuses to open a second position in the same base
+  asset against the same exchange account, so one exchange transfer
+  can no longer be booked against two positions.
+- Rotating the exchange credentials re-anchors the position's
+  off-exchange account, and evidence observed under another credential
+  scope can no longer gate the new binding.
+
 ## [6.4.1.0] - 2026-11-25
 
 ### Changed
