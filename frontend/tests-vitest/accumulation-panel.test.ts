@@ -9,7 +9,7 @@ import AccumulationStrategyAssignment from '../src/components/config/Accumulatio
 import { NSelect } from 'naive-ui/es/select'
 import { useAccumulationPanel } from '../src/composables/useAccumulationPanel'
 import { accumulationActions } from '../src/helpers/accumulation'
-import type { AccumulationDetail, AccumulationCommand } from '../src/types/accumulation'
+import type { AccumulationCustody, AccumulationDetail, AccumulationCommand } from '../src/types/accumulation'
 
 const api = vi.hoisted(() => ({ ACTIVATION_PAGE_SIZE: 25, fetchAccumulationPage: vi.fn(), fetchAccumulationDetail: vi.fn(), fetchAccumulationStrategies: vi.fn(), sendAccumulationCommand: vi.fn(), accumulationErrorStatus: vi.fn() }))
 vi.mock('../src/api/accumulation', () => api)
@@ -753,6 +753,244 @@ describe('accumulation controls', () => {
     await click(wrapper, 'Cancel')
     expect(document.activeElement).toBe(button.element)
     wrapper.unmount()
+  })
+
+  const custodyRow = (overrides: Partial<AccumulationCustody> = {}): AccumulationCustody => ({
+    venue: 'binance', state: 'active', revision: 0, latched: true, off_exchange_base: '1.5',
+    custody_fee_base: '0.0003', dust_tolerance: '0.0003', dust_tolerance_source: 'derived',
+    key_scope_attested: false, latched_since_ms: null, cross_check: null, cross_check_ms: null, ...overrides,
+  })
+
+  it('offers custody controls only once detection has initialized, in idle states', () => {
+    expect(accumulationActions(snapshot())).not.toContain('set_custody_tolerance')
+    expect(accumulationActions(snapshot())).not.toContain('reconcile_custody')
+    expect(accumulationActions(snapshot())).not.toContain('attest_custody_key_scope')
+    const latched = accumulationActions(snapshot({ custody: custodyRow() }))
+    expect(latched).toContain('reconcile_custody')
+    expect(latched).toContain('set_custody_tolerance')
+    expect(latched).toContain('attest_custody_key_scope')
+    // A recorded statement is not offered again.
+    expect(accumulationActions(snapshot({ custody: custodyRow({ key_scope_attested: true }) }))).not.toContain('attest_custody_key_scope')
+    // No latch and no mismatch: only the tolerance control is offered.
+    const dust = accumulationActions(snapshot({ custody: custodyRow({ latched: false, state: 'dust_pending', off_exchange_base: '0.0002' }) }))
+    expect(dust).not.toContain('reconcile_custody')
+    expect(dust).not.toContain('acknowledge_custody_cross_check')
+    expect(dust).toContain('set_custody_tolerance')
+    // A cross-check mismatch offers the reconciliation even without a latch,
+    // and the acceptance beside it.
+    const mismatch = accumulationActions(snapshot({ custody: custodyRow({ latched: false, state: 'dust_pending', off_exchange_base: '0.0002', cross_check: 'venue_surplus' }) }))
+    expect(mismatch).toContain('reconcile_custody')
+    expect(mismatch).toContain('acknowledge_custody_cross_check')
+    // The dry-run surface has no row: no custody control is offered.
+    expect(accumulationActions(snapshot({ custody: { disabled: 'dry_run' } }))).not.toContain('attest_custody_key_scope')
+    expect(accumulationActions(snapshot({ custody: { disabled: 'dry_run' } }))).not.toContain('set_custody_tolerance')
+    // An in-flight close keeps the latch-release controls beside the sale
+    // controls: they release the custody latch without touching the close.
+    // The attestation stays an idle control.
+    const closing = accumulationActions(snapshot({ state: 'closing', custody: custodyRow(), operations: [{ operation_id: 'close-1', action: 'close', status: 'pending', result_state: 'closing', result_revision: 12, reason: null }] }))
+    expect(closing).toContain('retry_close')
+    expect(closing).toContain('reconcile_custody')
+    expect(closing).toContain('set_custody_tolerance')
+    expect(closing).not.toContain('attest_custody_key_scope')
+    // No standing mismatch while closing: nothing to accept.
+    expect(closing).not.toContain('acknowledge_custody_cross_check')
+    // A mismatch beside an in-flight close offers the acceptance too: the
+    // stranded-sale case is exactly when the operator needs it.
+    const closingMismatch = accumulationActions(snapshot({ state: 'closing', custody: custodyRow({ cross_check: 'venue_surplus' }), operations: [{ operation_id: 'close-1', action: 'close', status: 'pending', result_state: 'closing', result_revision: 12, reason: null }] }))
+    expect(closingMismatch).toContain('acknowledge_custody_cross_check')
+  })
+
+  it('keeps the latch-release controls beside a pending partial sale', () => {
+    // The backend admits the review-based custody commands beside a pending
+    // partial sale; the dashboard must offer them there too - the stuck
+    // sale is exactly the state where the operator needs them.
+    const sale = { operation_id: 'sell-1', action: 'sell_partial', status: 'pending', result_state: 'selling_partial', result_revision: 12, reason: null }
+    const partial = accumulationActions(snapshot({ state: 'selling_partial', custody: custodyRow(), operations: [sale] }))
+    expect(partial).toContain('reconcile_custody')
+    expect(partial).toContain('set_custody_tolerance')
+    // The attestation and the exit controls stay out of the pending sale.
+    expect(partial).not.toContain('attest_custody_key_scope')
+    expect(partial).not.toContain('retry_close')
+    // No standing mismatch: nothing to accept.
+    expect(partial).not.toContain('acknowledge_custody_cross_check')
+    // A mismatch beside the stuck partial sale offers the acceptance too.
+    const partialMismatch = accumulationActions(snapshot({ state: 'selling_partial', custody: custodyRow({ cross_check: 'venue_surplus' }), operations: [sale] }))
+    expect(partialMismatch).toContain('acknowledge_custody_cross_check')
+    // Detection not initialized yet: nothing to offer.
+    expect(accumulationActions(snapshot({ state: 'selling_partial', operations: [sale] }))).toEqual([])
+  })
+
+  it('shows the latch since time and the latest movement in the blocked banner', async () => {
+    const since = Date.parse('2026-12-06T10:00:00Z')
+    api.fetchAccumulationDetail.mockResolvedValue(snapshot({
+      custody: custodyRow({ latched_since_ms: since }),
+      custody_movements: [
+        { movement_id: 'reconciliation-1', txid: null, direction: 'out', status: 'final', amount: '1.5', fee: '0', internal: false, counted: true, cleared: false, reconciliation: true, observed_ms: since - 60000 },
+        { movement_id: 'm2', txid: 'chain-tx-abc', direction: 'out', status: 'final', amount: '1.5', fee: '0.0003', internal: false, counted: true, cleared: false, reconciliation: false, observed_ms: since - 30000 },
+      ],
+    }))
+    const wrapper = mount(AccumulationPanel)
+    await flushPromises()
+    expect(wrapper.text()).toContain('detected since')
+    expect(wrapper.text()).toContain(new Date(since).toLocaleString())
+    // The reconciliation marker has no txid: the latest venue movement wins.
+    expect(wrapper.text()).toContain('last move chain-tx-abc')
+    wrapper.unmount()
+  })
+
+  it('picks the latest movement by venue time, not append order', async () => {
+    // The projection concatenates every withdrawal before every deposit
+    // regardless of the venue timestamps: an older deposit sits after a
+    // newer withdrawal in the list, so the latest movement is the max
+    // observed_ms, never the last appended entry.
+    api.fetchAccumulationDetail.mockResolvedValue(snapshot({
+      custody: custodyRow(),
+      custody_movements: [
+        { movement_id: 'm-withdraw', txid: 'chain-tx-newer', direction: 'out', status: 'final', amount: '1.5', fee: '0.0003', internal: false, counted: true, cleared: false, reconciliation: false, observed_ms: 2_000_000 },
+        { movement_id: 'm-deposit', txid: 'chain-tx-older', direction: 'in', status: 'final', amount: '1', fee: '0', internal: false, counted: true, cleared: false, reconciliation: false, observed_ms: 1_000_000 },
+      ],
+    }))
+    const wrapper = mount(AccumulationPanel)
+    await flushPromises()
+    expect(wrapper.text()).toContain('last move chain-tx-newer')
+    expect(wrapper.text()).not.toContain('chain-tx-older')
+    wrapper.unmount()
+  })
+
+  it('states that custody detection is disabled in dry run, with or without stale evidence', async () => {
+    api.fetchAccumulationDetail.mockResolvedValue(snapshot({ custody: { disabled: 'dry_run' } }))
+    const wrapper = mount(AccumulationPanel)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Custody detection is disabled (dry run)')
+    expect(wrapper.text()).not.toContain('The sell leg is blocked')
+    wrapper.unmount()
+
+    api.fetchAccumulationDetail.mockResolvedValue(snapshot({ custody: custodyRow({ disabled: 'dry_run' }) }))
+    const stale = mount(AccumulationPanel)
+    await flushPromises()
+    expect(stale.text()).toContain('Custody detection is disabled (dry run)')
+    // The stale latch evidence stays visible alongside the note.
+    expect(stale.text()).toContain('The sell leg is blocked')
+    stale.unmount()
+  })
+
+  it('records the key-scope attestation only after the explicit statement', async () => {
+    const row = snapshot({ custody: custodyRow() })
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const { panel } = harness()
+    await flushPromises()
+    panel.prepare('attest_custody_key_scope')
+    expect(panel.draft.value).toBeNull()
+    panel.custodyAttestation.value = true
+    panel.prepare('attest_custody_key_scope')
+    expect(api.sendAccumulationCommand).not.toHaveBeenCalled()
+    expect(panel.draft.value).toMatchObject({ action: 'attest_custody_key_scope', expected_revision: 12 })
+    await panel.submit()
+    expect(api.sendAccumulationCommand).toHaveBeenCalledTimes(1)
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).toMatchObject({ symbol: 'BTC/USDC', action: 'attest_custody_key_scope' })
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).not.toHaveProperty('off_exchange_base')
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).not.toHaveProperty('dust_tolerance')
+  })
+
+  it('surfaces the blocked sell leg and reviews a custody reconciliation', async () => {
+    const row = snapshot({ custody: custodyRow() })
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const wrapper = mount(AccumulationPanel)
+    await flushPromises()
+    expect(wrapper.text()).toContain('1.5 BTC sits off-exchange beyond the 0.0003 BTC tolerance')
+    expect(wrapper.text()).toContain('The sell leg is blocked')
+    expect(wrapper.text()).not.toContain('Custody cross-check')
+    const reconciliation = wrapper.findAll('details').find(details => details.text().includes('Custody reconciliation'))
+    expect(reconciliation, 'reconciliation section').toBeDefined()
+    wrapper.unmount()
+
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const { panel } = harness()
+    await flushPromises()
+    panel.prepare('reconcile_custody')
+    expect(panel.draft.value).toBeNull()
+    panel.custodyReconciliation.value = '0.5'
+    panel.prepare('reconcile_custody')
+    expect(api.sendAccumulationCommand).not.toHaveBeenCalled()
+    // The declaration commits over the reviewed row: the row's revision
+    // travels with the command.
+    expect(panel.draft.value).toMatchObject({ action: 'reconcile_custody', off_exchange_base: '0.5', expected_revision: 12, custody_revision: 0 })
+    await panel.submit()
+    expect(api.sendAccumulationCommand).toHaveBeenCalledTimes(1)
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).toMatchObject({ symbol: 'BTC/USDC', action: 'reconcile_custody', off_exchange_base: '0.5', custody_revision: 0 })
+  })
+
+  it('surfaces the cross-check mismatch and reviews a custody tolerance override', async () => {
+    const row = snapshot({ custody: custodyRow({ latched: false, state: 'dust_pending', off_exchange_base: '0.0002', cross_check: 'venue_surplus', dust_tolerance_source: 'operator', dust_tolerance: '2' }) })
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const wrapper = mount(AccumulationPanel)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Custody cross-check')
+    expect(wrapper.text()).toContain('more base on the exchange than the ledger expects')
+    expect(wrapper.text()).not.toContain('The sell leg is blocked')
+    wrapper.unmount()
+
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const { panel } = harness()
+    await flushPromises()
+    panel.custodyTolerance.value = '0'
+    panel.prepare('set_custody_tolerance')
+    expect(panel.draft.value).toBeNull()
+    panel.custodyTolerance.value = '3.5'
+    panel.prepare('set_custody_tolerance')
+    expect(panel.draft.value).toMatchObject({ action: 'set_custody_tolerance', dust_tolerance: '3.5', expected_revision: 12, custody_revision: 0 })
+    await panel.submit()
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).toMatchObject({ symbol: 'BTC/USDC', action: 'set_custody_tolerance', dust_tolerance: '3.5', custody_revision: 0 })
+  })
+
+  it('keeps the cross-check banner visible while the latch holds, and reviews an acceptance', async () => {
+    // The stranded-sale case: the latch blocks the sell leg and the
+    // mismatch explains why; both must be visible at once.
+    const row = snapshot({ custody: custodyRow({ cross_check: 'venue_surplus', cross_check_ms: 9000 }) })
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const wrapper = mount(AccumulationPanel)
+    await flushPromises()
+    expect(wrapper.text()).toContain('The sell leg is blocked')
+    expect(wrapper.text()).toContain('Custody cross-check')
+    expect(wrapper.text()).not.toContain('acknowledged')
+    wrapper.unmount()
+
+    // An accepted mismatch states that the repeated alert is paused.
+    api.fetchAccumulationDetail.mockResolvedValue(
+      snapshot({ custody: custodyRow({ cross_check: 'venue_surplus', cross_check_acknowledged_ms: 1234 }) }),
+    )
+    const acknowledged = mount(AccumulationPanel)
+    await flushPromises()
+    expect(acknowledged.text()).toContain('Custody cross-check')
+    expect(acknowledged.text()).toContain('acknowledged')
+    acknowledged.unmount()
+
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const { panel } = harness()
+    await flushPromises()
+    panel.prepare('acknowledge_custody_cross_check')
+    expect(api.sendAccumulationCommand).not.toHaveBeenCalled()
+    expect(panel.draft.value).toMatchObject({ action: 'acknowledge_custody_cross_check', expected_revision: 12 })
+    await panel.submit()
+    expect(api.sendAccumulationCommand).toHaveBeenCalledTimes(1)
+    // The acceptance confirms the exact mismatch the operator reviewed:
+    // the kind, its timestamp and the row revision all travel with it.
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).toMatchObject({ symbol: 'BTC/USDC', action: 'acknowledge_custody_cross_check', custody_revision: 0, cross_check: 'venue_surplus', cross_check_ms: 9000 })
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).not.toHaveProperty('off_exchange_base')
+    expect(api.sendAccumulationCommand.mock.calls[0][0]).not.toHaveProperty('dust_tolerance')
+  })
+
+  it('does not prepare an acceptance from an incomplete mismatch view', async () => {
+    // The kind without its timestamp is not a complete review: the
+    // acceptance must not be drafted over a view it cannot name exactly.
+    const row = snapshot({ custody: custodyRow({ cross_check: 'venue_surplus', cross_check_ms: null }) })
+    api.fetchAccumulationDetail.mockResolvedValue(row)
+    const { panel } = harness()
+    await flushPromises()
+    panel.prepare('acknowledge_custody_cross_check')
+    expect(panel.draft.value).toBeNull()
+    expect(api.sendAccumulationCommand).not.toHaveBeenCalled()
+    expect(panel.error.value).toContain('no standing cross-check mismatch')
   })
 
 })

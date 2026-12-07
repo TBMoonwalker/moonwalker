@@ -6,12 +6,20 @@ Conflicting local strategy IDs fail closed; restore never overwrites a strategy.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
 import model
-from service.accumulation.contracts import AccumulationLifecycle
+from service.accumulation.contracts import (
+    CUSTODY_STATES,
+    AccumulationLifecycle,
+    custody_ledger_valid,
+    custody_quantity_bounded,
+    recognized_fees_valid,
+)
 from tortoise.backends.base.client import BaseDBAsyncClient
 
 ACCUMULATION_TABLE_MODELS: dict[str, type] = {
@@ -21,6 +29,10 @@ ACCUMULATION_TABLE_MODELS: dict[str, type] = {
     "accumulation_attempts": model.AccumulationAttempt,
     "accumulation_lifecycle_operations": model.AccumulationLifecycleOperation,
     "accumulation_fill_checkpoints": model.AccumulationFillCheckpoint,
+    # The custody row stays last: restore deletes in reversed order (the
+    # ledger vanishes before the activation it points at) and inserts in
+    # dict order (after the activation exists).
+    "accumulation_custody": model.AccumulationCustody,
 }
 _VERSION_TABLES = {
     "accumulation_activations": "strategy_version_id",
@@ -105,11 +117,91 @@ def _index(rows: Any, key: str = "id") -> dict[Any, dict[str, Any]]:
     return result
 
 
+def _fill_custody_version_defaults(row: dict[str, Any], schema_version: int) -> None:
+    """Fill fields newer than the backup's schema with their era defaults.
+
+    The recognized-fee record arrived with schema 5, the cross-check
+    acknowledgment with schema 6 and the review revision counter with schema
+    7; an older custody row never wrote them and must not read as
+    incomplete. The revision is local optimistic-concurrency state, so an
+    era without it starts from a fresh counter. The rows are normalized
+    copies, so the filled values flow straight into the restore.
+    """
+    if schema_version < 5:
+        row["recognized_fees_json"] = "[]"
+    if schema_version < 6:
+        row["cross_check_acknowledged_at_ms"] = None
+    if schema_version < 7:
+        row["revision"] = 0
+
+
+def _custody_decimal_valid(raw: Any) -> bool:
+    """A persisted custody quantity: finite, nonnegative, and displayable.
+
+    The dashboard expands a persisted decimal to fixed-point notation
+    synchronously, so an unbounded exponent or an oversized coefficient from
+    a crafted or corrupted backup would stall the single instance on an
+    ordinary status request. The bound is the canonical writer's OUTPUT
+    space (custody_quantity_bounded), not its input length: a fold-written
+    column can legally exceed the writer's 128-character input bound, and
+    rejecting it at restore would false-positive on a legitimate row.
+    """
+    try:
+        value = Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError):
+        return False
+    return custody_quantity_bounded(value)
+
+
+def _validate_custody_values(row: dict[str, Any]) -> None:
+    """A custody row must be semantically sound, not just field-complete.
+
+    A ledger or fee record the fold and the close readers would reject is
+    restored as-is only to fail the operator's next exit; the backup is the
+    last point where the restore can still say no.
+    """
+    if not custody_ledger_valid(row["ledger_json"]):
+        raise ValueError("Accumulation custody ledger is malformed.")
+    if not recognized_fees_valid(row["recognized_fees_json"]):
+        raise ValueError("Accumulation custody fee record is malformed.")
+    if (
+        type(row["revision"]) is not int
+        or isinstance(row["revision"], bool)
+        or row["revision"] < 0
+    ):
+        raise ValueError("Accumulation custody revision is invalid.")
+    for field in ("off_exchange_base", "custody_fee_base", "dust_tolerance"):
+        if not _custody_decimal_valid(row[field]):
+            raise ValueError(f"Accumulation custody value {field} is invalid.")
+    if row["state"] not in CUSTODY_STATES:
+        raise ValueError("Accumulation custody state is invalid.")
+    # No production writer emits a total or fee the fold's own
+    # re-derivation from the same entries would not reproduce (see
+    # custody_totals_disagree), so the restore - the only surface with
+    # no guaranteed fold behind it, a post-restore history outage may
+    # never run one - demands exact agreement in both directions: an
+    # overstatement releases the latch over coins still off-exchange,
+    # an understatement is read as-is by the exit gates (the alert-only
+    # cross-check may stay silent through the outage). Deferred import:
+    # custody imports exchange, which imports lifecycle, which this
+    # backup path serves.
+    from service.accumulation.custody import custody_totals_disagree
+
+    if custody_totals_disagree(
+        json.loads(row["ledger_json"]),
+        Decimal(str(row["off_exchange_base"])),
+        Decimal(str(row["custody_fee_base"])),
+    ):
+        raise ValueError("Accumulation custody totals do not match its ledger.")
+
+
 def validate_accumulation_backup(
     tables: dict[str, Any],
     intents: list[dict[str, Any]],
     dependencies: Any,
     config_rows: list[dict[str, Any]] | None = None,
+    *,
+    schema_version: int,
 ) -> dict[str, Any]:
     """Reject missing ownership/dependencies before replacing any persisted data."""
     has_accumulation = any(tables.get(name) for name in ACCUMULATION_TABLE_MODELS)
@@ -130,10 +222,14 @@ def validate_accumulation_backup(
         if version.get("strategy_slug") not in definitions:
             raise ValueError("Accumulation strategy definition is missing.")
     indexes = {name: _index(tables[name]) for name in ACCUMULATION_TABLE_MODELS}
+    for row in indexes["accumulation_custody"].values():
+        _fill_custody_version_defaults(row, schema_version)
     for name, rows in indexes.items():
         required = set(ACCUMULATION_TABLE_MODELS[name]._meta.fields_db_projection)
         if any(set(row) != required for row in rows.values()):
             raise ValueError("Accumulation backup record is incomplete or unsupported.")
+    for row in indexes["accumulation_custody"].values():
+        _validate_custody_values(row)
     holding_index = _index(holdings)
     placement_index = _index(tables["placement_intents"] + intents)
     activations = indexes["accumulation_activations"]
@@ -190,6 +286,12 @@ def validate_accumulation_backup(
                     if placement_id in owners:
                         raise ValueError("Accumulation placement has multiple owners.")
                     owners[placement_id] = activation_id
+    custody_owners: set[Any] = set()
+    for row in indexes["accumulation_custody"].values():
+        activation_id = row["activation_id"]
+        if activation_id in custody_owners:
+            raise ValueError("Accumulation backup holds two custody rows.")
+        custody_owners.add(activation_id)
     for row in indexes["accumulation_fill_checkpoints"].values():
         if owners.get(row["placement_id"]) != row["activation_id"]:
             raise ValueError("Accumulation checkpoint is missing its placement owner.")

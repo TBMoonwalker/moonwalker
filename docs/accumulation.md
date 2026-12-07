@@ -367,9 +367,10 @@ restart so startup can reconcile all remaining exchange work before trading.
 
 ## Backup and restore
 
-Full backup schema 3 preserves six accumulation audit tables, exact inventory,
-placements, execution history and every referenced immutable strategy document,
-including the initial configured pin. Original IDs and relationships survive.
+Full backup schema 7 preserves the six accumulation audit tables plus the
+custody ledger, exact inventory, placements, execution history and every
+referenced immutable strategy document, including the initial configured pin.
+Original IDs and relationships survive.
 Missing dependencies, inconsistent ownership, invalid execution links and strategy
 ID/content conflicts reject restore atomically.
 
@@ -378,7 +379,7 @@ interrupted commands are quarantined. Explicit account/inventory validation and
 repair are required before resuming; an unresolved commitment is never cleared
 just to make a symbol runnable. Config-only restore leaves the registry untouched
 and clears the initial strategy pin because a numeric ID alone is not portable.
-Schema 1/2 backups retain compatibility for their original data.
+Schema 1–6 backups retain compatibility for their original data.
 
 ## Value, return history and scale
 
@@ -541,8 +542,12 @@ The archive atomically moves the remainder to the existing **Unsellable trades**
 view and stops the registration. Its exact decimal quantity, remaining cost
 (including unknown basis), contributed funds, actual disposal proceeds, fees and
 execution history remain recorded. No order is placed and no sale proceeds or
-realized loss are created. The archive and its audit snapshot survive full backup
-and restore. Old installations add the archive column without replacing records.
+realized loss are created for the remainder; the only realized charge the
+archive books is the position's custody transfer fee, recognized at the
+fetched venue mark the same way a close recognizes it; with no usable mark
+the fee stays on the custody ledger and is recognized at the next close, if
+any. The archive and its audit snapshot survive full backup and restore.
+Old installations add the archive column without replacing records.
 
 Choose **Reactivate** separately to resume accumulation with the pinned strategy.
 Archived coins remain unmanaged wallet surplus; a new trade does not adopt or sell

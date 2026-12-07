@@ -86,11 +86,12 @@ Notes:
   leaves the restored instance paused in dry-run mode. Backups containing
   removed legacy config keys are rejected with a message that names the
   replacement key, including the three pre-4.9 trade-mode bridge keys.
-- Full backups use schema 3 and include accumulation ownership, exact balances,
-  historical execution records and pinned strategy dependencies. Restore retains
+- Full backups use schema 7 and include accumulation ownership, exact balances,
+  historical execution records, the custody ledger and pinned strategy
+  dependencies. Restore retains
   closing/stopped states and quarantines unfinished orders and commands. Strategy
   catalog conflicts reject the restore. See [accumulation backup and restore](accumulation.md#backup-and-restore)
-  for validation and recovery requirements. Legacy schema 1/2 backups remain
+  for validation and recovery requirements. Legacy schema 1–6 backups remain
   readable. Full backups also carry the configured initial accumulation pin and
   its exact strategy dependency before any holding exists. Config-only restore
   does not replace trade or accumulation records and clears the initial pin so
@@ -155,6 +156,22 @@ gross quote amount, reported per-currency fees, completion flags, last evidence
 update time and `inventory_at_update`. It does not expose raw exchange payloads
 or account scope. Order history survives full close and can span previous holdings
 of the symbol. Corrections replace a checkpoint instead of duplicating an order.
+
+Activation reads include a `custody` projection for registrations with a
+hardware-wallet custody row; a live read without one returns `custody: null`.
+The projection exposes `venue`, `state` (`none`, `active`, `returning` or
+`dust_pending`), `revision`, `latched`, `off_exchange_base`, `custody_fee_base`,
+`dust_tolerance`, `dust_tolerance_source`, `key_scope_attested`,
+`latched_since_ms`, `cross_check` (`venue_surplus`, `venue_deficit` or `null`),
+`cross_check_ms` and `cross_check_acknowledged_ms`. Amounts are exact decimal
+strings; unknown values are `null`. `state` is presentation-only: `latched` is
+stated from the row's quantities, never re-derived from `state`, and the
+review-based custody commands send `revision` back as `custody_revision`. In
+dry run the projection is always present and carries `disabled: "dry_run"`
+because detection is not polled. The individual read adds `custody_movements`
+(the latest 20 ledger movements, each with `movement_id`, `txid`, `direction`,
+`status`, `amount`, `fee`, `internal`, `counted`, `cleared`, `reconciliation`
+and `observed_ms`) and `older_custody_movements`.
 
 `quarantined_orders` lists up to 20 recorded placement operation IDs, sides and
 whether a durable exchange lookup identity exists. To reconcile one, POST exactly
@@ -294,9 +311,11 @@ documents and exchange payloads are not returned.
 Both command endpoints require `symbol`, `action`, a stable `operation_id` and
 `expected_revision` from the current activation snapshot. Unknown fields are
 rejected; account identity comes from the server. Lifecycle actions are `pause`,
-`resume`, `close`, `retry_close`, `archive_dust`, `sell_partial`, `switch_strategy`
-and `reactivate`. `operation_id` must match `^[A-Za-z0-9._:-]{1,64}$`;
-`expected_revision` is an integer from 0 through `2**63 - 2` (booleans rejected).
+`resume`, `close`, `retry_close`, `archive_dust`, `sell_partial`,
+`switch_strategy`, `reactivate`, `reconcile_custody`, `set_custody_tolerance`,
+`attest_custody_key_scope` and `acknowledge_custody_cross_check`.
+`operation_id` must match `^[A-Za-z0-9._:-]{1,64}$`; `expected_revision` is an
+integer from 0 through `2**63 - 2` (booleans rejected).
 
 | Lifecycle action | Additional required fields |
 | --- | --- |
@@ -304,6 +323,14 @@ and `reactivate`. `operation_id` must match `^[A-Za-z0-9._:-]{1,64}$`;
 | `retry_close`, `archive_dust` | `previous_operation_id`: valid operation ID of the reviewed close predecessor. |
 | `sell_partial` | `quantity`: finite positive decimal string, at most 128 characters, leaving positive inventory. |
 | `switch_strategy` | `target_version_id`: integer in `1..2**63 - 1`, identifying an exact compatible version. |
+| `attest_custody_key_scope` | None. |
+| `reconcile_custody` | `off_exchange_base`: finite nonnegative decimal string, at most 128 characters; `custody_revision`: integer from 0 through `2**63 - 2` naming the reviewed custody state. |
+| `set_custody_tolerance` | `dust_tolerance`: finite positive decimal string, at most 128 characters; `custody_revision` as above. |
+| `acknowledge_custody_cross_check` | `custody_revision` as above; `cross_check`: `venue_surplus` or `venue_deficit`; `cross_check_ms`: nonnegative integer. |
+
+The review-based custody commands (`reconcile_custody`, `set_custody_tolerance`
+and `acknowledge_custody_cross_check`) recheck the named `custody_revision` at
+commit time; a ledger that moved after the review returns `409`.
 
 Sales remain explicit operator actions and execute only in the runtime worker.
 `archive_dust` uses the same command endpoint but places no order. It atomically

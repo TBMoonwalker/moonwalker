@@ -13,4 +13,8 @@ ruff==0.17.6
 vulture==2.16
 
 # Explicit pin for CacheControl's reviewed file-cache locking dependency.
-filelock==4.2.12
+# 4.3.3: latest verified release of the 4.3.x fix line for the 30-advisory
+# lock-semantics batch disclosed 2026-12-03 (CVE-2026-144333..144404, all
+# AV:L low-severity, fixed in 4.3.0, none known exploited); PyPI build
+# provenance verified, no compromise reports; dev-only dependency.
+filelock==4.3.3

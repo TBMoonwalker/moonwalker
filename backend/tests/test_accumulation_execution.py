@@ -1775,6 +1775,108 @@ async def test_settled_holding_can_rebind_after_restart_with_a_rotated_key(
 
 
 @pytest.mark.asyncio
+async def test_rebind_resets_the_custody_row_to_the_new_credentials(env, monkeypatch):
+    """The old-scope ledger cannot govern the new account: the rebind commit
+    re-anchors the row atomically, so the latch and the ownership allowance
+    see a clean new-scope row before any detector poll (a capability
+    refusal would otherwise leave the old row in charge indefinitely)."""
+    from service.accumulation.status import get_accumulation_status
+
+    adapter, client, clock, config, *_ = env
+    operation_id = await prepared(env)
+    await AccumulationBuyExecutor(adapter).execute(operation_id)
+    placement = await model.PlacementIntent.get(operation_id=operation_id)
+    original_order = json.loads(placement.result_json)
+    holding = await model.OpenTrades.get(symbol="BTC/USDC")
+    activation = await model.AccumulationActivation.get(symbol=holding.symbol)
+    original_scope = activation.account_scope
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=original_scope,
+        off_exchange_base="1.5",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        dust_tolerance_source="operator",
+        state="active",
+        latched_since_ms=clock[0] - 1000,
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+        recognized_fees_json=json.dumps(
+            [{"date": "2026-11-20", "quote": "5"}], sort_keys=True
+        ),
+        key_scope_attested=True,
+        attested_at_ms=42,
+        cross_check_force=False,
+    )
+    client.balance["free"]["BTC"] = holding.accumulation_net_quantity
+    config["key"] = "rotated-test-only-key"
+    monkeypatch.setattr(
+        adapter.exchange,
+        "lookup_spot_order",
+        AsyncMock(
+            return_value=ExchangeOrderLookupResult(
+                ExchangeOrderLookupStatus.FOUND, original_order
+            )
+        ),
+    )
+    runtime = AccumulationRuntime(adapter)
+    assert await runtime.startup() and runtime.ready
+    status = await get_accumulation_status(
+        holding.symbol,
+        wait_reasons={},
+        configured_account_scope=runtime.current_account_scope,
+    )
+    result = await runtime.repairs.submit(
+        {
+            "symbol": holding.symbol,
+            "action": "rebind_account",
+            "operation_id": "rebind-custody-reset",
+            "expected_revision": status["revision"],
+        }
+    )
+    assert result.status == "applied"
+    row = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert row.scope == runtime.current_account_scope
+    # The reset is a custody mutation: the review counter moves, so a
+    # command reviewed on the old row is a conflict, not an overwrite.
+    assert row.revision == 1
+    assert row.off_exchange_base == "0"
+    assert row.custody_fee_base == "0"
+    # The fake venue publishes no fee config: the derived default is the
+    # fixed epsilon, re-resolved by the detector on the next poll.
+    assert row.dust_tolerance == "0.00000001"
+    assert row.dust_tolerance_source == "derived"
+    assert row.state == "none"
+    assert row.latched_since_ms is None
+    assert json.loads(row.ledger_json) == []
+    assert row.key_scope_attested is False
+    assert row.attested_at_ms is None
+    assert row.cross_check_force is True
+    # The durable fee record is cycle P&L, not account evidence: it survives.
+    assert json.loads(row.recognized_fees_json) == [
+        {"date": "2026-11-20", "quote": "5"}
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("quarantined", [False, True])
 async def test_runtime_unknown_startup_order_blocks_readiness(
     env, monkeypatch, quarantined
@@ -4048,6 +4150,870 @@ async def test_archive_dust_preserves_exact_inventory_history_and_idempotency(en
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_archive_recognizes_the_custody_fee_in_quote_units(env):
+    """The archive deducts the base fee converted at the venue bid mark."""
+    _adapter, client, clock, *_ = env
+    activation, _holding = await close_with_remainder(env, "0.00048")
+    # The archive marks the custody fee at the venue bid, never at the
+    # holding's last mark price (which accumulation mode never writes).
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+    )
+    before = await model.AccumulationReturnTotals.get(activation=activation)
+    before_quote = Decimal(before.realized_quote)
+    result = await archive_dust(env, activation)
+    assert result.status == "applied"
+    totals = await model.AccumulationReturnTotals.get(activation=activation)
+    # 0.0003 BTC * 100 archive price = 0.03 USDC; deducting the base value
+    # unconverted (the pre-fix behavior) would pin 0.0003 instead.
+    assert Decimal(totals.realized_quote) == before_quote - Decimal("0.03")
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0"
+    assert json.loads(custody.ledger_json)[0].get("fee_recognized_ms") is not None
+    # The charge is durable, and the daily aggregate moves with the total.
+    fees = json.loads(custody.recognized_fees_json)
+    assert len(fees) == 1
+    assert Decimal(fees[0]["quote"]) == Decimal("0.03")
+    day = await model.AccumulationReturnDay.get(
+        activation=activation, date=fees[0]["date"]
+    )
+    assert Decimal(day.profit) == Decimal("-0.03")
+
+
+@pytest.mark.asyncio
+async def test_archive_creates_the_totals_row_before_recognizing_the_fee(env):
+    """Without a totals row the charge must still land, not be recognized and
+    lost: the row is created before the ledger marks the fee."""
+    _adapter, client, clock, *_ = env
+    activation, _holding = await close_with_remainder(env, "0.00048")
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+    )
+    await model.AccumulationReturnTotals.all().delete()
+    assert not await model.AccumulationReturnTotals.exists()
+    result = await archive_dust(env, activation)
+    assert result.status == "applied"
+    totals = await model.AccumulationReturnTotals.get(activation=activation)
+    assert Decimal(totals.realized_quote) == Decimal("-0.03")
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0"
+    fees = json.loads(custody.recognized_fees_json)
+    assert len(fees) == 1
+    assert Decimal(fees[0]["quote"]) == Decimal("0.03")
+    day = await model.AccumulationReturnDay.get(
+        activation=activation, date=fees[0]["date"]
+    )
+    assert Decimal(day.profit) == Decimal("-0.03")
+
+
+@pytest.mark.asyncio
+async def test_archive_keeps_the_custody_fee_unrecognized_without_a_price(
+    env,
+    monkeypatch,
+):
+    """No fresh venue mark: the fee is kept, never deducted unit-mixed."""
+    _adapter, client, clock, *_ = env
+    activation, _holding = await close_with_remainder(env, "0.00048")
+    # The mark feed is older than the evidence window: no usable mark. The
+    # sale evidence (the order book) stays fresh; only the ticker feed that
+    # mark_quotes reads is stale.
+    client.has = {"fetchTickers": True}
+
+    async def stale_tickers(symbols):
+        return {
+            symbol: {"bid": "60", "timestamp": clock[0] - 10001} for symbol in symbols
+        }
+
+    client.fetch_tickers = stale_tickers
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "service.accumulation.dust.logging.warning",
+        lambda message, *args: warnings.append(message),
+    )
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+    )
+    before = await model.AccumulationReturnTotals.get(activation=activation)
+    before_quote = Decimal(before.realized_quote)
+    result = await archive_dust(env, activation)
+    assert result.status == "applied"
+    totals = await model.AccumulationReturnTotals.get(activation=activation)
+    assert Decimal(totals.realized_quote) == before_quote  # fee not deducted
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0.0003"  # kept for a usable close
+    assert json.loads(custody.ledger_json)[0].get("fee_recognized_ms") is None
+    assert any(
+        "Custody fee left unrecognized at archive" in warning for warning in warnings
+    )
+
+
+@pytest.mark.asyncio
+async def test_archive_survives_a_mark_fetch_failure(env, monkeypatch):
+    """The ticker endpoint is down while the sale evidence is fresh: the
+    archive must proceed instead of stalling, with the fee kept for a
+    usable close."""
+    adapter, client, clock, *_ = env
+    activation, _holding = await close_with_remainder(env, "0.00048")
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+
+    async def broken_mark_quotes(symbols, config):
+        raise RuntimeError("ticker endpoint unavailable")
+
+    monkeypatch.setattr(adapter, "mark_quotes", broken_mark_quotes)
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+    )
+    totals = await model.AccumulationReturnTotals.get(activation=activation)
+    before_quote = Decimal(totals.realized_quote)
+    result = await archive_dust(env, activation)
+    assert result.status == "applied"
+    await totals.refresh_from_db()
+    assert Decimal(totals.realized_quote) == before_quote  # fee not deducted
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0.0003"  # kept for a usable close
+    assert json.loads(custody.ledger_json)[0].get("fee_recognized_ms") is None
+    assert json.loads(custody.recognized_fees_json) == []
+
+
+@pytest.mark.asyncio
+async def test_archive_skips_the_mark_fetch_without_a_pending_fee(env, monkeypatch):
+    """No custody fee pending: no mark to convert, so the extra market-data
+    call is skipped entirely."""
+    adapter, client, clock, *_ = env
+    activation, _holding = await close_with_remainder(env, "0.00048")
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+
+    async def unexpected_mark_quotes(symbols, config):
+        raise AssertionError("mark_quotes must not run without a pending fee")
+
+    monkeypatch.setattr(adapter, "mark_quotes", unexpected_mark_quotes)
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0",
+        dust_tolerance="0.0003",
+    )
+    result = await archive_dust(env, activation)
+    assert result.status == "applied"
+
+
+@pytest.mark.asyncio
+async def test_owned_base_allows_the_latched_deficit_for_buys(env):
+    """Design D5: a latched position keeps admitting buys. The off-exchange
+    base and the pending transfer fee are not an encumbrance - the custody
+    row's allowance covers them - while a deficit the ledger does not
+    explain still blocks."""
+    adapter, client, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="10",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="4",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    # 10 owned - 4 off-exchange - 0.0003 fee deducted from the return:
+    # the custody-justified deficit passes the guard.
+    await adapter._owned_base("BTC/USDC", "5.9997", client=client)
+    # A real encumbrance the ledger does not explain still blocks the buy.
+    with pytest.raises(AccumulationStateError, match="missing or encumbered"):
+        await adapter._owned_base("BTC/USDC", "5.9", client=client)
+
+
+@pytest.mark.asyncio
+async def test_buy_preflight_admits_a_venue_omitted_zero_base(env):
+    """The buy-side sibling of the sale guard's verified zero (7050b63): a
+    venue that omits a zero-balance asset from every balance section
+    proves the free base is zero, so a fully swept position - all base on
+    the wallet, the custody allowance covering the off-exchange quantity -
+    keeps admitting buys, the design the ownership guard's docstring
+    states. Pre-fix the raw None raised before the allowance applied."""
+    adapter, client, clock, config, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="10",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="10",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    # The venue reports no position in the base at all (exchanges omit
+    # zero-balance assets): free, used and total all lack the asset.
+    del client.balance["free"]["BTC"]
+    client.book_timestamp = clock[0]
+    inputs = await adapter.read_inputs("BTC/USDC", config)
+    assert inputs.ask_price == "60"
+
+
+@pytest.mark.asyncio
+async def test_buy_preflight_still_blocks_an_encumbered_omitted_free_base(env):
+    """A base that is present in another balance section without a free
+    value is an encumbrance the deficit logic must see: the verified-zero
+    normalization does not apply, and the buy preflight fails closed
+    exactly as before."""
+    adapter, client, clock, config, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="10",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="10",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.balance = {
+        "free": {"USDC": "1000"},
+        "used": {"USDC": "0", "BTC": "10"},
+    }
+    client.book_timestamp = clock[0]
+    with pytest.raises(AccumulationStateError):
+        await adapter.read_inputs("BTC/USDC", config)
+
+
+@pytest.mark.asyncio
+async def test_owned_base_ignores_a_stale_scope_custody_row(env):
+    """A ledger observed under another credential scope is stale evidence
+    for the current account: it must not widen the allowed deficit (the
+    rebind reset is the repair), and the guard fails closed meanwhile."""
+    adapter, client, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="10",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope="rotated-credential",
+        off_exchange_base="4",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    # The same 5.9997 free that the in-scope row would explain is now an
+    # unexplained deficit: no allowance, guard blocks.
+    with pytest.raises(AccumulationStateError, match="missing or encumbered"):
+        await adapter._owned_base("BTC/USDC", "5.9997", client=client)
+
+
+@pytest.mark.asyncio
+async def test_sale_inputs_clamps_the_sale_to_the_free_base(env):
+    """A sale can never spend base the venue does not hold free: the close
+    is sized to min(net, free) truncated to precision, and with nothing
+    free the size path waits instead of selling."""
+    from service.accumulation.exchange import AccumulationSaleSizeError
+
+    adapter, client, clock, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="10",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.balance["free"]["BTC"] = "9.9997"
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    inputs = await adapter.sale_inputs("BTC/USDC", "10", adapter.config())
+    # 9.9997 truncated to the 0.001 step: sized down to the free base,
+    # never up to the recorded net.
+    assert inputs.amount == "9.999"
+    # Everything off-exchange: the guard admits the position, but the sale
+    # has nothing free to spend and waits for the base to come back.
+    await model.AccumulationCustody.filter(activation=activation).delete()
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="9.9997",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.balance["free"]["BTC"] = "0"
+    with pytest.raises(AccumulationSaleSizeError) as caught:
+        await adapter.sale_inputs("BTC/USDC", "10", adapter.config())
+    assert caught.value.reason == "WAIT_PRECISION"
+
+
+@pytest.mark.asyncio
+async def test_sale_inputs_reserves_the_co_located_positions_base(env):
+    """A sale can never sell the base a co-located position still owns.
+
+    10 BTC accumulation + 5 BTC classic DCA on another quote pair, a
+    0.0003 BTC custody fee deducted from the shared wallet, the coins
+    fully returned: the close is sized against the free base minus the
+    DCA position's 5, so the DCA position's base stays intact and the
+    fee residual stays on this position's side of the ledger instead of
+    stranding the DCA sell leg.
+    """
+    adapter, client, clock, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="10",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    await model.OpenTrades.create(
+        symbol="BTC/USDT",
+        lifecycle_mode="classic_dca",
+        deal_id="dca-deal-1",
+        amount=5.0,
+    )
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.balance["free"]["BTC"] = "14.9997"
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    inputs = await adapter.sale_inputs("BTC/USDC", "10", adapter.config())
+    # 14.9997 free minus the 5 the DCA position still owns is 9.9997
+    # sellable: sized down to the free base after the reservation, never
+    # up to the recorded net.
+    assert inputs.amount == "9.999"
+
+
+@pytest.mark.asyncio
+async def test_sibling_latch_does_not_reserve_its_off_exchange_base(env):
+    """A sibling's custody-justified deficit is not on the venue.
+
+    The sibling is fully latched (its whole base moved to hardware), so it
+    reserves none of the shared wallet: the current position's fully
+    on-venue close sizes to the free base instead of zero, where the
+    recorded-quantity reservation would leave the position with no exit
+    while the sibling stands latched.
+    """
+    adapter, client, clock, config, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="1",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    sibling = await model.AccumulationActivation.create(
+        symbol="BTC/USDT",
+        account_scope=accumulation_account_scope(config),
+        state="enabled",
+    )
+    sibling_holding = await model.OpenTrades.create(
+        symbol="BTC/USDT",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="1",
+    )
+    sibling.holding_id = sibling_holding.id
+    await sibling.save()
+    await model.AccumulationCustody.create(
+        activation=sibling,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="1",
+        custody_fee_base="0",
+        dust_tolerance="0",
+        ledger_json="[]",
+    )
+    client.balance["free"]["BTC"] = "1"
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    inputs = await adapter.sale_inputs("BTC/USDC", "1", adapter.config())
+    # The sibling's latched base is not on the venue: nothing of the free
+    # base is reserved, the full on-venue position is sellable.
+    assert inputs.amount == "1"
+
+
+@pytest.mark.asyncio
+async def test_requested_above_the_current_holding_cannot_subtract_into_a_sibling(
+    env,
+):
+    """The request subtracts from the current holding only.
+
+    A request larger than the current holding's claim must not reserve
+    less of the sibling's base than the sibling owns: the old total-level
+    clamp let the excess subtract into the sibling's claim, so the sale
+    could spend base a co-located position still needs.
+    """
+    adapter, client, clock, config, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="1",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    sibling = await model.AccumulationActivation.create(
+        symbol="BTC/USDT",
+        account_scope=accumulation_account_scope(config),
+        state="enabled",
+    )
+    sibling_holding = await model.OpenTrades.create(
+        symbol="BTC/USDT",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="1",
+    )
+    sibling.holding_id = sibling_holding.id
+    await sibling.save()
+    client.balance["free"]["BTC"] = "2"
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    inputs = await adapter.sale_inputs("BTC/USDC", "1.5", adapter.config())
+    # The sibling's whole base is reserved; the sale is capped by the
+    # current position's own on-venue base, not by the request.
+    assert inputs.amount == "1"
+
+
+@pytest.mark.asyncio
+async def test_archive_rejects_unavailable_inventory_as_dust(env):
+    """A size restriction is not dust proof when the base is off-exchange.
+
+    The close sized to zero because nothing is free (everything
+    off-exchange, the operator's tolerance above the counted total):
+    the archive must reject. The recorded 1 BTC is unavailable inventory,
+    not a sub-quantum remainder the position still holds on the venue,
+    and the holding must survive for the base to come back.
+    """
+    from service.accumulation.state import AccumulationStateError
+
+    adapter, client, *_ = env
+    activation, holding = await close_with_remainder(env, "1")
+    client.balance["free"]["BTC"] = "0"
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="1",
+        custody_fee_base="0",
+        dust_tolerance="1",
+        ledger_json="[]",
+    )
+    with pytest.raises(AccumulationStateError, match="not dust"):
+        await archive_dust(env, activation)
+    assert not await model.UnsellableTrades.exists()
+    assert await model.OpenTrades.get(id=holding.id)
+    # The close path holds the position as well: the archive rejection
+    # returns None, so the close waits for the base instead of deleting
+    # the holding.
+    result = await AccumulationCommandExecutor(env[0]).execute("operator-sale")
+    assert result.reason == "WAIT_REMAINDER"
+    assert not await model.UnsellableTrades.exists()
+    assert await model.OpenTrades.get(id=holding.id)
+
+
+@pytest.mark.asyncio
+async def test_archive_fails_clean_on_an_unreadable_fee_record(env):
+    """A corrupt fee record must not leak a raw decode error through the
+    archive: the runtime classifies it as expected state damage, and the
+    fee stays pending for the operator's reconcile repair."""
+    from service.accumulation.state import AccumulationStateError
+
+    _adapter, client, clock, *_ = env
+    activation, _holding = await close_with_remainder(env, "0.00048")
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+        recognized_fees_json="{broken",
+    )
+    with pytest.raises(AccumulationStateError, match="unreadable"):
+        await archive_dust(env, activation)
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0.0003"
+    assert json.loads(custody.ledger_json)[0].get("fee_recognized_ms") is None
+    assert custody.recognized_fees_json == "{broken"
+
+
+@pytest.mark.asyncio
+async def test_close_with_a_fee_residual_sells_the_free_base_and_archives(env):
+    """After a complete return the transfer fee leaves the free balance
+    below the recorded net: the close sells exactly the free base (clamped
+    to precision), the sub-lot residual archives as dust, and the fee is
+    recognized there - the cycle completes instead of failing the
+    ownership preflight on the fee-deducted balance."""
+    adapter, client, clock, *_ = env
+    activation, holding = await manual_sale(env)
+    net = Decimal(holding.accumulation_net_quantity)
+    # A coarse amount step makes the fee residual smaller than one trading
+    # quantum: genuinely unsellable, provable by the size path.
+    client.markets["BTC/USDC"]["precision"]["amount"] = 0.01
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",  # everything is back on the venue
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+    )
+    client.balance["free"]["BTC"] = format(net - Decimal("0.0003"), "f")
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    result = await AccumulationCommandExecutor(adapter).execute("operator-sale")
+    assert result.state == "applied"
+    assert result.reason == "DUST_ARCHIVED"
+    # The sale was clamped to the free base, not the recorded net.
+    expected_amount = client.amount_to_precision(
+        "BTC/USDC", format(net - Decimal("0.0003"), "f")
+    )
+    assert client.calls[-1][3] == expected_amount
+    # The residual archived as dust and the fee was recognized at the
+    # venue mark.
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0"
+    fees = json.loads(custody.recognized_fees_json)
+    assert len(fees) == 1
+    assert Decimal(fees[0]["quote"]) == Decimal("0.03")  # 0.0003 * 100
+    day = await model.AccumulationReturnDay.get(
+        activation=activation, date=fees[0]["date"]
+    )
+    assert Decimal(day.profit) == Decimal("-0.03")
+    dust = await model.UnsellableTrades.get()
+    assert dust.amount == float(net - Decimal(expected_amount))
+    await activation.refresh_from_db()
+    assert activation.state == "stopped"
+    assert not await model.OpenTrades.exists()
+
+
+@pytest.mark.asyncio
+async def test_archive_proves_a_fee_only_remainder_without_free_base(env):
+    """The proven custody fee bounds the dust proof.
+
+    The close sold the entire free base; the recorded remainder is the
+    transfer fee itself, which never sat in the free balance. At a fine
+    amount step the remainder is many quanta, so only the fee the custody
+    row proves paid off the venue can bound it - the archive recognizes it
+    as a realized cost instead of stranding the position with no sale and
+    no exit.
+    """
+    adapter, client, clock, *_ = env
+    activation, holding = await close_with_remainder(env, "0.0003")
+    client.balance["free"]["BTC"] = "0"
+    # A fine amount step: the remainder is thirty trading quanta, far
+    # outside the sub-lot margin, and only the proven fee can bound it.
+    client.markets["BTC/USDC"]["precision"]["amount"] = 0.00001
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    result = await archive_dust(env, activation)
+    assert result.status == "applied"
+    assert result.state == "stopped"
+    # The fee was recognized at the venue mark, as on the coarse-step path
+    # the standing e2e regression pins.
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0"
+    fees = json.loads(custody.recognized_fees_json)
+    assert len(fees) == 1
+    assert Decimal(fees[0]["quote"]) == Decimal("0.03")  # 0.0003 * 100
+    dust = await model.UnsellableTrades.get()
+    assert dust.amount == float(Decimal("0.0003"))
+    await activation.refresh_from_db()
+    assert activation.state == "stopped" and activation.holding_id is None
+    assert not await model.OpenTrades.exists()
+
+
+@pytest.mark.asyncio
+async def test_archive_proves_a_fee_only_remainder_when_the_venue_omits_the_base(env):
+    """A venue that omits a zero-balance asset proves the free base is zero.
+
+    Exchanges omit zero-balance assets from their balance payloads. The
+    sale guard must read that omission as a verified zero - not as missing
+    evidence that raises before sizing - so a fee-only remainder the
+    transfer fee already consumed off the venue can archive instead of
+    stranding the close with no operator exit.
+    """
+    adapter, client, clock, *_ = env
+    activation, holding = await close_with_remainder(env, "0.0003")
+    del client.balance["free"]["BTC"]
+    client.markets["BTC/USDC"]["precision"]["amount"] = 0.00001
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    result = await archive_dust(env, activation)
+    assert result.status == "applied"
+    assert result.state == "stopped"
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert custody.custody_fee_base == "0"
+    fees = json.loads(custody.recognized_fees_json)
+    assert len(fees) == 1
+    assert Decimal(fees[0]["quote"]) == Decimal("0.03")  # 0.0003 * 100
+    dust = await model.UnsellableTrades.get()
+    assert dust.amount == float(Decimal("0.0003"))
+    await activation.refresh_from_db()
+    assert activation.state == "stopped" and activation.holding_id is None
+    assert not await model.OpenTrades.exists()
+
+
+@pytest.mark.asyncio
+async def test_archive_born_totals_row_is_rebuilt_from_the_evidence(env):
+    """The totals row the archive creates must be rebuildable.
+
+    A pre-branch position has no totals rows of its own; the row the
+    archive's get_or_create births stands in for the whole lifetime. With
+    the model defaults (contributed zero, provenance complete) the
+    maintenance rebuild never matched it, and the row kept only the fee
+    charge with the position's history gone from lifetime P&L. The born
+    row is now incomplete, so the rebuild re-books contributed and
+    realized from the execution evidence and subtracts the durable
+    recognized-fee record exactly once.
+    """
+    adapter, client, clock, *_ = env
+    activation, _holding = await close_with_remainder(env, "0.0003")
+    buy_amount = Decimal(client.calls[0][3])
+    price = Decimal(client.calls[0][4])
+    # Simulate a pre-branch position: no totals rows of its own, only the
+    # durable execution evidence.
+    await model.AccumulationReturnTotals.filter(activation=activation).delete()
+    client.balance["free"]["BTC"] = "0"
+    client.markets["BTC/USDC"]["precision"]["amount"] = 0.00001
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.ask = "100"
+    client.book_timestamp = clock[0]
+    result = await archive_dust(env, activation)
+    assert result.status == "applied" and result.state == "stopped"
+    totals = await model.AccumulationReturnTotals.get(activation=activation)
+    # The born row is rebuild-eligible and carries the fee charge only.
+    assert totals.contributed_quote is None
+    assert totals.provenance_complete is False
+    assert Decimal(totals.realized_quote) == Decimal("-0.03")
+    from service.accumulation.performance import ensure_return_totals
+
+    await ensure_return_totals()
+    await totals.refresh_from_db()
+    # The rebuild re-books the pre-branch evidence: the contributions
+    # survive, and realized is the execution evidence with the fee
+    # deducted exactly once - not once at archive and once at rebuild.
+    sale = await model.TradeExecutions.get(role="accumulation_sell")
+    delta = json.loads(sale.metadata_json)["accumulation"]["delta"]
+    quote = activation.symbol.split("/")[1]
+    sale_delta = (
+        Decimal(delta["quote_cost"])
+        - Decimal(delta["fees"].get(quote, "0"))
+        - Decimal(delta["allocated_basis"])
+    )
+    assert Decimal(totals.contributed_quote) == buy_amount * price
+    assert totals.provenance_complete is True
+    assert Decimal(totals.realized_quote) == sale_delta - Decimal("0.03")
+
+
+@pytest.mark.asyncio
 async def test_archive_rejects_sellable_or_unsettled_inventory_without_changes(env):
     from service.accumulation.state import AccumulationConflictError
 
@@ -4142,6 +5108,100 @@ async def test_archive_dust_minimum_check_freshness_and_scope(env, monkeypatch):
             },
             env[0],
         )
+
+
+@pytest.mark.asyncio
+async def test_sale_inputs_min_amount_bound_raises_the_dust_class(env):
+    """A fee-clamped remainder can pass the minimum notional yet fall
+    below the venue minimum amount (limits.amount.min implying a larger
+    notional): it raises the WAIT_MINIMUM-class error with the balance
+    evidence the archive proof re-derives, never the bare
+    WAIT_SIZE_LIMIT that stranded it in Closing with no archive path."""
+    from service.accumulation.exchange import AccumulationSaleSizeError
+
+    adapter, client, clock, *_ = env
+    activation, _ = await setup_activation(env)
+    holding = await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="0.09",
+    )
+    activation.holding_id = holding.id
+    await activation.save()
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json="[]",
+    )
+    client.markets["BTC/USDC"]["precision"]["amount"] = 0.0001
+    client.markets["BTC/USDC"]["limits"] = {
+        "cost": {"min": 5},
+        "amount": {"min": 0.1, "max": 100},
+    }
+    client.balance["free"]["BTC"] = "0.09"
+    client.ask = "60"
+    client.book_timestamp = clock[0]
+    with pytest.raises(AccumulationSaleSizeError) as caught:
+        await adapter.sale_inputs("BTC/USDC", "0.09", adapter.config())
+    # 0.09 * 60 = 5.4 passes the minimum notional; 0.09 < 0.1 does not
+    # pass the venue minimum amount.
+    assert caught.value.reason == "WAIT_MINIMUM"
+    assert caught.value.free_base == "0.09"
+    assert caught.value.other_on_venue_base == "0"
+    assert caught.value.quantum == "0.0001"
+    # A max-bound failure stays a plain size limit, without dust evidence.
+    client.markets["BTC/USDC"]["limits"] = {
+        "cost": {"min": 5},
+        "amount": {"min": 0.001, "max": 0.05},
+    }
+    with pytest.raises(AccumulationSaleSizeError) as max_bound:
+        await adapter.sale_inputs("BTC/USDC", "0.09", adapter.config())
+    assert max_bound.value.reason == "WAIT_SIZE_LIMIT"
+    assert max_bound.value.free_base is None
+
+
+@pytest.mark.asyncio
+async def test_archive_accepts_the_min_amount_restriction_as_dust(env):
+    """End to end: a remainder that passes the minimum notional yet falls
+    below the venue minimum amount is archiveable - the restriction is
+    the dust class and the proof re-derives the dust arithmetic from the
+    evidence it carries."""
+    activation, holding = await close_with_remainder(env, "0.09")
+    client = env[1]
+    client.markets["BTC/USDC"]["precision"]["amount"] = 0.0001
+    client.markets["BTC/USDC"]["limits"] = {
+        "cost": {"min": 5},
+        "amount": {"min": 0.1, "max": 100},
+    }
+    # 0.09 * 60 = 5.4 passes the notional floor; 0.09 < 0.1 does not
+    # pass the venue minimum amount: the archive is the unstranding.
+    assert (await archive_dust(env, activation)).status == "applied"
+    row = await model.UnsellableTrades.get()
+    assert json.loads(row.accumulation_inventory_json)["restriction"] == "WAIT_MINIMUM"
+
+
+@pytest.mark.asyncio
+async def test_archive_refuses_a_max_bound_restriction_as_not_dust(env, monkeypatch):
+    """A max-bound failure is not dust proof: the archive refuses it
+    without changing the holding, leaving the operator the split-or-wait
+    decision instead of deleting the inventory."""
+    from service.accumulation.exchange import AccumulationSaleSizeError
+    from service.accumulation.state import AccumulationConflictError
+
+    activation, holding = await close_with_remainder(env, "0.09")
+
+    async def max_bound(*args, **kwargs):
+        raise AccumulationSaleSizeError("WAIT_SIZE_LIMIT")
+
+    monkeypatch.setattr(env[0], "sale_inputs", max_bound)
+    with pytest.raises(AccumulationConflictError, match="not proof of dust"):
+        await archive_dust(env, activation)
+    assert not await model.UnsellableTrades.exists()
+    assert await model.OpenTrades.exists()
 
 
 @pytest.mark.asyncio
@@ -4831,6 +5891,74 @@ async def test_fee_aware_csv_returns_survive_buy_close_and_cache_rebuild(
     rebuilt = await accumulation_performance(adapter)
     assert rebuilt["complete"] and rebuilt["history_complete"], rebuilt
     assert rebuilt["by_quote"][0]["realized"] == realized
+
+
+@pytest.mark.asyncio
+async def test_close_fee_charge_survives_the_totals_rebuild(env):
+    """The quote-denominated custody fee charge is durable, not cache state.
+
+    The rebuild recomputes totals from execution evidence alone; the fee
+    lives on the custody row, and the rebuild must subtract it so the
+    re-derived totals match what the live close showed.
+    """
+    from service.accumulation.performance import accumulation_performance
+
+    adapter, client, _, *_ = env
+    activation, _holding = await manual_sale(env)
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope=activation.account_scope,
+        off_exchange_base="0",
+        custody_fee_base="0.0003",
+        dust_tolerance="0.0003",
+        ledger_json=json.dumps(
+            [
+                {
+                    "amount": "1.5",
+                    "counted": True,
+                    "counted_ms": 0,
+                    "direction": "out",
+                    "fee": "0.0003",
+                    "final_since_ms": 0,
+                    "first_seen_ms": 0,
+                    "internal": False,
+                    "movement_id": "m1",
+                    "observed_ms": 0,
+                    "status": "final",
+                    "txid": "chain-tx-1",
+                }
+            ],
+            sort_keys=True,
+        ),
+    )
+    result = await AccumulationCommandExecutor(adapter).execute("operator-sale")
+    assert result.reason == "SETTLED"
+
+    report = await accumulation_performance(adapter)
+    assert report["complete"] and report["history_complete"], report
+    realized = report["by_quote"][0]["realized"]
+
+    custody = await model.AccumulationCustody.get(activation_id=activation.id)
+    fees = json.loads(custody.recognized_fees_json)
+    assert len(fees) == 1
+    assert Decimal(fees[0]["quote"]) > 0
+    fee_date = fees[0]["date"]
+    # The lifetime total and the day rows both carry the charge.
+    days = await model.AccumulationReturnDay.filter(activation=activation).all()
+    assert any(day.date == fee_date for day in days)
+    assert sum((Decimal(day.profit) for day in days), Decimal(0)) == Decimal(realized)
+
+    # Drop the derived caches: the rebuild lands on the same realized.
+    await model.AccumulationReturnTotals.all().delete()
+    await model.AccumulationReturnDay.all().delete()
+    rebuilt = await accumulation_performance(adapter)
+    assert rebuilt["complete"] and rebuilt["history_complete"], rebuilt
+    assert rebuilt["by_quote"][0]["realized"] == realized
+    rebuilt_days = await model.AccumulationReturnDay.filter(activation=activation).all()
+    assert sum((Decimal(day.profit) for day in rebuilt_days), Decimal(0)) == Decimal(
+        realized
+    )
 
 
 @pytest.mark.asyncio

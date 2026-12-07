@@ -63,6 +63,7 @@ async def list_activations(
             limit=limit,
             after=after,
             wait_reasons=dict(runtime.status),
+            dry_run=runtime.dry_run,
             configured_account_scope=getattr(runtime, "current_account_scope", None),
             wait_conditions=getattr(runtime, "wait_conditions", {}),
         )
@@ -81,6 +82,7 @@ async def get_activation(symbol: FromQuery[str]) -> Any:
         result = await get_accumulation_status(
             symbol,
             wait_reasons=dict(runtime.status),
+            dry_run=runtime.dry_run,
             configured_account_scope=getattr(runtime, "current_account_scope", None),
             wait_conditions=getattr(runtime, "wait_conditions", {}),
         )
@@ -299,6 +301,7 @@ async def stream_status(
                             wait_reasons=reasons,
                             wait_conditions=conditions,
                             configured_account_scope=scope,
+                            dry_run=runtime.dry_run,
                         )
                     )
 

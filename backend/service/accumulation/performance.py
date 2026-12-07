@@ -6,19 +6,22 @@ import asyncio
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, localcontext
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
 import ccxt.async_support as ccxt
+import helper
 import model
 from service.accumulation.accounting import _inventory as holding_inventory
 from service.accumulation.commands import ENTRY_ACTIONS
-from service.accumulation.contracts import canonical_decimal
+from service.accumulation.contracts import canonical_decimal, custody_fee_quote_bounded
 from service.accumulation.csv_accounting import csv_inventory_origins
 from service.accumulation.imports import CSV_RETURN_BASIS, RETURN_BASES
 from service.accumulation.reporting import _amount, _inventory
 from service.trading_maintenance import trading_maintenance_barrier
 from tortoise.transactions import in_transaction
+
+logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")
 
 
 def _money(value: Decimal) -> str:
@@ -461,6 +464,67 @@ async def _historical_realized_history(
 _REBUILD_LOCK = asyncio.Lock()
 
 
+def _recognized_fees(raw: str) -> list[tuple[str, Decimal]]:
+    """Parse the durable recognized-fee record; malformed entries are dropped.
+
+    The record is written only by the close and archive paths in a uniform
+    shape, so a malformed entry means hand-edited or corrupt data. The
+    maintenance rebuild must not die on it: the entry is skipped with a
+    warning instead of aborting the cycle.
+    """
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        logging.warning(
+            "Unreadable custody recognized-fee record; treating it as empty"
+        )
+        return []
+    if not isinstance(value, list):
+        logging.warning(
+            "Unreadable custody recognized-fee record; treating it as empty"
+        )
+        return []
+    fees: list[tuple[str, Decimal]] = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        date = entry.get("date")
+        quote = entry.get("quote")
+        if not isinstance(date, str) or not isinstance(quote, (str, int, float)):
+            continue
+        try:
+            amount = Decimal(str(quote))
+        except (InvalidOperation, ValueError):
+            continue
+        # The strict readers validate the same bound; dropping an
+        # out-of-bound quote here keeps the rebuild from expanding a
+        # huge fixed-point string on the event loop and persisting it.
+        if not custody_fee_quote_bounded(amount):
+            continue
+        fees.append((date, amount))
+    return fees
+
+
+async def _recognized_fees_by_date(
+    owner: Any, conn: Any
+) -> tuple[dict[str, Decimal], Decimal]:
+    """The owner's recognized custody fees, per date and in total.
+
+    Custody transfer fees are realized at close or archive, not in the
+    execution evidence a rebuild recomputes from: the totals must subtract
+    the owner's durable record or the fee charges vanish on rebuild.
+    """
+    custody = await model.AccumulationCustody.get_or_none(activation=owner).using_db(
+        conn
+    )
+    if custody is None:
+        return {}, Decimal(0)
+    by_date: dict[str, Decimal] = {}
+    for date, amount in _recognized_fees(custody.recognized_fees_json):
+        by_date[date] = by_date.get(date, Decimal(0)) + amount
+    return by_date, sum(by_date.values(), Decimal(0))
+
+
 async def ensure_return_totals() -> None:
     """Rebuild missing caches or the legacy dust invalidation once in maintenance."""
     owners = await model.AccumulationActivation.all().values_list("id", flat=True)
@@ -524,6 +588,8 @@ async def ensure_return_totals() -> None:
                         ),
                         Decimal(0),
                     )
+                    fee_by_date, fee_total = await _recognized_fees_by_date(owner, conn)
+                    realized -= fee_total
                     live = [row for row in selected if row["live"]]
                     last_quantity = (
                         live[0]["quantity"]
@@ -558,12 +624,30 @@ async def ensure_return_totals() -> None:
                     )
                     for day in daily:
                         if day["symbol"] == owner.symbol:
+                            profit = Decimal(day["profit"]) - fee_by_date.get(
+                                day["date"], Decimal(0)
+                            )
                             await model.AccumulationReturnDay.update_or_create(
                                 activation=owner,
                                 date=day["date"],
-                                defaults={"profit": day["profit"]},
+                                defaults={"profit": format(profit, "f")},
                                 using_db=conn,
                             )
+                    if history_complete:
+                        # A fee recognized at archive has no sell evidence on
+                        # its date: it still needs a day row so the daily
+                        # aggregate balances against the lifetime total.
+                        for date, fee in fee_by_date.items():
+                            if not any(
+                                row["symbol"] == owner.symbol and row["date"] == date
+                                for row in daily
+                            ):
+                                await model.AccumulationReturnDay.update_or_create(
+                                    activation=owner,
+                                    date=date,
+                                    defaults={"profit": format(-fee, "f")},
+                                    using_db=conn,
+                                )
 
 
 async def _checkpoint_summaries(conn: Any) -> dict[str, dict[str, Any]]:

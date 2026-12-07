@@ -156,6 +156,51 @@ async def test_staging_requires_validation_and_survives_restart(lifecycle_db):
 
 
 @pytest.mark.asyncio
+async def test_activation_rejects_a_second_symbol_on_the_same_base(lifecycle_db):
+    """One base asset maps to one accumulation symbol.
+
+    The custody detector folds account-wide base movements into the
+    activation and the sale sizing trusts the sibling custody rows, so a
+    second accumulation symbol on the same base is ambiguous ownership.
+    The guard runs at the stage and again at the commit that enables the
+    activation: the stage check can be raced by a same-base holding that
+    appears after staging, and only the commit decides which, if any,
+    same-base activation is enabled.
+    """
+    version = await _version()
+    service = AccumulationLifecycleService()
+    args = dict(
+        symbol="btc_usdc",
+        account_scope="test-account",
+        strategy_version_id=version.id,
+        source="asap",
+        operation_id="activate-base-1",
+    )
+    await service.stage_activation(**args)
+    # Stage time: the sibling is refused before it reaches readiness.
+    with pytest.raises(AccumulationConflictError, match="ambiguous"):
+        await service.stage_activation(
+            **{**args, "symbol": "btc_usdt", "operation_id": "activate-base-2"}
+        )
+    assert await model.AccumulationActivation.all().count() == 1
+
+    # Commit time: no sibling existed at staging, but an accumulation
+    # holding on the same base appeared afterwards; the enabling still
+    # refuses the ambiguous ownership.
+    await model.OpenTrades.create(
+        symbol="BTC/USDT",
+        lifecycle_mode="accumulation",
+        accumulation_net_quantity="1",
+    )
+    await Tortoise.close_connections()
+    await Tortoise.init(db_url=lifecycle_db, modules={"models": ["model"]})
+    service = AccumulationLifecycleService(_ready)
+    with pytest.raises(AccumulationConflictError, match="ambiguous"):
+        await service.complete_rebase("activate-base-1", account_scope="test-account")
+    assert (await model.AccumulationActivation.get()).state == "validating"
+
+
+@pytest.mark.asyncio
 async def test_staging_rejects_other_plugins_existing_holdings_and_unknown_versions(
     lifecycle_db,
 ):
@@ -666,6 +711,58 @@ async def test_close_retry_requires_current_fully_settled_sale(lifecycle_db, fau
     assert (
         await model.AccumulationLifecycleOperation.get(operation_id="request-1")
     ).status == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_retry_close_rejected_by_custody_keeps_the_pending_close(lifecycle_db):
+    """A latch that rejects the retry must not retire the pending close.
+
+    Retiring it would strand the activation in "closing" with no close left
+    to retry or archive; the rejected attempt journals and changes nothing.
+    """
+    activation = await _activation(holding=True)
+    service = AccumulationLifecycleService()
+    initial = await _submit(service, _command("close"))
+    placement = await _link_sale("request-1")
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope="test-account",
+        off_exchange_base="10",
+        custody_fee_base="0",
+        dust_tolerance="0.0003",
+        state="active",
+    )
+    request = _command(
+        "retry_close", initial.revision, "retry-1", previous_operation_id="request-1"
+    )
+    result = await _submit(service, request)
+    assert result.status == "rejected"
+    assert result.reason == "OFF_EXCHANGE_CUSTODY_ACTIVE"
+    # The pending close survives: not retired, no second placement, and the
+    # activation was not advanced by the rejected attempt.
+    pending = await model.AccumulationLifecycleOperation.get(operation_id="request-1")
+    assert pending.status == "pending"
+    assert not await model.PlacementIntent.filter(
+        operation_id="placement-retry-1"
+    ).exists()
+    await activation.refresh_from_db()
+    assert activation.state == "closing"
+    assert activation.revision == initial.revision
+
+    # Once the coins are back, a fresh retry advances the close.
+    await model.AccumulationCustody.filter(activation_id=activation.id).update(
+        off_exchange_base="0"
+    )
+    follow_up = _command(
+        "retry_close", activation.revision, "retry-2", previous_operation_id="request-1"
+    )
+    result2 = await _submit(service, follow_up)
+    assert result2.status == "pending"
+    await pending.refresh_from_db()
+    assert pending.status == "continued"
+    assert pending.placement_id == placement.id
 
 
 @pytest.mark.asyncio

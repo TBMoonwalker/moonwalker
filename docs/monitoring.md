@@ -7,7 +7,11 @@ Moonwalker monitoring sends Telegram messages for executed trades:
 
 Both classic DCA trade finalization and accumulation fill settlement emit these
 events through the shared `MonitoringService`; there is one send path for both
-trading modes.
+trading modes. Accumulation custody ledger flips emit through the same service,
+gate and message format as `accumulation.custody.latched` (detection),
+`.returned` (deposit return), `.reverted` (reverted or cancelled move),
+`.cleared` (fee-residual clearing), `.reconciliation_absorbed` (venue evidence
+reproduced the declared total) and `.cross_check` (balance backstop mismatch).
 
 The implementation uses [Telethon](https://docs.telethon.dev/en/stable/).
 
@@ -30,7 +34,8 @@ Notes:
 - `monitoring_retry_count` is clamped to a minimum of `0`.
 
 ## How Notifications Are Triggered
-1. A buy or sell order is executed.
+1. A buy or sell order is executed, or an accumulation custody ledger flip
+   commits.
 2. Moonwalker calls the monitoring service with the event payload.
 3. If `monitoring_enabled` is `true`, a Telegram message is sent.
 
@@ -38,7 +43,8 @@ No extra filters are applied for notional size or dry-run mode.
 
 ## Telegram Message Format
 Messages are sent in HTML parse mode for readability and include:
-- Event title (`Moonwalker trade.buy` / `Moonwalker trade.sell`)
+- Event title (the event type, e.g. `Moonwalker trade.buy` or
+  `Moonwalker accumulation.custody.latched`)
 - Exchange
 - Symbol
 - Side

@@ -18,6 +18,10 @@ export const accumulationActionLabels: Record<AccumulationAction, string> = {
   restore_inventory: 'Restore recorded inventory link',
   acknowledge_settlement: 'Acknowledge recorded sale settlement',
   declare_ownership: 'Declare ownership under changed credentials',
+  reconcile_custody: 'Reconcile custody ledger',
+  set_custody_tolerance: 'Set custody tolerance',
+  attest_custody_key_scope: 'Attest exchange key scope',
+  acknowledge_custody_cross_check: 'Acknowledge cross-check mismatch',
 }
 
 export function accumulationActions(row: AccumulationDetail): AccumulationAction[] {
@@ -59,12 +63,24 @@ function regularActions(row: AccumulationDetail): AccumulationAction[] {
     ]
   }
   if (row.state === 'closing') {
+    const actions: AccumulationAction[] = []
     const previous = accumulationClosePredecessor(row)
-    if (!previous) return []
-    return row.holding && row.holding_integrity === 'owned' &&
-      row.holding.execution_history_complete && row.holding.fees?.pending_reports === 0 &&
-      ['pending', 'reconciled'].includes(previous.status)
-      ? ['retry_close', 'archive_dust'] : ['retry_close']
+    if (previous) {
+      actions.push('retry_close')
+      if (row.holding && row.holding_integrity === 'owned' &&
+        row.holding.execution_history_complete && row.holding.fees?.pending_reports === 0 &&
+        ['pending', 'reconciled'].includes(previous.status)) actions.push('archive_dust')
+    }
+    actions.push(...custodyRecoveryActions(row))
+    return actions
+  }
+  if (row.state === 'selling_partial') {
+    // The backend admits the review-based custody commands beside a pending
+    // partial sale (they mutate only the custody row and never authorize a
+    // sale; the pending sale's preflight re-checks the latch before
+    // submission). The dashboard offers the same controls here, not only in
+    // the closing branch.
+    return custodyRecoveryActions(row)
   }
   if (pending) return []
   if (row.state === 'stopped' && !row.holding) return ['reactivate']
@@ -77,6 +93,26 @@ function regularActions(row: AccumulationDetail): AccumulationAction[] {
     if (row.state !== 'blocked') actions.push('sell_partial')
     actions.push('close')
   }
+  const custody = row.custody && 'latched' in row.custody ? row.custody : null
+  if (custody) {
+    if (custody.latched || custody.cross_check !== null) actions.push('reconcile_custody')
+    if (custody.cross_check !== null) actions.push('acknowledge_custody_cross_check')
+    if (!custody.key_scope_attested) actions.push('attest_custody_key_scope')
+    actions.push('set_custody_tolerance')
+  }
+  return actions
+}
+
+/** The latch-release controls beside an in-flight close or partial sale:
+ * they mutate only the custody row and never authorize a sale - the
+ * sale's own preflight re-checks the latch before submission. */
+function custodyRecoveryActions(row: AccumulationDetail): AccumulationAction[] {
+  const custody = row.custody && 'latched' in row.custody ? row.custody : null
+  if (!custody) return []
+  const actions: AccumulationAction[] = []
+  if (custody.latched || custody.cross_check !== null) actions.push('reconcile_custody')
+  if (custody.cross_check !== null) actions.push('acknowledge_custody_cross_check')
+  actions.push('set_custody_tolerance')
   return actions
 }
 
@@ -100,6 +136,10 @@ export function accumulationActionCopy(action: AccumulationAction, symbol: strin
   acknowledge_settlement: 'Acknowledge a sale whose terminal fill and complete fees are already recorded. This updates only the interrupted command. It does not look up, place or cancel an order. Remaining coins stay in Closing after a full-close request and require an explicit retry. Buying remains paused.',
     declare_ownership: 'Explicitly declare that the recorded coins belong to you in the newly configured account. Fresh free wallet balance must cover the recorded quantity. This is an operator declaration, not proof of the original account. Buying remains paused, inventory and purchase guards are retained, and return history becomes unverified. No exchange order is submitted.',
     adjust_inventory: 'Record an inventory declaration after checking fresh free wallet balance. Add only the stated coins, or remove part using proportional remaining cost. No coins are traded, transferred or automatically adopted. Order history and purchase guards stay recorded; buying stays paused. Unknown acquisition cost stays unknown, and this correction is not an exchange fill.',
+    reconcile_custody: 'Declare the exact base quantity that is off-exchange in your wallet. This is an operator statement, committed to the custody ledger as a reconciliation entry: the sell latch follows the declared total immediately, and the next balance cross-check re-detects any real mismatch. No coins are moved and no order is placed.',
+    set_custody_tolerance: 'Set the residual threshold under which off-exchange quantities no longer block the sell leg. The derived venue-fee default applies until you override it; the change takes effect immediately and a credential change re-derives it. No coins are moved and no order is placed.',
+    attest_custody_key_scope: 'Record your statement that the configured exchange API key carries no withdrawal permission. The custody path is read-only by construction; this stored statement never gates, enables or moves anything, and a credential change asks for it again. No coins are moved and no order is placed.',
+    acknowledge_custody_cross_check: 'Record that the current exchange-balance mismatch is known and accepted. Use it when the difference is deliberate, for example a DCA or manually held position in the same base on this venue. It only stops the repeated alert while that exact mismatch stands; a different or a later mismatch alerts again. The sell latch, the ledger and the totals are untouched. No coins are moved and no order is placed.',
   }
   return `${symbol}: ${copy[action]}`
 }

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from decimal import Decimal
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import model
@@ -19,7 +20,12 @@ from service.accumulation.commands import (
     AccumulationCommandResult,
     validate_operation_id,
 )
-from service.accumulation.contracts import AccumulationStateError, canonical_decimal
+from service.accumulation.contracts import (
+    CUSTODY_STATE_NONE,
+    AccumulationStateError,
+    canonical_decimal,
+)
+from service.accumulation.custody import CUSTODY_EPSILON
 from service.accumulation.fill import AccumulationFill
 from service.accumulation.lifecycle import _require_settled
 from service.accumulation.order_fees import hydrate_accumulation_order
@@ -180,6 +186,55 @@ async def _local_plan(
     }
 
 
+def _tolerance_default(venue_fee: str | None) -> str:
+    """The detector's derived default: venue fee config, else the epsilon."""
+    if venue_fee is not None:
+        try:
+            if Decimal(venue_fee) > 0:
+                return venue_fee
+        except (InvalidOperation, ValueError):
+            pass
+    return CUSTODY_EPSILON
+
+
+async def _reset_custody_row(
+    activation: Any, scope: str, tolerance_default: str, conn: Any
+) -> None:
+    """Re-anchor the ledger for the new credentials, atomically with the rebind.
+
+    The old row is evidence gathered under the old credentials, which the
+    new ones cannot re-validate: empty ledger, no total, no latch, no
+    attestation, cursor at now, the first cross-check forced so anything
+    the credential gap hid is surfaced on the next cycle. The durable fee
+    record survives: it is cycle P&L, not account evidence. Without this
+    reset the old row would govern the latch and the ownership allowance
+    until the next successful poll - indefinitely under a capability
+    refusal, which returns before the detector's own re-anchor.
+    """
+    custody = await model.AccumulationCustody.get_or_none(
+        activation_id=activation.id
+    ).using_db(conn)
+    if custody is None:
+        return
+    custody.scope = scope
+    custody.off_exchange_base = "0"
+    custody.custody_fee_base = "0"
+    custody.dust_tolerance = tolerance_default
+    custody.dust_tolerance_source = "derived"
+    custody.last_seen_cursor = int(datetime.now(timezone.utc).timestamp() * 1000)
+    custody.state = CUSTODY_STATE_NONE
+    custody.latched_since_ms = None
+    custody.ledger_json = "[]"
+    custody.key_scope_attested = False
+    custody.attested_at_ms = None
+    custody.last_cross_check = "none"
+    custody.last_cross_check_ms = 0
+    custody.cross_check_acknowledged_at_ms = None
+    custody.cross_check_force = True
+    custody.revision += 1
+    await custody.save(using_db=conn)
+
+
 def _matches(anchor: dict[str, Any], order: dict[str, Any]) -> bool:
     report = AccumulationFill.from_order(order)
 
@@ -327,12 +382,14 @@ class AccumulationAccountRebind:
                         "Historical order evidence does not match the original account."
                     )
             wallet = await self.adapter.account_inventory(symbol, config)
+            venue_fee = await self.adapter.custody_fee_default(config, symbol)
         if wallet.account_scope != scope or Decimal(
             canonical_decimal(wallet.free_base)
         ) < Decimal(request["plan"]["quantity"]):
             raise AccumulationConflictError(
                 "The configured account does not cover the managed inventory."
             )
+        tolerance_default = _tolerance_default(venue_fee)
 
         async def commit() -> Any:
             async with in_transaction() as conn:
@@ -360,6 +417,7 @@ class AccumulationAccountRebind:
                 await self._advance(activation, conn)
                 activation.reason = "account_rebound_paused"
                 await activation.save(using_db=conn)
+                await _reset_custody_row(activation, scope, tolerance_default, conn)
                 await retire_superseded_ownership_checks(activation, current, conn)
                 current.status, current.reason = "applied", "account_rebound_paused"
                 current.result_state, current.result_revision = (

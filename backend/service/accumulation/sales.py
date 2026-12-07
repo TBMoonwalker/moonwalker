@@ -18,6 +18,7 @@ import model
 from service.accumulation.accounting import persist_accumulation_order
 from service.accumulation.commands import CLOSE_ACTIONS, ENTRY_ACTIONS, SALE_ACTIONS
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
+from service.accumulation.custody import AccumulationCustodyBlockedError
 from service.accumulation.exchange import (
     AccumulationExchangeAdapter,
     AccumulationSaleInputs,
@@ -140,6 +141,19 @@ class AccumulationCommandExecutor:
                 )
                 if operation.placement_id is not None:
                     return None
+                custody = await model.AccumulationCustody.get_or_none(
+                    activation_id=activation.id
+                ).using_db(connection)
+                # A row observed under another credential scope is stale
+                # evidence for this account and can never latch it (the
+                # rebind reset is the repair).
+                if (
+                    custody is not None
+                    and custody.scope == scope
+                    and Decimal(custody.off_exchange_base)
+                    > Decimal(custody.dust_tolerance)
+                ):
+                    raise AccumulationCustodyBlockedError
                 expected_state = {
                     "close": "closing",
                     "retry_close": "closing",
@@ -248,6 +262,104 @@ class AccumulationCommandExecutor:
             persist, "claiming manual accumulation sale"
         )
 
+    async def _drop_sale_if_custody_blocked(
+        self, operation_id: str, scope: str, symbol: str
+    ) -> AccumulationExecutionResult | None:
+        """Drop a pending sale the moment the custody latch is on.
+
+        D9: a blocked close is rejected, not auto-resumed. The activation
+        rolls back to the state the command found it in and the operator
+        re-issues after the coins return; no placement is ever created.
+        """
+
+        async def persist() -> AccumulationExecutionResult | None:
+            async with in_transaction() as connection:
+                operation, activation = await self.lifecycle._load_completion(
+                    operation_id, scope, connection
+                )
+                if (
+                    operation.status != "pending"
+                    or operation.action not in SALE_ACTIONS
+                    or operation.placement_id is not None
+                ):
+                    return None
+                custody = await model.AccumulationCustody.get_or_none(
+                    activation_id=activation.id
+                ).using_db(connection)
+                # A row observed under another credential scope is stale
+                # evidence for this account: it cannot drop the sale.
+                if custody is None or custody.scope != scope:
+                    return None
+                if Decimal(custody.off_exchange_base) <= Decimal(
+                    custody.dust_tolerance
+                ):
+                    return None
+                previous_state = operation.previous_state
+                previous_paused = operation.previous_paused
+                if operation.action == "retry_close":
+                    # Roll back before the whole close chain: each
+                    # predecessor is "continued" and no pending close would
+                    # remain to drive the activation out of "closing". The
+                    # walk must reach the original close, which alone carries
+                    # the true pre-close state; an intermediate retry carries
+                    # "closing" itself, so stopping one hop early would
+                    # strand the activation.
+                    seen = {operation.operation_id}
+                    cursor = operation
+                    while cursor.action == "retry_close":
+                        if len(seen) >= 1000:
+                            raise AccumulationConflictError(
+                                "Invalid close retry chain."
+                            )
+                        try:
+                            predecessor_id = json.loads(cursor.request_json)[
+                                "previous_operation_id"
+                            ]
+                        except (ValueError, TypeError, KeyError) as exc:
+                            raise AccumulationConflictError(
+                                "Invalid close retry chain."
+                            ) from exc
+                        predecessor = await (
+                            model.AccumulationLifecycleOperation.get_or_none(
+                                operation_id=predecessor_id,
+                                activation_id=activation.id,
+                            ).using_db(connection)
+                        )
+                        if (
+                            predecessor is None
+                            or predecessor.action not in CLOSE_ACTIONS
+                            or predecessor.status != "continued"
+                            or predecessor.reason != "explicit_close_retry"
+                            or predecessor.operation_id in seen
+                        ):
+                            raise AccumulationConflictError(
+                                "A settled close predecessor is required."
+                            )
+                        seen.add(predecessor.operation_id)
+                        cursor = predecessor
+                    previous_state = cursor.previous_state
+                    previous_paused = cursor.previous_paused
+                activation.state = previous_state
+                activation.explicitly_paused = previous_paused
+                activation.reason = "OFF_EXCHANGE_CUSTODY_ACTIVE"
+                activation.revision += 1
+                operation.status = "rejected"
+                operation.reason = "OFF_EXCHANGE_CUSTODY_ACTIVE"
+                operation.result_state = activation.state
+                operation.result_revision = activation.revision
+                await activation.save(using_db=connection)
+                await operation.save(using_db=connection)
+                return AccumulationExecutionResult(
+                    operation_id, "rejected", "OFF_EXCHANGE_CUSTODY_ACTIVE"
+                )
+
+        async with lifecycle_mutation_coordinator.mutation(symbol) as admitted:
+            if not admitted:
+                raise AccumulationConflictError("Maintenance is active.")
+            return await run_sqlite_write_with_retry(
+                persist, "dropping sale blocked by off-exchange custody"
+            )
+
     async def _archive_remainder(
         self, operation_id: str
     ) -> AccumulationExecutionResult | None:
@@ -298,6 +410,20 @@ class AccumulationCommandExecutor:
                 )
             try:
                 return await self._execute(operation_id)
+            except AccumulationCustodyBlockedError:
+                scope = await self.adapter.account_scope(self.adapter.config())
+                operation = await model.AccumulationLifecycleOperation.get(
+                    operation_id=operation_id
+                )
+                activation = await model.AccumulationActivation.get(
+                    id=operation.activation_id
+                )
+                dropped = await self._drop_sale_if_custody_blocked(
+                    operation_id, scope, activation.symbol
+                )
+                if dropped is not None:
+                    return dropped
+                raise
             except AccumulationSaleSizeError as exc:
                 return AccumulationExecutionResult(operation_id, "pending", exc.reason)
             except (ccxt.BaseError, TimeoutError, OSError):
@@ -330,6 +456,15 @@ class AccumulationCommandExecutor:
             "activate",
         }:
             raise AccumulationStateError("Unsupported operator command.")
+        if operation.action in SALE_ACTIONS and operation.placement_id is None:
+            # A custody latch that closed since submission drops the command
+            # rather than auto-resuming it; an in-flight sale was already
+            # authorized and settles through its own path.
+            dropped = await self._drop_sale_if_custody_blocked(
+                operation_id, scope, activation.symbol
+            )
+            if dropped is not None:
+                return dropped
         await self._settle_buys(operation_id, config)
         operation, activation = await self._command(operation_id, scope)
         if operation.action not in SALE_ACTIONS:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import model
@@ -14,7 +15,12 @@ from service.accumulation.commands import (
     RETIRABLE_ACTIONS,
     SALE_ACTIONS,
 )
-from service.accumulation.contracts import AccumulationStateError, canonical_decimal
+from service.accumulation.contracts import (
+    CUSTODY_EXPANSION_LIMIT,
+    AccumulationStateError,
+    canonical_decimal,
+    custody_expansion_length,
+)
 from service.accumulation.imports import AccumulationImport
 from service.accumulation.inventory_evidence import inventory_restore_required
 from service.accumulation.ownership_evidence import recoverable_client_order_id
@@ -33,6 +39,7 @@ async def accumulation_stream_snapshot(
     wait_reasons: dict[str, str],
     wait_conditions: dict[str, dict[str, Any]],
     configured_account_scope: str | None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Build a bounded read-only dashboard payload without exchange calls."""
     return await finish_before_cancellation(
@@ -41,6 +48,7 @@ async def accumulation_stream_snapshot(
             wait_reasons=wait_reasons,
             wait_conditions=wait_conditions,
             configured_account_scope=configured_account_scope,
+            dry_run=dry_run,
         ),
         name="accumulation:dashboard-snapshot",
     )
@@ -52,12 +60,14 @@ async def _read_stream_snapshot(
     wait_reasons: dict[str, str],
     wait_conditions: dict[str, dict[str, Any]],
     configured_account_scope: str | None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     page = await list_accumulation_status(
         limit=25,
         wait_reasons=wait_reasons,
         wait_conditions=wait_conditions,
         configured_account_scope=configured_account_scope,
+        dry_run=dry_run,
     )
     selected = symbol or (
         page["activations"][0]["symbol"] if page["activations"] else None
@@ -68,6 +78,7 @@ async def _read_stream_snapshot(
             wait_reasons=wait_reasons,
             wait_conditions=wait_conditions,
             configured_account_scope=configured_account_scope,
+            dry_run=dry_run,
         )
         if selected is not None
         else None
@@ -111,10 +122,109 @@ def _holding(row: model.OpenTrades | None) -> dict[str, Any] | None:
     }
 
 
+def _safe_decimal(value: Any) -> str | None:
+    """Present one persisted decimal; corrupt evidence stays unknown.
+
+    The fixed-point expansion stays within the custody display bound:
+    an unbounded exponent or coefficient from a crafted or corrupted row
+    would otherwise allocate a huge string on the event loop per
+    request. A quantity beyond the bound is presented as unknown, the
+    way every other corrupt value is.
+    """
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+    if not parsed.is_finite():
+        return None
+    if custody_expansion_length(parsed) > CUSTODY_EXPANSION_LIMIT:
+        return None
+    return format(parsed, "f")
+
+
+def _custody(row: model.AccumulationCustody | None) -> dict[str, Any] | None:
+    """Bounded custody projection; the latch is stated, never re-derived here."""
+    if row is None:
+        return None
+    off_exchange = _safe_decimal(row.off_exchange_base)
+    tolerance = _safe_decimal(row.dust_tolerance)
+    return {
+        "venue": row.venue,
+        "state": row.state,
+        # The revision the panel sends back with the review-based custody
+        # commands, so a review outlived by a poll or another client is a
+        # conflict instead of an overwrite.
+        "revision": row.revision,
+        "latched": (
+            off_exchange is not None
+            and tolerance is not None
+            and Decimal(off_exchange) > Decimal(tolerance)
+        ),
+        "off_exchange_base": off_exchange,
+        "custody_fee_base": _safe_decimal(row.custody_fee_base),
+        "dust_tolerance": tolerance,
+        "dust_tolerance_source": row.dust_tolerance_source,
+        "key_scope_attested": bool(row.key_scope_attested),
+        "latched_since_ms": row.latched_since_ms,
+        "cross_check": (
+            row.last_cross_check if row.last_cross_check != "none" else None
+        ),
+        "cross_check_ms": row.last_cross_check_ms or None,
+        "cross_check_acknowledged_ms": row.cross_check_acknowledged_at_ms,
+    }
+
+
+def _custody_with_dry_run_note(
+    custody: dict[str, Any] | None, dry_run: bool
+) -> dict[str, Any] | None:
+    """The custody status surface; dry run states detection is disabled.
+
+    A live row that stopped being polled is shown with the note alongside the
+    stale evidence, so the operator never mistakes a frozen latch for a live
+    one.
+    """
+    if not dry_run:
+        return custody
+    return {**(custody or {}), "disabled": "dry_run"}
+
+
+def _custody_movements(
+    ledger_raw: str,
+) -> tuple[list[dict[str, Any]], bool]:
+    """The last 20 ledger movements; the audit op journal keeps the full trail."""
+    try:
+        value = json.loads(ledger_raw or "[]")
+    except ValueError:
+        value = []
+    if not isinstance(value, list):
+        value = []
+    entries = [
+        entry for entry in value if isinstance(entry, dict) and "movement_id" in entry
+    ]
+    movements = [
+        {
+            "movement_id": str(entry["movement_id"]),
+            "txid": entry.get("txid"),
+            "direction": entry.get("direction"),
+            "status": entry.get("status"),
+            "amount": _safe_decimal(entry.get("amount", "0")),
+            "fee": _safe_decimal(entry.get("fee", "0")),
+            "internal": bool(entry.get("internal")),
+            "counted": bool(entry.get("counted")),
+            "cleared": bool(entry.get("cleared")),
+            "reconciliation": bool(entry.get("reconciliation")),
+            "observed_ms": entry.get("observed_ms"),
+        }
+        for entry in entries[-20:]
+    ]
+    return movements, len(entries) > 20
+
+
 async def _summaries(
     rows: list[model.AccumulationActivation],
     connection: BaseDBAsyncClient,
     wait_reasons: dict[str, str],
+    dry_run: bool,
     configured_account_scope: str | None = None,
     wait_conditions: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
@@ -128,6 +238,12 @@ async def _summaries(
         row.id: row
         for row in await model.StrategyVersion.filter(
             id__in=[item.strategy_version_id for item in rows]
+        ).using_db(connection)
+    }
+    custodies = {
+        row.activation_id: row
+        for row in await model.AccumulationCustody.filter(
+            activation_id__in=[item.id for item in rows]
         ).using_db(connection)
     }
     result = []
@@ -181,6 +297,9 @@ async def _summaries(
                     else "invalid"
                 ),
                 "holding": _holding(holding) if owned else None,
+                "custody": _custody_with_dry_run_note(
+                    _custody(custodies.get(row.id)), dry_run
+                ),
             }
         )
     return result
@@ -191,6 +310,7 @@ async def list_accumulation_status(
     limit: int = 50,
     after: str | None = None,
     wait_reasons: dict[str, str],
+    dry_run: bool = False,
     configured_account_scope: str | None = None,
     wait_conditions: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -207,6 +327,7 @@ async def list_accumulation_status(
                 rows[:limit],
                 connection,
                 wait_reasons,
+                dry_run,
                 configured_account_scope,
                 wait_conditions,
             ),
@@ -249,6 +370,18 @@ def _operation(row: model.AccumulationLifecycleOperation) -> dict[str, Any]:
             }
         except (ValueError, TypeError, KeyError):
             pass  # A corrupt receipt is not an invitation to expose its raw request.
+    if row.action in {"reconcile_custody", "set_custody_tolerance"}:
+        try:
+            request = json.loads(row.request_json)
+            if isinstance(request, dict):
+                if row.action == "reconcile_custody":
+                    result["declared_off_exchange_base"] = request.get(
+                        "off_exchange_base"
+                    )
+                else:
+                    result["dust_tolerance"] = request.get("dust_tolerance")
+        except (ValueError, TypeError):
+            pass
     return result
 
 
@@ -298,6 +431,7 @@ async def get_accumulation_status(
     symbol: str,
     *,
     wait_reasons: dict[str, str],
+    dry_run: bool = False,
     configured_account_scope: str | None = None,
     wait_conditions: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
@@ -314,6 +448,7 @@ async def get_accumulation_status(
                 [activation],
                 connection,
                 wait_reasons,
+                dry_run,
                 configured_account_scope,
                 wait_conditions,
             )
@@ -343,8 +478,16 @@ async def get_accumulation_status(
             .order_by("-id")
             .first()
         )
+        custody_row = await model.AccumulationCustody.get_or_none(
+            activation_id=activation.id
+        ).using_db(connection)
+        movements, older = _custody_movements(
+            custody_row.ledger_json if custody_row is not None else ""
+        )
         result.update(
             close_predecessor=_operation(close) if close is not None else None,
+            custody_movements=movements,
+            older_custody_movements=older,
             entry=_entry(entry, symbol),
             operations=[_operation(row) for row in operations[:20]],
             older_operations_available=len(operations) > 20,
