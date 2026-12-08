@@ -1,4 +1,4 @@
-import { formatTradingViewDateParts } from './date'
+import { formatTradingViewDate, formatTradingViewDateParts } from './date'
 
 const TIMEZONELESS_TRADE_DATETIME_PATTERN =
     /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?$/
@@ -72,6 +72,28 @@ export function formatAssetAmount(value: unknown, maxDecimals = 8): string {
         return '0'
     }
     return parsed.toFixed(maxDecimals).replace(/\.?0+$/, '')
+}
+
+/** Trade-row display formatters shared by the expanded rows and the statistics panel. */
+export function toNumberOrZero(value: unknown): number {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : 0
+}
+
+export function formatTimestamp(timestamp: string | number): string {
+    const parsed = Number(timestamp)
+    if (!Number.isFinite(parsed)) {
+        return ''
+    }
+    return formatTradingViewDate(Math.trunc(parsed))
+}
+
+export function formatQuoteAmount(value: unknown): string {
+    return toNumberOrZero(value).toFixed(2)
+}
+
+export function formatPercent(value: unknown): string {
+    return `${toNumberOrZero(value).toFixed(2)} %`
 }
 
 function parseTimezoneLessTradeDate(value: string): Date | null {

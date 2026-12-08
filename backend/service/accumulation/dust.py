@@ -10,6 +10,7 @@ from typing import Any
 
 import helper
 import model
+from helper.utils import canonical_json
 from service.accumulation.accounting import _inventory
 from service.accumulation.commands import (
     CLOSE_ACTIONS,
@@ -143,7 +144,7 @@ async def _snapshot(
         raise AccumulationConflictError(
             "Positive inventory and complete fees are required."
         )
-    snapshot = json.dumps(
+    snapshot = canonical_json(
         {
             "schema_version": 1,
             "activation_id": str(activation.id),
@@ -152,9 +153,7 @@ async def _snapshot(
             "symbol": command.symbol,
             "deal_id": holding.deal_id,
             "inventory": asdict(inventory),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
+        }
     )
     return activation, holding, close, snapshot
 

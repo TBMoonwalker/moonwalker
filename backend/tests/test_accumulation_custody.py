@@ -28,7 +28,9 @@ from service.accumulation.contracts import (
     AccumulationStateError,
     custody_expansion_length,
     custody_fee_quote_bounded,
+    custody_ledger_entries,
     custody_ledger_entry_valid,
+    custody_ledger_totals,
     custody_ledger_valid,
     custody_quantity_bounded,
     recognized_fees_entry_valid,
@@ -3179,6 +3181,44 @@ def test_custody_totals_mirror_excludes_recognized_fees():
     assert fee_total == Decimal("0.0001")
     # The off-exchange total is unaffected by the recognition mark.
     assert total == Decimal("3.0")
+
+
+def test_shared_ledger_totals_fold_counts_only_outstanding_moves():
+    """The contracts fold is the one arithmetic every surface reads.
+
+    Counted outbound adds and counted inbound subtracts; uncounted,
+    internal and cleared entries stay out of the total. Fees count until
+    they are recognized - clearing a total does not retire a fee - and a
+    cleared entry's fee still contributes until recognition. The detector
+    fold and the operator commands read this one function, so the mixed
+    ledger below pins both halves of the shared contract.
+    """
+    outbound = dict(LEDGER_WITHDRAWAL)
+    returned = dict(
+        LEDGER_WITHDRAWAL, movement_id="m2", direction="in", amount="0.5", fee="0.0001"
+    )
+    pending = dict(LEDGER_WITHDRAWAL, movement_id="m3", counted=False)
+    internal = dict(LEDGER_WITHDRAWAL, movement_id="m4", internal=True, amount="9")
+    cleared = dict(
+        LEDGER_WITHDRAWAL, movement_id="m5", cleared=True, amount="7", fee="0.0002"
+    )
+    recognized = dict(
+        LEDGER_WITHDRAWAL,
+        movement_id="m6",
+        amount="0.25",
+        fee="0.0004",
+        fee_recognized_ms=T0,
+    )
+    entries = custody_ledger_entries(
+        json.dumps([outbound, returned, pending, internal, cleared, recognized])
+    )
+    assert len(entries) == 6
+    total, fee_total = custody_ledger_totals(entries)
+    # 1.5 out - 0.5 in + 0.25 out; pending, internal and cleared stay out.
+    assert total == Decimal("1.25")
+    # 0.0003 + 0.0001 + the cleared entry's 0.0002; the recognized
+    # 0.0004 is frozen with its durable P&L record and stays out.
+    assert fee_total == Decimal("0.0006")
 
 
 @pytest.mark.asyncio

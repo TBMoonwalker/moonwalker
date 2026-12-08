@@ -12,7 +12,6 @@ Design record: docs/designs/accumulation-hardware-wallet-custody.md
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -20,6 +19,7 @@ from uuid import uuid4
 
 import helper
 import model
+from helper.utils import canonical_json
 from service.accumulation.contracts import (
     CUSTODY_CROSS_CHECK_DEFICIT,
     CUSTODY_CROSS_CHECK_SURPLUS,
@@ -30,7 +30,8 @@ from service.accumulation.contracts import (
     OFF_EXCHANGE_CUSTODY_ACTIVE,
     AccumulationStateError,
     canonical_decimal,
-    custody_ledger_entry_valid,
+    custody_ledger_entries,
+    custody_ledger_totals,
     custody_ledger_valid,
 )
 from service.accumulation.custody_notifications import (
@@ -130,25 +131,10 @@ class CustodyObservation:
     observed_at_ms: int
 
 
-def _valid_entry(entry: dict[str, Any]) -> bool:
-    """The minimal arithmetic schema; the canonical check lives in contracts
-    so the command side and the backup validation cannot drift."""
-    return custody_ledger_entry_valid(entry)
-
-
 def _ledger(raw: str) -> list[dict[str, Any]]:
-    """Parse the append-only ledger; corrupt evidence is dropped, never guessed."""
-    try:
-        value = json.loads(raw or "[]")
-    except ValueError:
-        return []
-    if not isinstance(value, list):
-        return []
-    return [
-        entry
-        for entry in value
-        if isinstance(entry, dict) and "movement_id" in entry and _valid_entry(entry)
-    ]
+    """Parse the append-only ledger through the shared contracts parser;
+    corrupt evidence is dropped, never guessed."""
+    return custody_ledger_entries(raw)
 
 
 def _ledger_valid(raw: str) -> bool:
@@ -208,25 +194,16 @@ def _outstanding(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _off_exchange_total(entries: list[dict[str, Any]]) -> Decimal:
-    total = Decimal(0)
-    for entry in _outstanding(entries):
-        amount = Decimal(entry["amount"])
-        total += amount if entry["direction"] == MOVEMENT_OUT else -amount
-    return total
+    """The shared contracts fold (custody_ledger_totals); the detector and
+    the operator commands must never disagree on this arithmetic."""
+    return custody_ledger_totals(entries)[0]
 
 
 def _custody_fee_total(entries: list[dict[str, Any]]) -> Decimal:
-    """Fees the next close will still recognize; recognized fees stay out."""
-    return sum(
-        (
-            Decimal(entry.get("fee", "0"))
-            for entry in entries
-            if entry.get("counted")
-            and not entry.get("internal")
-            and entry.get("fee_recognized_ms") is None
-        ),
-        Decimal(0),
-    )
+    """Fees the next close will still recognize; recognized fees stay out.
+    The shared contracts fold (custody_ledger_totals) computes it with the
+    off-exchange total in one pass."""
+    return custody_ledger_totals(entries)[1]
 
 
 def _recon_window(entries: list[dict[str, Any]]) -> tuple[bool, Decimal]:
@@ -822,7 +799,7 @@ def reconcile_custody_ledger(
 
 
 def _serialize(entries: list[dict[str, Any]]) -> str:
-    return json.dumps(entries, sort_keys=True, separators=(",", ":"))
+    return canonical_json(entries)
 
 
 class AccumulationCustodyDetector:
@@ -1155,7 +1132,7 @@ class AccumulationCustodyDetector:
                             operation_id=f"custody-{uuid4().hex}",
                             activation=activation,
                             action=CUSTODY_ACTION,
-                            request_json=json.dumps(
+                            request_json=canonical_json(
                                 {
                                     "event": event.kind,
                                     "movement_id": event.movement_id,
@@ -1165,9 +1142,7 @@ class AccumulationCustodyDetector:
                                     "residual": event.residual,
                                     "off_exchange_base": event.off_exchange_base,
                                     "dust_tolerance": tolerance,
-                                },
-                                sort_keys=True,
-                                separators=(",", ":"),
+                                }
                             ),
                             status="applied",
                             previous_state=activation.state,

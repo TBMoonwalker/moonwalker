@@ -687,3 +687,29 @@ are closed here.
    toggle reaches connected dashboards. The flag is threaded from the runtime
    (which owns the config cache) through the controller into the projection —
    the projection itself stays database-only and takes no config read.
+
+### Follow-up (2026-12-08): shared custody ledger fold
+
+The 2026-11-29 "operator surface and commit points" follow-up (item 5) records
+that `lifecycle.py` keeps no import of `custody.py` and that the ledger helpers
+it needs were "the six-line mirror of the detector's parser". The mirror is
+gone. The shared-code extraction (v6.5.1.0) moved the ledger contract into
+`backend/service/accumulation/contracts.py`, which now hosts both
+`custody_ledger_entries` (the append-only ledger parse — the one place corrupt
+evidence is dropped) and `custody_ledger_totals` (the (off-exchange total, fee
+total) fold). The detector (`custody.py`), the operator commands
+(`lifecycle.py`, through the retained `_custody_totals` seam that the
+mirror-parity test imports) and the backup restore gate (`backup.py`) all
+delegate to it, so the three surfaces can no longer drift on the arithmetic
+that gates selling.
+
+The follow-up's other claims stand: `lifecycle.py` still keeps no top-level
+import of `custody.py` (the deferred imports of `_authoritative_total` and
+`custody_total_unexplained` remain), and the `reconciliation` entry format is
+still the ledger contract shared by both sides — now validated by the one
+parser on every read side. Behavior is unchanged: the fold's predicates match
+the replaced implementations exactly, pinned by
+`test_shared_ledger_totals_fold_counts_only_outstanding_moves` and, for the
+persisted evidence format, the byte-pinned `canonical_json` serializer test.
+The 2026-11-29 record above is left intact as the historical entry; this
+addendum supersedes its mirror clause only.

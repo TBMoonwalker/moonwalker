@@ -2,6 +2,20 @@
 
 All notable changes to Moonwalker are documented in this file.
 
+## [6.5.1.0] - 2026-12-08
+
+### Changed
+
+- The ledger arithmetic that gates selling is now shared: the custody
+  detector, the operator's custody commands, and backup restore all
+  read one parser and one totals fold, so the three surfaces can no
+  longer drift apart on which coins are off-exchange. Trade table rows
+  also render amounts and timestamps through one shared formatter, and
+  persisted records are written through one canonical serializer.
+  Behavior is unchanged — this is a consolidation, pinned by new
+  regression tests so a future edit cannot silently change stored
+  evidence or rendered output.
+
 ## [6.5.0.0] - 2026-12-07
 
 ### Added

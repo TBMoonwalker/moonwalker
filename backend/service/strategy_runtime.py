@@ -12,6 +12,7 @@ import helper
 import model
 import service.strategy_builder as strategy_builder
 import talib
+from helper.utils import canonical_json
 from service.accumulation.contracts import AccumulationStateError
 from service.accumulation.strategy import (
     AccumulationParameters,
@@ -1117,7 +1118,7 @@ async def _remember_state(
         context.state_store[_state_store_key(context, state_key)] = value
         return
 
-    value_json = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    value_json = canonical_json(value)
     row = await model.StrategyGraphState.get_or_none(
         strategy_slug=context.slug,
         state_key=state_key,

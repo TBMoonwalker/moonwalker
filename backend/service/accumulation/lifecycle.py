@@ -16,6 +16,7 @@ from typing import Any
 from uuid import uuid4
 
 import model
+from helper.utils import canonical_json
 from service.accumulation.commands import (
     CLOSE_ACTIONS,
     ENTRY_ACTIONS,
@@ -28,11 +29,15 @@ from service.accumulation.commands import (
     validate_operation_id,
 )
 from service.accumulation.contracts import (
+    CUSTODY_STATE_ACTIVE,
+    CUSTODY_STATE_DUST_PENDING,
+    CUSTODY_STATE_NONE,
     OFF_EXCHANGE_CUSTODY_ACTIVE,
     AccumulationLifecycle,
     AccumulationStateError,
     canonical_decimal,
-    custody_ledger_entry_valid,
+    custody_ledger_entries,
+    custody_ledger_totals,
     custody_ledger_valid,
     encode_observations,
     parse_recognized_fees,
@@ -221,40 +226,14 @@ async def _custody_latched(
     return Decimal(custody.off_exchange_base) > Decimal(custody.dust_tolerance)
 
 
-def _custody_ledger(row: model.AccumulationCustody) -> list[dict[str, Any]]:
-    """Parse the append-only ledger; corrupt evidence is dropped, never guessed.
-
-    The entry schema is the canonical contracts check, shared with the
-    detector and the backup validation.
-    """
-    try:
-        value = json.loads(row.ledger_json or "[]")
-    except ValueError:
-        return []
-    if not isinstance(value, list):
-        return []
-    return [
-        entry
-        for entry in value
-        if isinstance(entry, dict)
-        and "movement_id" in entry
-        and custody_ledger_entry_valid(entry)
-    ]
-
-
 def _custody_totals(entries: list[dict[str, Any]]) -> tuple[Decimal, Decimal]:
-    """(off-exchange total, fee total) exactly as the detector recomputes them."""
-    total = Decimal(0)
-    fee_total = Decimal(0)
-    for entry in entries:
-        if not entry.get("counted") or entry.get("internal"):
-            continue
-        if entry.get("fee_recognized_ms") is None:
-            fee_total += Decimal(entry.get("fee", "0"))
-        if not entry.get("cleared"):
-            amount = Decimal(entry["amount"])
-            total += amount if entry["direction"] == "out" else -amount
-    return total, fee_total
+    """(off-exchange total, fee total) exactly as the detector recomputes them.
+
+    The arithmetic lives in the shared contracts fold
+    (custody_ledger_totals); the detector and the operator commands must
+    never keep two copies of it.
+    """
+    return custody_ledger_totals(entries)
 
 
 def _custody_projected_total(entries: list[dict[str, Any]], total: Decimal) -> Decimal:
@@ -279,12 +258,16 @@ def _custody_projected_total(entries: list[dict[str, Any]], total: Decimal) -> D
 
 
 def _custody_presentation_state(total: Decimal, tolerance: str) -> str:
-    """Threshold-only presentation state; the detector refines it next poll."""
+    """Threshold-only presentation state; the detector refines it next poll.
+
+    The states are the contracts vocabulary (CUSTODY_STATE_*), shared with
+    the detector's refinement and the restore gate's known-state check.
+    """
     if total > Decimal(tolerance):
-        return "active"
+        return CUSTODY_STATE_ACTIVE
     if total > 0:
-        return "dust_pending"
-    return "none"
+        return CUSTODY_STATE_DUST_PENDING
+    return CUSTODY_STATE_NONE
 
 
 async def _apply_custody_command(
@@ -375,11 +358,10 @@ async def _apply_custody_command(
         # Deferred import: custody imports exchange, which imports this module.
         from service.accumulation.custody import (
             _authoritative_total,
-            _custody_fee_total,
             custody_total_unexplained,
         )
 
-        entries = _custody_ledger(custody)
+        entries = custody_ledger_entries(custody.ledger_json)
         # Re-deriving the total from a ledger that under-sums the stored
         # quantity would zero an unexplained positive total and release an
         # active latch, and an unreadable column is the same corruption
@@ -405,7 +387,7 @@ async def _apply_custody_command(
         # a reconciliation window is open, never the counted total alone, or
         # this command would overwrite a standing declaration and re-latch.
         total, _ = _authoritative_total(entries)
-        fee_total = _custody_fee_total(entries)
+        fee_total = custody_ledger_totals(entries)[1]
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         # The latch bookkeeping mirrors the fold: a re-crossing above the
         # new threshold is a fresh detection, not the stale one, and a
@@ -429,7 +411,7 @@ async def _apply_custody_command(
     from service.accumulation.custody import _authoritative_total
 
     declared = Decimal(command.off_exchange_base)
-    entries = _custody_ledger(custody)
+    entries = custody_ledger_entries(custody.ledger_json)
     ledger_repaired = False
     if not custody_ledger_valid(custody.ledger_json):
         # A container-damaged ledger (a duplicate movement id, a non-list
@@ -532,7 +514,7 @@ async def _apply_custody_command(
         if latched
         else None
     )
-    custody.ledger_json = json.dumps(entries, sort_keys=True, separators=(",", ":"))
+    custody.ledger_json = canonical_json(entries)
     custody.off_exchange_base = canonical_decimal(str(stored_total))
     custody.custody_fee_base = canonical_decimal(str(fee_total))
     custody.state = _custody_presentation_state(stored_total, custody.dust_tolerance)
@@ -683,7 +665,7 @@ class AccumulationLifecycleService:
                 raise AccumulationStateError("CSV inventory belongs to another symbol.")
         if type(strategy_version_id) is not int or strategy_version_id < 1:
             raise AccumulationStateError("An exact strategy version is required.")
-        request_json = json.dumps(
+        request_json = canonical_json(
             {
                 "symbol": symbol,
                 "account_scope": account_scope,
@@ -696,9 +678,7 @@ class AccumulationLifecycleService:
                     if imported_inventory
                     else {}
                 ),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
+            }
         )
 
         async def persist() -> AccumulationCommandResult:

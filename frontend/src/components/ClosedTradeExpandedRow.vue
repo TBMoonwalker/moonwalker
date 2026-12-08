@@ -53,7 +53,13 @@
 import { computed, onMounted, ref } from 'vue'
 
 import { fetchJson } from '../api/client'
-import { formatTradingViewDate } from '../helpers/date'
+import {
+    formatAssetAmount,
+    formatPercent,
+    formatQuoteAmount,
+    formatTimestamp,
+    toNumberOrZero,
+} from '../helpers/tradeTable'
 import type { TimeframeChoice } from '../helpers/openTrades'
 import type { ClosedTradeRow, TradeExecutionRow } from '../stores/trades'
 import TradeReplayChart from './TradeReplayChart.vue'
@@ -432,34 +438,9 @@ function getSellLineTitle(sellIndex: number, totalSellCount: number): string {
     return totalSellCount > 1 ? 'SELL' : 'SELL'
 }
 
-function toNumberOrZero(value: unknown): number {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : 0
-}
-
-function formatTimestamp(timestamp: string | number): string {
-    const parsed = Number(timestamp)
-    if (!Number.isFinite(parsed)) {
-        return ''
-    }
-    return formatTradingViewDate(Math.trunc(parsed))
-}
-
-function formatQuoteAmount(value: unknown): string {
-    return toNumberOrZero(value).toFixed(2)
-}
-
-function formatAssetAmount(value: unknown): string {
-    return toNumberOrZero(value).toFixed(8).replace(/\.?0+$/, '')
-}
-
 function formatPrice(value: unknown): string {
     const decimals = Math.max(0, Number(props.rowData.precision ?? 2))
     return toNumberOrZero(value).toFixed(decimals).replace(/\.?0+$/, '')
-}
-
-function formatPercent(value: unknown): string {
-    return `${toNumberOrZero(value).toFixed(2)} %`
 }
 
 async function loadExecutions(): Promise<void> {

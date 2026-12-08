@@ -14,6 +14,7 @@ from typing import Any
 import helper
 import httpx
 import model
+from helper.utils import canonical_json
 from service.ai_provider import ai_provider_client
 from service.ai_trust_analytics import (
     bump_analytics_revision,
@@ -495,11 +496,6 @@ def _truncate_provider_debug_text(raw: Any) -> str:
     return value[:OLLAMA_DEBUG_RESPONSE_MAX_CHARS] + "...<truncated>"
 
 
-def _json_dumps(value: Any) -> str:
-    """Return stable JSON for persisted feature and reason snapshots."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
-
-
 def _now_ms_text() -> str:
     """Return the current UTC timestamp in milliseconds as text."""
     return str(int(datetime.now(UTC).timestamp() * 1000))
@@ -940,9 +936,11 @@ async def _record_entry_prediction(
         "confidence": scored.get("confidence") if scored else None,
         "would_warn": scored.get("would_warn") if scored else None,
         "warning_severity": (scored.get("warning_severity") if scored else "none"),
-        "reason_codes_json": _json_dumps(scored.get("reason_codes") if scored else []),
+        "reason_codes_json": canonical_json(
+            scored.get("reason_codes") if scored else []
+        ),
         "operator_note": scored.get("operator_note") if scored else None,
-        "feature_bundle_json": _json_dumps(feature_bundle),
+        "feature_bundle_json": canonical_json(feature_bundle),
         "outcome_status": outcome_status,
     }
     if evaluation_id:
@@ -1184,7 +1182,7 @@ async def attribute_closed_outcome(deal_id: str | None) -> None:
     updated = await model.AiTrustPrediction.filter(deal_id=normalized_deal_id).update(
         outcome_status="closed",
         bad_entry=bad_entry,
-        bad_entry_reasons_json=_json_dumps(reasons),
+        bad_entry_reasons_json=canonical_json(reasons),
         outcome_profit=closed_trade.profit,
         outcome_profit_percent=closed_trade.profit_percent,
         outcome_duration_hours=(
