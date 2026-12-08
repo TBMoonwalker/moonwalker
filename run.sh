@@ -147,6 +147,12 @@ start_services() {
     check_frontend_runtime
     bootstrap_python="$(find_python_runtime .python-version)" || return 1
 
+    if [ -L frontend/dist ]; then
+        echo "❌ frontend/dist is a symlink. Aborting startup."
+        echo "   Refusing to build into an external directory (Vite would empty its target)."
+        exit 1
+    fi
+
     echo "📦 Installing frontend deps & building Vue..."
     cd frontend
     npm ci --ignore-scripts
