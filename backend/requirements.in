@@ -1,35 +1,39 @@
 # Direct production dependencies. Regenerate requirements.txt with
 # ../scripts/compile_requirements.sh after changing this file.
-cachetools==8.0.2
-ccxt==4.5.93
-pandas==3.1.1
+cachetools==8.0.5
+ccxt==4.5.96
+pandas==3.1.2
 # Reviewed timezone engine for pandas, including post-2038 TZif support.
 # 4.0.0 (2026-11-01) drops the `six` dependency and tightens isoparse; the
 # tzfile rewrite from 3.0.0 is retained, so the post-2038 rationale holds.
 python-dateutil==4.0.0
 litestar==2.25.0
-msgspec==0.22.0
-python-socketio==5.18.1
+msgspec==0.23.0
+python-socketio==5.19.0
 websockets==17.4
 Telethon==1.46.0
-ta-lib==0.8.3
+ta-lib==0.8.4
 tenacity==9.2.1
 tortoise-orm==1.1.9
 anyio==4.16.0
 sniffio==1.3.1
 aiosqlite==0.22.1
-redis==8.1.0
-httpx==0.28.1
-uvicorn==0.54.0
+redis==8.2.0
+httpx==0.29.0
+uvicorn==0.56.0
 
 # Security floors for transitives in the HTTP/exchange stack. Keeping them as
 # direct inputs prevents a future resolver run from reintroducing known CVEs.
-# CCXT 4.5.93 ==-pins idna, urllib3 and its aiohttp stack (multidict, cffi,
+# CCXT 4.5.96 ==-pins idna, urllib3 and its aiohttp stack (multidict, cffi,
 # pycparser, charset-normalizer, propcache, uvloop, zlib-ng, ...) - those
 # resolve exactly without floors. It range-pins aiohttp (>=3.14.3,<3.15),
-# certifi and cryptography; the exact floors below exist so a resolver run
-# cannot drift into a vulnerable version - update them when ccxt bumps its
-# ranges.
+# certifi (>=2026.10.19) and cryptography (<51,>=50); the exact floors below
+# exist so a resolver run cannot drift into a vulnerable version - update them
+# when ccxt bumps its ranges. 2026-12-07 outdated review: cryptography 51.0.1
+# is held by this <51 runtime cap, and idna 3.21 / multidict 7.2.1 / cffi
+# 2.1.1 / pycparser 3.12 / charset-normalizer 3.5.3 / propcache 0.5.4 /
+# uvloop 0.23.0 / zlib-ng 1.1.0 are held by ccxt's ==-pins (identical pin set
+# in 4.5.93 and 4.5.96); revisit when ccxt moves them.
 aiohttp==3.14.5
 # Remove compromised emSign roots (GHSA-6q48-6c7w-9gw2).
 certifi==2026.11.20
