@@ -1,6 +1,6 @@
 export type AccumulationAction = 'pause' | 'resume' | 'close' | 'retry_close' | 'archive_dust' | 'sell_partial' | 'reactivate' | 'retry_entry' | 'correct_import' | 'abandon_entry' | 'switch_strategy' | 'repair_order' | 'retire_command' | 'rebind_account' | 'adjust_inventory' | 'declare_ownership' | 'acknowledge_settlement' | 'restore_inventory' | 'reconcile_custody' | 'set_custody_tolerance' | 'attest_custody_key_scope' | 'acknowledge_custody_cross_check'
 
-export interface AccumulationOperation {
+interface AccumulationOperation {
   operation_id: string
   action: string
   status: string
@@ -62,11 +62,11 @@ export interface AccumulationCustody {
 }
 
 /** The dry-run status surface: no row exists, detection is off by design. */
-export interface AccumulationCustodyDisabled {
+interface AccumulationCustodyDisabled {
   disabled: 'dry_run'
 }
 
-export interface AccumulationCustodyMovement {
+interface AccumulationCustodyMovement {
   movement_id: string
   txid: string | null
   direction: 'in' | 'out' | null
@@ -177,7 +177,7 @@ export interface AccumulationConditionNode {
   value2?: { label: string; value: number | null }
 }
 
-export interface AccumulationPriceLevel {
+interface AccumulationPriceLevel {
   kind: string
   direction: 'below' | 'at_or_below' | 'at_or_above'
   target_price: string

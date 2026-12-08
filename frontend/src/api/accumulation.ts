@@ -7,7 +7,7 @@ import type { AccumulationCommand, AccumulationCommandResult, AccumulationDetail
 // loaded multi-page one.
 export const ACTIVATION_PAGE_SIZE = 25
 // The strategies page size for the panel's strategy list fetch.
-export const STRATEGY_PAGE_SIZE = 50
+const STRATEGY_PAGE_SIZE = 50
 
 export async function fetchAccumulationStrategies(afterId = 0): Promise<AccumulationStrategyPage> {
   return (await axios.get<AccumulationStrategyPage>(buildMoonwalkerApiUrl('/accumulation/strategies'), {

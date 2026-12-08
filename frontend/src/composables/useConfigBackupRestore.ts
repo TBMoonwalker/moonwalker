@@ -12,7 +12,7 @@ type BackupPayload = {
     includes_trade_data?: boolean
 }
 
-export type ClassificationSeverity = 'info' | 'warning' | 'blocking'
+type ClassificationSeverity = 'info' | 'warning' | 'blocking'
 
 export interface ClassificationFinding {
     code: string
