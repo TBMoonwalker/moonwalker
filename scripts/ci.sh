@@ -61,19 +61,24 @@ TEST_DB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") || {
     echo "❌ Cannot create the per-run test directory; check TMPDIR." >&2
     exit 1
 }
-# Resolve to the physical path: a TMPDIR traversing a symlink followed by `..`
-# would otherwise make lexical consumers (coverage.py) and the filesystem
-# disagree on where the directory is.
-TEST_DB_DIR=$(cd -P "$TEST_DB_DIR" && pwd -P) || {
-    echo "❌ Cannot resolve the per-run test directory physically." >&2
-    exit 1
-}
-# Clean up the scratch dir on every exit path, including fatal signals
-# (bash skips the EXIT trap on untrapped signals; exit with the conventional
-# signal status so an interrupted run stays red).
+# Arm cleanup before anything can fail past this point: bash skips the EXIT
+# trap on untrapped fatal signals, and a failed resolution below must not
+# leak the dir. Exit with the conventional signal status so an interrupted
+# run stays red. SIGKILL is inherently uncleanable.
 trap 'rm -rf "$TEST_DB_DIR"' EXIT
 trap 'rm -rf "$TEST_DB_DIR"; exit 130' INT
 trap 'rm -rf "$TEST_DB_DIR"; exit 143' TERM
+trap 'rm -rf "$TEST_DB_DIR"; exit 129' HUP
+# Resolve to the physical path: a TMPDIR traversing a symlink followed by `..`
+# would otherwise make lexical consumers (coverage.py) and the filesystem
+# disagree. CDPATH is cleared: bash's cd echoes a directory it found via
+# CDPATH, which would corrupt the captured path. The temp var keeps the
+# mktemp-era value for the traps if resolution fails.
+_CI_RESOLVED=$(CDPATH='' cd -P "$TEST_DB_DIR" && pwd -P) || {
+    echo "❌ Cannot resolve the per-run test directory physically." >&2
+    exit 1
+}
+TEST_DB_DIR=$_CI_RESOLVED
 BACKEND_COVERAGE_JSON="$TEST_DB_DIR/backend-coverage.json"
 # The scratch path must resolve to the exact directory we created: the pinned
 # parser can rewrite a URL built from a hostile TMPDIR (e.g. @ [ ] trigger
