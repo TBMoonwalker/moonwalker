@@ -47,7 +47,12 @@ run_step "Dependency lock policy" "$PYTHON_BIN" "$ROOT_DIR/scripts/check_depende
 # Per-run isolated test artifacts: mktemp -d creates an unpredictable dir
 # (no fixed /tmp path to collide with or have pre-planted); the EXIT trap
 # removes it. Mirrors backend/tests/conftest.py's per-run temp-dir pattern.
-TEST_DB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX")
+# The lines below run under `set +e`, so a failed mktemp must exit explicitly
+# instead of falling back to root-level paths.
+TEST_DB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") || {
+    echo "❌ Cannot create the per-run test directory; check TMPDIR." >&2
+    exit 1
+}
 trap 'rm -rf "$TEST_DB_DIR"' EXIT
 BACKEND_COVERAGE_JSON="$TEST_DB_DIR/backend-coverage.json"
 run_step "Backend tests + coverage (pytest)" env \
