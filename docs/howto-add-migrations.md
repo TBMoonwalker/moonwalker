@@ -13,7 +13,7 @@ Operator-facing retention of the ledger is in
 
 - Python environment with the backend requirements installed.
 - A running test database or a scratch SQLite file
-  (`MOONWALKER_DB_URL=sqlite:////tmp/moonwalker-test.sqlite`).
+  (`MOONWALKER_DB_URL=sqlite://$(mktemp -d)/test.sqlite`, a per-run unique path).
 
 ## Add a migration
 

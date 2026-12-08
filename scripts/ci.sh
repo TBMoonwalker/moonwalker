@@ -44,9 +44,14 @@ run_step "Backend import sort (isort --check-only)" "$PYTHON_BIN" -m isort --pro
 run_step "Backend type check (mypy)" env MYPYPATH="$ROOT_DIR/backend" "$PYTHON_BIN" -m mypy --config-file "$ROOT_DIR/mypy.ini" "$ROOT_DIR/backend"
 run_step "Guardrail: strategy/indicator + commented blocks" "$PYTHON_BIN" "$ROOT_DIR/scripts/check_backend_guardrails.py"
 run_step "Dependency lock policy" "$PYTHON_BIN" "$ROOT_DIR/scripts/check_dependency_locks.py"
-BACKEND_COVERAGE_JSON="/tmp/moonwalker-backend-coverage.json"
+# Per-run isolated test artifacts: mktemp -d creates an unpredictable dir
+# (no fixed /tmp path to collide with or have pre-planted); the EXIT trap
+# removes it. Mirrors backend/tests/conftest.py's per-run temp-dir pattern.
+TEST_DB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX")
+trap 'rm -rf "$TEST_DB_DIR"' EXIT
+BACKEND_COVERAGE_JSON="$TEST_DB_DIR/backend-coverage.json"
 run_step "Backend tests + coverage (pytest)" env \
-    MOONWALKER_DB_URL=sqlite:////tmp/moonwalker-test.sqlite \
+    MOONWALKER_DB_URL="sqlite://$TEST_DB_DIR/test.sqlite" \
     PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     "$PYTHON_BIN" "$ROOT_DIR/scripts/run_pytest.py" \

@@ -23,7 +23,7 @@ To clean a live session, run `impeccable live-server stop` (idempotent; runs
 - lint: ./.venv/bin/python -m ruff check backend/
 - typecheck: ./.venv/bin/python -m mypy backend/
 - typecheck: cd frontend && npm run type-check
-- test: env MOONWALKER_DB_URL=sqlite:////tmp/moonwalker-test.sqlite PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venv/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin backend/tests/
+- test: T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") && env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venv/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin backend/tests/
 - test: cd frontend && npm test
 - deadcode: cd frontend && npm run knip
 - shell: shellcheck run.sh scripts/*.sh
