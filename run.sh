@@ -161,10 +161,9 @@ start_services() {
         exit 1
     fi
 
-    if [ -L frontend/dist/assets ]; then
-        echo "❌ frontend/dist/assets is a symlink. Aborting startup."
-        echo "   Refusing to stage an external asset root into backend/static."
-        rm -f "$LOCK_FILE"
+    if [ -L frontend/dist ] || [ -L frontend/dist/assets ] || [ -L frontend/dist/index.html ]; then
+        echo "❌ Symlinked build output under frontend/dist. Aborting startup."
+        echo "   Refusing to stage external content into backend/static + backend/templates."
         exit 1
     fi
 

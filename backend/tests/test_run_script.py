@@ -293,14 +293,19 @@ def test_node_runtime_validation_preserves_supported_path_and_rejects_others(
         ]
 
 
-def test_startup_script_rejects_symlinked_asset_root_before_staging() -> None:
-    """Staging must fail closed on a symlinked frontend asset root."""
+def test_startup_script_rejects_symlinked_build_output_before_staging() -> None:
+    """Staging must fail closed on symlinked build outputs."""
     script = RUN_SCRIPT.read_text()
 
-    guard = "if [ -L frontend/dist/assets ]; then"
-    refuse = "Refusing to stage an external asset root"
+    guard = (
+        "if [ -L frontend/dist ] || [ -L frontend/dist/assets ] || "
+        "[ -L frontend/dist/index.html ]; then"
+    )
+    refuse = "Refusing to stage external content"
     copy_step = "cp -R frontend/dist/assets backend/static/"
 
     assert guard in script
     assert refuse in script
     assert script.index(guard) < script.index(copy_step)
+    guard_block = script[script.index(guard) : script.index(copy_step)]
+    assert "exit 1" in guard_block
