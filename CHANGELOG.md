@@ -2,6 +2,26 @@
 
 All notable changes to Moonwalker are documented in this file.
 
+## [6.5.2.0] - 2026-12-08
+
+### Changed
+
+- The startup and build paths now refuse to proceed when the frontend
+  build output is a symlink. A planted symlink can no longer redirect a
+  build or staging step into an external directory, and directory
+  changes are immune to a misconfigured CDPATH. Asset copying uses the
+  POSIX-recursive flag.
+- Continuous-integration test runs are now isolated and cleaned up
+  reliably. Each run works in a private scratch directory that is removed
+  on every exit path, including interrupt signals, so concurrent or
+  interrupted runs can no longer collide over shared state, reuse stale
+  data, or leave artifacts behind.
+
+### Removed
+
+- Eight unused exports from five frontend modules — a cleanup with no
+  behavior change; each symbol was referenced only inside its own file.
+
 ## [6.5.1.0] - 2026-12-08
 
 ### Changed
