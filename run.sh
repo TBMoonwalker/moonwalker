@@ -163,7 +163,7 @@ start_services() {
 
     echo "📂 Copying assets into backend..."
     rm -rf backend/static/* backend/templates/*
-    cp -r frontend/dist/assets backend/static/
+    cp -R frontend/dist/assets backend/static/
     cp frontend/dist/index.html backend/templates/
 
     if [ ! -f backend/templates/index.html ] || [ ! -d backend/static/assets ]; then
