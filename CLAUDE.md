@@ -18,6 +18,17 @@ To clean a live session, run `impeccable live-server stop` (idempotent; runs
 
 
 
+## Health Stack
+
+- lint: ./.venv/bin/python -m ruff check backend/
+- typecheck: ./.venv/bin/python -m mypy backend/
+- typecheck: cd frontend && npm run type-check
+- test: env MOONWALKER_DB_URL=sqlite:////tmp/moonwalker-test.sqlite PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venv/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin backend/tests/
+- test: cd frontend && npm test
+- deadcode: cd frontend && npm run knip
+- shell: shellcheck run.sh scripts/*.sh
+- gbrain: timeout 5s gbrain doctor --json
+
 ## Skill routing
 
 When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
