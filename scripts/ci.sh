@@ -61,7 +61,19 @@ TEST_DB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") || {
     echo "❌ Cannot create the per-run test directory; check TMPDIR." >&2
     exit 1
 }
+# Resolve to the physical path: a TMPDIR traversing a symlink followed by `..`
+# would otherwise make lexical consumers (coverage.py) and the filesystem
+# disagree on where the directory is.
+TEST_DB_DIR=$(cd -P "$TEST_DB_DIR" && pwd -P) || {
+    echo "❌ Cannot resolve the per-run test directory physically." >&2
+    exit 1
+}
+# Clean up the scratch dir on every exit path, including fatal signals
+# (bash skips the EXIT trap on untrapped signals; exit with the conventional
+# signal status so an interrupted run stays red).
 trap 'rm -rf "$TEST_DB_DIR"' EXIT
+trap 'rm -rf "$TEST_DB_DIR"; exit 130' INT
+trap 'rm -rf "$TEST_DB_DIR"; exit 143' TERM
 BACKEND_COVERAGE_JSON="$TEST_DB_DIR/backend-coverage.json"
 # The scratch path must resolve to the exact directory we created: the pinned
 # parser can rewrite a URL built from a hostile TMPDIR (e.g. @ [ ] trigger
