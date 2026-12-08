@@ -63,8 +63,20 @@ TEST_DB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") || {
 }
 trap 'rm -rf "$TEST_DB_DIR"' EXIT
 BACKEND_COVERAGE_JSON="$TEST_DB_DIR/backend-coverage.json"
+# The scratch path must resolve to the exact directory we created: the pinned
+# parser can rewrite a URL built from a hostile TMPDIR (e.g. @ [ ] trigger
+# userinfo quoting); refuse anything that does not resolve exactly.
+TEST_DB_URL="sqlite://$TEST_DB_DIR/test.sqlite"
+if ! "$PYTHON_BIN" -c "
+import sys
+from tortoise.backends.base.config_generator import expand_db_url
+sys.exit(0 if expand_db_url(sys.argv[1])['credentials']['file_path'] == sys.argv[2] else 1)
+" "$TEST_DB_URL" "$TEST_DB_DIR/test.sqlite"; then
+    echo "❌ The SQLite URL does not resolve to the per-run scratch directory; refusing." >&2
+    exit 1
+fi
 run_step "Backend tests + coverage (pytest)" env \
-    MOONWALKER_DB_URL="sqlite://$TEST_DB_DIR/test.sqlite" \
+    MOONWALKER_DB_URL="$TEST_DB_URL" \
     COVERAGE_FILE="$TEST_DB_DIR/.coverage" \
     PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
