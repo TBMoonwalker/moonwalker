@@ -1,9 +1,16 @@
 # Monitoring Documentation
 
 ## Overview
-Moonwalker monitoring sends Telegram messages for executed trades:
+Moonwalker monitoring sends Telegram messages for executed trades and risk
+events:
 - `trade.buy`
 - `trade.sell`
+- `trade.unsellable_notional` (a remainder was verified unsellable and
+  archived; sent once per event)
+- `risk.delisting` (an open trade's symbol has a delisting/inactive-market
+  event; sent once per event)
+- `risk.delisting_unavailable` (the delisting evidence source is unavailable
+  beyond its stale window; sent once per event)
 
 Both classic DCA trade finalization and accumulation fill settlement emit these
 events through the shared `MonitoringService`; there is one send path for both

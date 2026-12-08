@@ -114,7 +114,7 @@ are not exposed in the UI and must be set via the API.
 | `delisting_schedule_api_secret` | `str` | Binance only — ignored for Bybit and Bybit EU. Secret for the production read-only schedule key. Stored and returned through the same redaction boundary as exchange credentials. | empty |
 | `fee_deduction` | `bool` | Use exchange fee token (e.g., BNB). | `false` |
 | `sandbox` | `bool` | Enable exchange sandbox mode (advanced). | `false` |
-| `order_check_range` | `int` | Seconds for post-order trade lookup (advanced). | `5` |
+| `order_check_range` | `int` | Seconds for post-order trade lookup (advanced). Missing or invalid values fall back to `300` at runtime. | `300` |
 | `dca` | `bool` | Enable DCA. | `true` |
 | `trade_mode` | `string` | Entry lifecycle: `dynamic_dca`, or `accumulation`. | `dynamic_dca` |
 | `accumulation_strategy_version_id` | `int` or `null` | Exact compatible initial strategy version; required for demo and live accumulation execution. | `17` |
@@ -123,7 +123,8 @@ are not exposed in the UI and must be set via the API.
 | `tp_strategy` | `string` | Strategy for take-profit checks (advanced). | `ema_down` |
 | `trailing_tp` | `float` | Trailing TP deviation (percent). | `0.5` |
 | `max_bots` | `int` | Max concurrent bots. | `3` |
-| `bo` | `float` | Base order size; the immediate initial buy amount for ASAP accumulation. Subsequent accumulation buys use strategy sizing. | `10` |
+| `max_bots_log_interval_sec` | `int` | Minimum seconds between repeated "max bots reached" log batches (clamped to at least 1). | `60` |
+| `bo` | `float` | Base order size. Dynamic DCA uses it as the base order amount that Legacy factors safety-order sizing multiplies; ASAP accumulation uses it as the immediate initial buy amount (subsequent accumulation buys use strategy sizing). | `10` |
 | `sell_order_type` | `string` | Sell execution type for TP/exit orders. Supported values are `market` and `limit`. | `market` |
 | `limit_sell_timeout_sec` | `int` | Timeout in seconds before an unfilled limit sell is treated as timed out. | `60` |
 | `limit_sell_fallback_to_market` | `bool` | Allow a timed-out limit sell to fall back to a market sell when guards still permit it. | `true` |
@@ -160,7 +161,6 @@ are not exposed in the UI and must be set via the API.
 | `tp` | `float` | Take profit (percent). | `1.0` |
 | `sl` | `float` | Stop loss (percent). | `2.0` |
 | `ordersize` | `float` | ASAP base order size (advanced). | `12` |
-| `housekeeping_interval` | `int` | Ticker cache cleanup interval (days). | `2` |
 | `history_lookback_time` | `string` | Canonical indicator history lookback using `d/w/m/y` suffixes such as `30d`, `12w`, `6m`, or `1y`. | `90d` |
 | `upnl_housekeeping_interval` | `int` | uPNL history retention in days; `0` keeps all history forever. | `0` |
 | `pair_age` | `int` | Minimum pair age in days (advanced). | `30` |
@@ -177,12 +177,12 @@ are not exposed in the UI and must be set via the API.
 | `autopilot_high_tp` | `float` | TP percent (high setting). | `1.2` |
 | `autopilot_high_sl` | `float` | SL percent (high setting). | `2.5` |
 | `autopilot_high_sl_timeout` | `int` | SL timeout in days (high setting). | `7` |
-| `autopilot_high_threshold` | `int` | Max fund threshold percent (high setting). | `80` |
+| `autopilot_high_threshold` | `int` | Max fund threshold percent (high setting), measured against the **effective** capital limit (principal plus any active profit stretch), not the raw `capital_max_fund`. | `80` |
 | `autopilot_medium_mad` | `int` | Max active deals (medium setting). | `3` |
 | `autopilot_medium_tp` | `float` | TP percent (medium setting). | `1.0` |
 | `autopilot_medium_sl` | `float` | SL percent (medium setting). | `2.0` |
 | `autopilot_medium_sl_timeout` | `int` | SL timeout in days (medium setting). | `10` |
-| `autopilot_medium_threshold` | `int` | Max fund threshold percent (medium setting). | `60` |
+| `autopilot_medium_threshold` | `int` | Max fund threshold percent (medium setting), measured against the **effective** capital limit as above. | `60` |
 | `autopilot_green_phase_enabled` | `bool` | Enable Green Phase deal expansion. When active, Autopilot can temporarily raise effective max deals during strong profitable-close bursts. | `false` |
 | `autopilot_green_phase_ramp_days` | `int` | Ramp-up history window in days used to build the profitable-close speed baseline from `ClosedTrades`. | `30` |
 | `autopilot_green_phase_eval_interval_sec` | `int` | How often the Green Phase service re-runs its analysis. Each run counts as one evaluation cycle for `confirm_cycles` and `release_cycles`. | `60` |
@@ -208,7 +208,7 @@ are not exposed in the UI and must be set via the API.
 | `monitoring_telegram_chat_id` | `string` | Telegram chat ID (user/group/channel) receiving notifications. | `-1001234567890` |
 | `monitoring_timeout_sec` | `int` | Telegram send timeout in seconds. | `5` |
 | `monitoring_retry_count` | `int` | Number of retries after a failed Telegram send. | `1` |
-| `strategies` | `array[string]` | Available strategies (read-only). | `["ema_down","ema20_swing","ema20_swing_reverse","ema_low","ema_swing"]` |
+| `strategies` | `array[string]` | Available strategies (read-only). | `["regime_accumulation","ema_down","ema20_swing","ema20_swing_reverse","ema_low","ema_swing","bollinger_buy"]` |
 | `signal_plugins` | `array[string]` | Available signal plugins (read-only). | `["asap","csv_signal","sym_signals","websocket_signal"]` |
 
 Read-only metadata keys such as `strategies` and `signal_plugins` are returned

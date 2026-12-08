@@ -1,0 +1,188 @@
+# Durable placement intents and recovery
+
+Every exchange effect Moonwalker submits — signal buys, safety orders, manual
+sells, stops, proactive TP limits, and their cancellations — is first recorded
+as a durable **placement intent** in the `PlacementIntent` table. The intent is
+the submission journal: it makes an unknown order outcome resolvable by exchange
+lookup, never by resubmission, and it survives restarts. This reference
+describes the intent state machine, the identity scheme, the operator recovery
+endpoints, and the reason codes you will see in logs and the dashboard.
+
+For the endpoint request/response contracts see the [API reference](api.md)
+and the [operations guide](operations.md#startup-recovery). For what happens
+to a deal's ledger rows after an order fills, see the [trade ledger
+reference](reference-trade-ledger.md). For day-to-day actions, see
+[operating a Dynamic DCA trade](howto-operate-dca.md).
+
+## Why the journal exists
+
+A buy submission can fail in three different ways, and they demand different
+responses:
+
+1. The exchange **rejected** the order — safe to stop; nothing was bought.
+2. The exchange **accepted** the order but Moonwalker lost the response
+   (transport error, crash) — the order may exist on the exchange. Resubmitting
+   would duplicate the purchase.
+3. The exchange accepted and the **local finalization** failed (database write
+   error after a known fill) — the fill is real; accounting must be completed,
+   not repeated.
+
+The intent records case 2 and 3 as `indeterminate` or `accepted`/`filled`
+states and resolves them by looking the order up on the exchange using the
+operation's identity. `PlacementWorkflow` enforces the rule directly:
+transport uncertainty never grants permission to resend.
+
+## Intent states
+
+`PlacementIntentState` (backend/service/placement_intents.py):
+
+| State | Meaning |
+| --- | --- |
+| `prepared` | Intent journaled before submission; not yet claimed. |
+| `submitting` | Submission claimed; the exchange call is in flight. |
+| `rejected` | The exchange definitively rejected the order. Terminal for the intent. |
+| `indeterminate` | Submission outcome unknown (transport lost). Awaiting lookup. |
+| `reconciling` | A recovery path is actively resolving the intent by lookup. |
+| `accepted` | The exchange acknowledged the order; fill not yet proven. |
+| `filled` | Fill evidence confirmed (exact quantity and cost). |
+| `persisted` | Business ledger rows for the effect are committed; the intent is flipped inside the same SQLite transaction as the ledger write. |
+| `completed` | Recovery fully finished. Terminal. |
+| `quarantined` | Recovery could not resolve the intent automatically; an operator must repair or dismiss it. |
+| `restored_quarantined` | A backup restore carried a quarantined intent into this installation; it stays blocked. |
+
+### Valid transitions
+
+```text
+prepared      -> submitting | rejected | quarantined
+submitting    -> rejected | indeterminate | accepted | filled | quarantined
+indeterminate -> reconciling | quarantined
+reconciling   -> rejected | accepted | filled | quarantined
+accepted      -> reconciling | filled | persisted | quarantined
+filled        -> persisted | quarantined
+persisted     -> completed | quarantined
+```
+
+Invalid transitions raise; the runner refuses to guess. `rejected` and
+`completed` have no outgoing transitions. **Quarantine has no automatic
+outgoing transition either**: restarts and startup reconciliation never move a
+quarantined row, so only the audited operator repair/dismiss path can return
+the installation to trading readiness.
+
+## Actions and identity
+
+Each intent carries one action: `buy`, `sell`, `limit_sell`, or `cancel`.
+
+- **`operation_id`** — the durable identity. It comes from the client-supplied
+  `X-Moonwalker-Operation-Id` header (pattern `^[A-Za-z0-9._:-]{1,64}$`), a
+  generated UUID, or a deterministic derived id for compensations and fallbacks
+  (for example a limit-sell market fallback derives its child identity from the
+  parent). Reusing an operation id with a changed economic payload fails
+  closed.
+- **`client_order_id`** — derived as `mw-<sha256(operation_id)[:28]>` and sent
+  to the exchange, so the order can be found by lookup even when the response
+  was lost.
+- **Execution scope** — a server-owned fingerprint of the client configuration
+  (exchange, environment, credentials context). It is checked before any
+  lookup or replay of a saved result: an intent whose scope belongs to another
+  account or environment is never resolved against the current one
+  ("Placement identity belongs to another account/environment").
+
+Pending exposure for the same symbol/action group deduplicates new operations;
+a filled limit-sell parent is excluded so its market-fallback child can
+proceed.
+
+## Persistence binding
+
+Business writes do not merely happen next to the intent — they mark it. When
+ledger rows for an accepted or filled effect are committed, the intent is
+flipped `ACCEPTED/FILLED -> PERSISTED` **inside the same SQLite transaction**
+(`mark_placements_persisted_in_transaction`). A crash between the two would
+otherwise double-count the effect on recovery. Recovery validation
+(`validate_repair_target_in_transaction`) blocks a repair from mutating a
+different deal or TP order.
+
+## Recovery paths
+
+Two paths drive the same resume handler, so recovered orders finalize through
+the exact same `finalize_buy_order` / `finalize_completed_sell` code as live
+execution:
+
+1. **Startup reconciliation** (`PlacementReconciler.reconcile`) runs before any
+   trading producer starts. It inspects every non-terminal intent, resolves
+   what lookup can resolve, quarantines the rest, and reports a summary
+   (`inspected/completed/rejected/quarantined/ready/action_required/remaining`).
+   If any intent still requires operator action, startup refuses to begin
+   trading and serves the placement-recovery endpoints in recovery-only mode
+   (see [operations](operations.md#startup-recovery)).
+2. **Operator repair/dismiss** (`PlacementRepairService`) is lookup-only: it
+   never submits, cancels, or otherwise changes exchange state beyond reading.
+
+### Endpoints
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/orders/placement-recovery` | Lists non-terminal/action-required intents plus `recovery_mode` (`placement`, `accumulation`, or `null`). |
+| `POST` | `/orders/placement-recovery/{operation_id}/repair` | Resolves one intent by exchange lookup. Result status: `completed`, `rejected`, or `unchanged`. Errors: 404 `not_found`, 409 `conflict` (for example an accumulation-routed intent, which must use accumulation recovery), 400 `invalid_request`. |
+| `POST` | `/orders/placement-recovery/{operation_id}/dismiss` | Explicitly abandons an intent. Requires a JSON body `{"note": "..."}` (≤2000 characters) stored on the row as the audit trail. |
+
+The dashboard's placement recovery card (Trading Overview) lists the same
+intents and offers repair or dismissal per row.
+
+## Reason codes
+
+Reason codes appear on intent rows, in logs, and in repair responses. They
+state *why* an intent reached its current state, so you can tell a benign
+resolution from one that needs exchange-side investigation.
+
+### Startup reconciliation
+
+| Code | Meaning |
+| --- | --- |
+| `startup_confirmed_never_submitted` | A `prepared` intent was proven never to have been submitted; rejected without lookup. |
+| `exchange_identity_not_found` | Lookup positively proved the order absent (`NOT_FOUND`). |
+| `reconciliation_account_scope_unverified` | The stored execution scope cannot be verified against the current account; unresolved without inventing a binding. |
+| `reconciliation_exchange_unavailable` | The exchange could not be reached (`UNAVAILABLE`); quarantined. |
+| `reconciliation_capability_unavailable` | The configured exchange lacks the lookup guarantees needed to resolve this action. |
+| `buy_fill_unconfirmed` / `sell_fill_unconfirmed` / `cancel_fill_unconfirmed` | Lookup found the order but fill evidence is incomplete. |
+| `exchange_identity_mismatch` | The found order does not match the intent's identity or economics. |
+| `unsupported_reconciliation_state` | The intent is in a state the reconciler will not guess about. |
+| `local_recovery_failed` | Resolution itself failed; inspect the row (see [operations](operations.md#startup-recovery)). |
+| `accumulation_recovery_required` | The intent belongs to an accumulation holding; use the accumulation repair path instead. |
+| `startup_found_submitting` | A `submitting` intent was found at startup; resolved only after a typed `not_found`. |
+
+### Operator repair and dismissal
+
+| Code | Meaning |
+| --- | --- |
+| `operator_repair_fill_resumed` | Repair confirmed a fill and resumed finalization through the normal code path. |
+| `operator_repair_cancel_confirmed` | Repair confirmed the cancellation of an open order. |
+| `operator_repair_open_limit_reattached` | An open limit order was re-attached to the intent so its lifecycle can continue. |
+| `operator_repair_identity_not_found` | Lookup proved absence; the intent can be completed as never-submitted. |
+| `operator_dismissed` | An operator explicitly dismissed the intent with a note. |
+
+### Submission-time and restore codes
+
+| Code | Meaning |
+| --- | --- |
+| `exchange_response_lost` | The transport failed after submission was claimed; the intent goes to `indeterminate`. |
+| `portable_restore_quarantine` | A backup restore carried a quarantined intent in; it stays blocked until repaired or dismissed. |
+
+## What operators should and should not do
+
+- **Do not resend** an `indeterminate` operation. The journal resolves it by
+  lookup; resubmitting risks a duplicate position.
+- **Do not delete** quarantined rows to unblock startup. Quarantine is the
+  fail-closed gate; repair or dismiss through the audited endpoints.
+- **Do not migrate** historical unscoped financial data to make recovery pass;
+  unscoped records are unresolved evidence, not permission to bind the current
+  account (see [development](development.md)).
+- A `quarantined` row keeps the startup gate red until it is resolved. If the
+  exchange cannot supply complete evidence, the intent waits for you.
+
+## Related
+
+- [API reference](api.md) — endpoint contracts, mutation statuses, operation-id header.
+- [Operations: startup recovery](operations.md#startup-recovery) — the operator workflow and recovery-only mode.
+- [Trade ledger reference](reference-trade-ledger.md) — the ledger tables the journal protects.
+- [How a ticker becomes a DCA order](explanation-dca-trading.md) — where these submissions originate.
+- [Implementation: placement modules](../backend/service/placement_intents.py), [placement_workflow.py](../backend/service/placement_workflow.py), [placement_reconciliation.py](../backend/service/placement_reconciliation.py), [placement_repair.py](../backend/service/placement_repair.py).

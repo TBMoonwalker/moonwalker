@@ -46,7 +46,9 @@ This file provides guidance to agentic coding agents (such as Claude Code) when 
 - **Import sort:** `./.venv/bin/python -m isort backend/` (run before Ruff formatting)
 - **Run tests:** `pytest` (when tests are added)
 
-Note: Test files (test*.py) are gitignored in the repository. Use pytest for testing.
+Note: Backend tests live in `backend/tests/` and are tracked in the repository
+(`.gitignore` negations keep them). Use pytest for testing; `cd scripts && ./ci.sh`
+runs the full suite with coverage.
 
 ### Formatter defaults for agents and OpenCode Desktop/CLI
 - `pyproject.toml` is the source of truth for Python formatting: Ruff, Python 3.11-compatible syntax, 88-character lines, four-space indentation, double quotes, LF line endings, and magic trailing commas. Preview formatting and docstring code rewriting are disabled.
@@ -59,7 +61,9 @@ Note: Test files (test*.py) are gitignored in the repository. Use pytest for tes
 - **Build:** `cd frontend && npm run build`
 - **Development server:** `cd frontend && npm run dev`
 - **Type check:** `cd frontend && npm run type-check`
-- **Run tests:** `cd frontend && npm test` (if configured)
+- **Run tests:** `cd frontend && npm test` (legacy `node --test` regressions +
+  Vitest units; `npm run test:coverage` enforces the coverage ratchet; Playwright
+  E2E is opt-in via `npm run test:e2e` / `MOONWALKER_RUN_E2E=1`)
 
 ### Full Project Build
 Use the run.sh script to build and run the entire project:
@@ -80,8 +84,9 @@ This script:
 Moonwalker is a cryptocurrency trading bot that connects to exchanges (like Binance) and executes trades based on signals from various plugins. It supports:
 - Dynamic DCA (Dollar Cost Averaging) deals
 - Accumulation with strategy-driven spot purchases and explicit operator sales
-- Multiple signal plugins (ASAP, SymSignals, CSV Signal)
-- Various trading strategies (EMA cross, Bbands cross, Ichimoku, etc.)
+- Multiple signal plugins (ASAP, SymSignals, CSV Signal, WebSocket Signal)
+- Strategy Builder graphs with built-in strategies (EMA swings, Bollinger
+  buy, regime accumulation); see `docs/strategies.md`
 - Autopilot mode for automatic portfolio management
 - REST API and WebSocket interface
 - Web-based UI built with Vue.js
@@ -161,7 +166,7 @@ The backend is a Python application using Litestar with the following structure:
     - `statistic.py` - Portfolio stats, uPNL tracking, profit calculations
     - `autopilot.py` - Dynamic trading parameter adjustment based on locked-fund thresholds
     - `monitoring.py` - Telegram notifications via Telethon for buy/sell events
-    - `indicators.py` - TA-Lib wrappers for EMA, RSI, Bollinger Bands, Ichimoku, etc.
+    - `indicators.py` - TA-Lib wrappers for EMA, RSI, ATR regimes, BTC pulse, and volume calculations
     - `signal.py` - Signal plugin loader and lifecycle management
     - `data.py` - Data endpoints and helpers for the controller layer
     - `filter.py` - Symbol filtering (volume, market cap, pair age)
@@ -170,16 +175,28 @@ The backend is a Python application using Litestar with the following structure:
     - `strategy_capability.py` - Strategy availability validation
     - `analytics.py` - On-demand closed-trade analytics: KPIs, heatmaps, drawdown, profit distribution
     - `feedback_accounting.py` - Normalize CCXT execution fees in order metadata
+    - `backtest.py` - Candle-by-candle Dynamic DCA backtest engine (warmup, next-candle-open entries, TP>SL>SO collision rule)
+    - `replay_candles.py` / `trade_replay_indicators.py` - Closed-trade replay candle archives and indicator overlays
+    - `capital_budget.py` - Global capital budget admission with lease/reservation protocol
+    - `autopilot_memory.py` - Per-symbol trust learning for adaptive TP and entry sizing
+    - `delisting_protection.py` - Exchange-aware delisting/inactive-market buy gate
+    - `trading_controls.py` / `trading_maintenance.py` - Pause and denylist admission gates; maintenance drain barrier
+    - `schema_migrations.py` - Ordered, resumable schema/data migration ledger
 
 3. **Signal Plugins** (`backend/signals/`)
    - `asap.py` - Signal plugin for ASAP signals
    - `csv_signal.py` - Signal plugin for importing open trades from CSV source
    - `sym_signals.py` - Signal plugin for 3CQS SymSignals
+   - `websocket_signal.py` - Signal plugin for plain WebSocket JSON trade-decision feeds
    - Each plugin implements `SignalPlugin` class with `run()` and `shutdown()` methods
 
-4. **Strategies** (`backend/strategies/`)
-   - Trading strategy implementations (EMA cross, BBands cross, Ichimoku, etc.)
-   - Each strategy is a module with indicator calculation logic
+4. **Strategies** (`backend/service/strategy_*.py`)
+   - Strategy Builder graph IR, catalog, conditions, and runtime evaluation
+     (`strategy_ir.py`, `strategy_catalog.py`, `strategy_conditions.py`,
+     `strategy_runtime.py`)
+   - Built-in slugs: `regime_accumulation`, `ema_down`, `ema20_swing`,
+     `ema20_swing_reverse`, `ema_low`, `ema_swing`, `bollinger_buy`
+   - See `docs/strategies.md`
 
 5. **Models** (`backend/model/`)
    - Tortoise ORM models include `AppConfig`, `AthCache`, `Autopilot`, `Trades`, `OpenTrades`, `ClosedTrades`, `Tickers`, `Listings`, `UpnlHistory`
@@ -244,9 +261,8 @@ This script:
 
 **Option 2: Manual setup**
 ```bash
-# Copy example configs
-cp config.ini.example config.ini
-cp config.ts.example frontend/src/config.ts
+# Runtime configuration is DB-persisted; there is no config file to copy.
+# Frontend configuration is committed at frontend/src/config.ts.
 
 # Build frontend
 cd frontend
@@ -266,7 +282,7 @@ The app runs on port 8130 (configurable via `MOONWALKER_PORT` env var or `./run.
 
 ### Configuration
 
-Runtime configuration is **DB-persisted** (`AppConfig` table) and managed via the `Config` singleton in `backend/service/config.py`. Changes propagate across processes via **Redis pub/sub**. The web UI provides a visual config editor; all ~60 keys are documented in `docs/configuration.md`.
+Runtime configuration is **DB-persisted** (`AppConfig` table) and managed via the `Config` singleton in `backend/service/config.py`. Changes propagate across processes via **Redis pub/sub**. The web UI provides a visual config editor; the full key table is documented in `docs/configuration.md`.
 
 Key configuration sections:
 - **general**: Timezone, debug mode, port
@@ -299,9 +315,12 @@ The project uses standard Python and JavaScript testing approaches:
 - Run tests: `cd scripts && ./ci.sh` (runs pytest with all checks) or
   `pytest backend/tests/` directly
 
-**Frontend testing:**
-- Vue Test Utils for component testing
-- Run tests: `cd frontend && npm test` (if configured)
+**Frontend testing (three enforced layers):**
+- Legacy regressions: `node --test tests/*.test.cjs`
+- Unit/integration: Vitest (`tests-vitest/`), with a coverage ratchet
+- E2E: Playwright (`tests-e2e/`), opt-in
+- Run: `cd frontend && npm test` (legacy + unit); see
+  `docs/explanation-frontend-architecture.md`
 
 ## Key Files
 
@@ -310,9 +329,9 @@ The project uses standard Python and JavaScript testing approaches:
 - `backend/service/watcher.py` - Ticker and signal watching
 - `backend/service/housekeeper.py` - Database maintenance
 - `backend/signals/` - Signal plugin implementations
-- `backend/strategies/` - Trading strategy implementations
+- `backend/service/strategy_*.py` - Strategy Builder IR, catalog, and runtime
 - `frontend/src/` - Vue.js frontend source
-- `config.ini.example` - Configuration template
+- `docs/README.md` - Maintained documentation index
 - `run.sh` - Build and run script
 
 ## Python Development Standards
