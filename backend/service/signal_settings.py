@@ -6,6 +6,8 @@ import json
 import math
 from typing import Any
 
+from helper.utils import canonical_json
+
 SIGNAL_SETTINGS_SCHEMA_VERSION = 1
 _STRING_FIELDS = frozenset(
     {
@@ -138,8 +140,4 @@ def canonicalize_signal_settings(raw_value: Any) -> dict[str, Any]:
 
 def serialize_signal_settings(raw_value: Any) -> str:
     """Return stable canonical JSON for database persistence."""
-    return json.dumps(
-        canonicalize_signal_settings(raw_value),
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    return canonical_json(canonicalize_signal_settings(raw_value))

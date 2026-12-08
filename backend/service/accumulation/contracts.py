@@ -254,6 +254,61 @@ def custody_ledger_valid(raw: str | None) -> bool:
     return True
 
 
+def custody_ledger_entries(raw: str | None) -> list[dict[str, Any]]:
+    """Parse the append-only ledger; corrupt evidence is dropped, never guessed.
+
+    The detector fold, the operator commands and the restore gate all read
+    through this one parser, so a corrupt element can never enter a fold
+    from one surface and not the other. The entry schema is the canonical
+    contracts check (custody_ledger_entry_valid); container-level integrity
+    - duplicate or non-string movement ids, a reconciliation covered list -
+    is custody_ledger_valid's job. A caller that needs the complete ledger
+    validates strictly first; on a validated ledger this parser's filter is
+    the identity.
+    """
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    if not isinstance(value, list):
+        return []
+    return [
+        entry
+        for entry in value
+        if isinstance(entry, dict)
+        and "movement_id" in entry
+        and custody_ledger_entry_valid(entry)
+    ]
+
+
+def custody_ledger_totals(entries: list[dict[str, Any]]) -> tuple[Decimal, Decimal]:
+    """(off-exchange total, fee total) exactly as the detector recomputes them.
+
+    The total sums the outstanding entries - counted, non-internal and not
+    cleared - with outbound moves positive and inbound moves negative; the
+    fee total sums the transfer fees the next close will still recognize
+    (counted, non-internal, not yet marked recognized). The detector fold
+    and the operator commands must never disagree on this arithmetic: the
+    sell latch and the reconcile delta both key off it. Direction uses the
+    contract's own "in"/"out" vocabulary (custody_ledger_entry_valid);
+    movements.MOVEMENT_OUT names the same literal. The fold reads amount
+    and fee unguarded: entries must have passed the schema check
+    (custody_ledger_entry_valid) or been fold-constructed, where both
+    fields are schema-valid decimals.
+    """
+    total = Decimal(0)
+    fee_total = Decimal(0)
+    for entry in entries:
+        if not entry.get("counted") or entry.get("internal"):
+            continue
+        if entry.get("fee_recognized_ms") is None:
+            fee_total += Decimal(entry.get("fee", "0"))
+        if not entry.get("cleared"):
+            amount = Decimal(entry["amount"])
+            total += amount if entry["direction"] == "out" else -amount
+    return total, fee_total
+
+
 def recognized_fees_entry_valid(entry: Any) -> bool:
     """One durable recognized-fee charge: exactly {"date", "quote"}.
 

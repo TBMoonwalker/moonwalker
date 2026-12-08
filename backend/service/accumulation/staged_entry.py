@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 import model
+from helper.utils import canonical_json
 from service.accumulation.commands import (
     ENTRY_ACTIONS,
     RETIRABLE_ACTIONS,
@@ -318,7 +319,7 @@ async def stage_entry_command(
                 activation=activation,
                 operation_id=command.operation_id,
                 action=command.action,
-                request_json=json.dumps(request, sort_keys=True, separators=(",", ":")),
+                request_json=canonical_json(request),
                 status="applied" if command.action == "abandon_entry" else "pending",
                 previous_state=previous_state,
                 previous_paused=previous_paused,

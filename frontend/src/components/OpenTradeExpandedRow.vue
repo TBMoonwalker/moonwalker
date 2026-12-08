@@ -60,7 +60,13 @@ import AccumulationTradeStatus from './AccumulationTradeStatus.vue'
 import AccumulationOrderTimeline from './AccumulationOrderTimeline.vue'
 import AccumulationOutlook from './AccumulationOutlook.vue'
 import { useAccumulationPanel } from '../composables/useAccumulationPanel'
-import { formatTradingViewDate } from '../helpers/date'
+import {
+    formatAssetAmount,
+    formatPercent,
+    formatQuoteAmount,
+    formatTimestamp,
+    toNumberOrZero,
+} from '../helpers/tradeTable'
 import type { TimeframeChoice } from '../helpers/openTrades'
 import type { DeclaredPurchase } from '../helpers/accumulationOrders'
 import type { TradeExecutionRow } from '../stores/trades'
@@ -351,14 +357,6 @@ const chartPriceLines = computed(() => {
     return lines
 })
 
-function formatTimestamp(timestamp: string | number): string {
-    const parsed = Number(timestamp)
-    if (!Number.isFinite(parsed)) {
-        return ''
-    }
-    return formatTradingViewDate(Math.trunc(parsed))
-}
-
 function countExecutionsUntil(
     executionsToCount: TradeExecutionRow[],
     endIndex: number,
@@ -451,26 +449,9 @@ function getRecoveryFillDiagnostics(execution: TradeExecutionRow): {
     }
 }
 
-function toNumberOrZero(value: unknown): number {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : 0
-}
-
-function formatQuoteAmount(value: unknown): string {
-    return toNumberOrZero(value).toFixed(2)
-}
-
-function formatAssetAmount(value: unknown): string {
-    return toNumberOrZero(value).toFixed(8).replace(/\.?0+$/, '')
-}
-
 function formatPrice(value: unknown): string {
     const decimals = Math.max(0, Number(props.rowData.precision ?? 0))
     return toNumberOrZero(value).toFixed(decimals)
-}
-
-function formatPercent(value: unknown): string {
-    return `${toNumberOrZero(value).toFixed(2)} %`
 }
 
 function emitAddOrderManually(): void {

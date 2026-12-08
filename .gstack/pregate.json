@@ -221,6 +221,7 @@
       "frontend/tests-vitest/themeStore.test.ts",
       "frontend/tests-vitest/trade-replay-candles.test.ts",
       "frontend/tests-vitest/trade-replay-chart-lifecycle.test.ts",
+      "frontend/tests-vitest/trade-table-formatters.test.ts",
       "frontend/tests-vitest/upnl-chart.test.ts",
       "frontend/tests-vitest/upnl.test.ts",
       "frontend/tests-vitest/use-viewport.test.ts",

@@ -11,6 +11,7 @@ from typing import Any
 
 import helper
 import model
+from helper.utils import canonical_json
 from service.accumulation.strategy import BUILTIN_ACCUMULATION_SLUG, CATALOG_PREFIX
 from service.strategy_catalog import (
     BUILTIN_STRATEGIES,
@@ -40,11 +41,6 @@ _STRATEGY_CONFIG_KEYS = (
 def _utc_now_iso() -> str:
     """Return the current UTC time in API-friendly ISO format."""
     return datetime.now(timezone.utc).isoformat()
-
-
-def _json_dumps(value: Any) -> str:
-    """Serialize JSON consistently for persistence."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 def _json_loads(value: str | None, fallback: Any) -> Any:
@@ -768,8 +764,8 @@ async def _seed_builtin_strategies() -> None:
     for spec in BUILTIN_STRATEGIES:
         ir = build_builtin_ir(spec)
         validation = validate_strategy_ir(ir)
-        next_ir_json = _json_dumps(ir)
-        next_validation_json = _json_dumps(validation)
+        next_ir_json = canonical_json(ir)
+        next_validation_json = canonical_json(validation)
         next_explanation = build_strategy_explanation(ir, validation)
         definition = await model.StrategyDefinition.get_or_none(slug=spec.slug)
         if definition is None:
@@ -852,7 +848,7 @@ def _validation_identity(raw_validation: str | None) -> str:
     validation = _json_loads(raw_validation, {})
     if isinstance(validation, dict):
         validation.pop("checked_at", None)
-    return _json_dumps(validation)
+    return canonical_json(validation)
 
 
 async def _delete_retired_builtin_strategies() -> None:
@@ -984,8 +980,8 @@ async def duplicate_strategy(
     await model.StrategyVersion.create(
         strategy_slug=slug,
         version=1,
-        ir_json=_json_dumps(source_ir),
-        validation_json=_json_dumps(validation),
+        ir_json=canonical_json(source_ir),
+        validation_json=canonical_json(validation),
         explanation=explanation,
         activated_at=datetime.now(timezone.utc),
     )
@@ -1016,8 +1012,8 @@ async def create_blank_strategy(name: str) -> dict[str, Any]:
     await model.StrategyVersion.create(
         strategy_slug=slug,
         version=1,
-        ir_json=_json_dumps(ir),
-        validation_json=_json_dumps(validation),
+        ir_json=canonical_json(ir),
+        validation_json=canonical_json(validation),
         explanation=build_strategy_explanation(ir, validation),
         activated_at=datetime.now(timezone.utc),
     )
@@ -1122,8 +1118,8 @@ async def promote_strategy_version(
             await model.StrategyVersion.create(
                 strategy_slug=slug,
                 version=next_version,
-                ir_json=_json_dumps(next_ir),
-                validation_json=_json_dumps(validation),
+                ir_json=canonical_json(next_ir),
+                validation_json=canonical_json(validation),
                 explanation=build_strategy_explanation(next_ir, validation),
                 activated_at=datetime.now(timezone.utc),
                 using_db=connection,

@@ -1,7 +1,23 @@
 """General utility helpers used across backend services."""
 
+import json
 import math
 from typing import Any
+
+
+def canonical_json(value: Any) -> str:
+    """Serialize JSON with stable key order and compact separators.
+
+    This is the canonical writer for the migrated persistence sites:
+    byte-comparison of persisted evidence (idempotency keys, change
+    detection) is only safe between writers that share this exact
+    serialization. Deliberate variants keep their own explicit
+    ``json.dumps`` call: coercing non-JSON runtime objects with
+    ``default=str``, rejecting nonfinite values with ``allow_nan=False``,
+    and the ``sort_keys=True``-only columns that predate the canonical
+    compact form.
+    """
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 class Utils:

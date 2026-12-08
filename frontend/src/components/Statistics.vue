@@ -41,6 +41,7 @@ import { useWebSocketDataStore } from '../stores/websocket'
 import { storeToRefs } from 'pinia'
 import { useSharedConfigSnapshot } from '../control-center/configSnapshotStore'
 import { resolveBudgetAllocation } from '../helpers/portfolioExposure'
+import { toNumberOrZero } from '../helpers/tradeTable'
 const statistics_store = useWebSocketDataStore("statistics")
 const statistics_data = storeToRefs(statistics_store)
 const configSnapshotStore = useSharedConfigSnapshot()
@@ -127,11 +128,6 @@ function row_classes(data: number): 'green' | 'red' {
     } else {
         return 'red'
     }
-}
-
-function toNumberOrZero(value: unknown): number {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : 0
 }
 
 function toOptionalNumber(value: unknown): number | null {

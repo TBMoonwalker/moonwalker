@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
@@ -11,6 +10,7 @@ from uuid import UUID
 
 import helper
 import model
+from helper.utils import canonical_json
 from service.accumulation.backup import (
     ACCUMULATION_TABLE_MODELS,
     export_strategy_dependencies,
@@ -902,11 +902,7 @@ class BackupService:
     @staticmethod
     def _recovery_manifest_digest(body: dict[str, Any]) -> str:
         """Return a checksum that detects accidental manifest corruption."""
-        canonical = json.dumps(
-            body,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        canonical = canonical_json(body)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     @staticmethod

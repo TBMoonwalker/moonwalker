@@ -6,7 +6,6 @@ Conflicting local strategy IDs fail closed; restore never overwrites a strategy.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -16,6 +15,7 @@ import model
 from service.accumulation.contracts import (
     CUSTODY_STATES,
     AccumulationLifecycle,
+    custody_ledger_entries,
     custody_ledger_valid,
     custody_quantity_bounded,
     recognized_fees_valid,
@@ -188,7 +188,7 @@ def _validate_custody_values(row: dict[str, Any]) -> None:
     from service.accumulation.custody import custody_totals_disagree
 
     if custody_totals_disagree(
-        json.loads(row["ledger_json"]),
+        custody_ledger_entries(row["ledger_json"]),
         Decimal(str(row["off_exchange_base"])),
         Decimal(str(row["custody_fee_base"])),
     ):

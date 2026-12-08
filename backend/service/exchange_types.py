@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, NotRequired, Self, TypedDict
 
+from helper.utils import canonical_json
 from service.order_requests import normalize_order_symbol
 
 
@@ -311,4 +311,4 @@ class ExchangeOrderReport:
 
     def serialize(self) -> str:
         """Return a stable checkpoint representation."""
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return canonical_json(asdict(self))

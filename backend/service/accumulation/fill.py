@@ -6,11 +6,11 @@ with order totals. Missing fees remain unknown until explicit evidence arrives.
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from decimal import ROUND_DOWN, Decimal, localcontext
 from typing import Any
 
+from helper.utils import canonical_json
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
 from service.exchange_types import (
     ExchangeOrderReport,
@@ -44,7 +44,7 @@ class AccumulationFill(ExchangeOrderReport):
         data = asdict(self)
         data.pop("requested_quantity", None)
         data.pop("order_status", None)
-        return json.dumps(data, sort_keys=True, separators=(",", ":"))
+        return canonical_json(data)
 
 
 @dataclass(frozen=True)
@@ -61,7 +61,7 @@ class AccumulationInventory:
 
     def serialize(self) -> str:
         """Keep exact terminal totals after the live holding is removed."""
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return canonical_json(asdict(self))
 
 
 def apply_fill_delta(

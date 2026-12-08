@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from helper.utils import canonical_json
 from service.accumulation.contracts import (
     CUSTODY_CROSS_CHECK_KINDS,
     AccumulationStateError,
@@ -210,11 +210,7 @@ class AccumulationCommand:
                 # Preserve retry identity for commands persisted before
                 # review-based custody commands.
                 request.pop(field)
-        return json.dumps(
-            {**request, "account_scope": account_scope},
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        return canonical_json({**request, "account_scope": account_scope})
 
 
 @dataclass(frozen=True)
