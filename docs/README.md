@@ -5,14 +5,19 @@ dashboard clients can connect to that instance.
 
 ## Tutorials
 
+- [Your first DCA deal: from signal to lifecycle](tutorial-first-dca-deal.md)
 - [Compare accumulation strategies before starting a holding](tutorial-accumulation-backtest.md)
 
 ## Operator guides
 
 - [Start, manage and close an accumulation holding](howto-operate-accumulation.md)
 - [Recover an accumulation holding](howto-recover-accumulation.md)
+- [Operate a Dynamic DCA trade manually](howto-operate-dca.md)
+- [Control trading risk: pause, denylist, delisting, and going live](howto-risk-controls.md)
+- [Diagnose missing or incomplete candle history](howto-diagnose-market-data.md)
+- [Run and interpret a Dynamic DCA backtest](howto-backtest-dca.md)
 - [Configuration and settings reference](configuration.md)
-- [Expert safeguards and safety-order sizing modes](dynamic-so.md)
+- [Expert safeguards and safety-order sizing](dynamic-so.md)
 - [AI Trust local calibration](ai-trust.md)
 - [Signal plugins](signals.md)
 - [Strategy Builder](strategies.md)
@@ -21,15 +26,32 @@ dashboard clients can connect to that instance.
 - [Deny a symbol from future entries](designs/denylist-symbol-from-open-trade.md)
 - [Move accumulation coins to a hardware wallet](designs/accumulation-hardware-wallet-custody.md)
 
-## API and development
+## API and reference
 
 - [API and WebSocket reference](api.md)
-- [Developer documentation, architecture ownership, and documentation policy](development.md)
+- [Analytics and statistics reference](reference-analytics.md)
+- [Durable placement intents and recovery](reference-placement-recovery.md)
+- [Trade ledger data model](reference-trade-ledger.md)
+- [Exchange service and placement guarantees](reference-exchange.md)
+- [Capital budget: admission and reservation contract](reference-capital-budget.md)
 - [Accumulation mode: setup, strategy, manual exits, recovery and replay](accumulation.md)
+
+## Architecture explanations
+
+- [How a ticker becomes a DCA order](explanation-dca-trading.md)
+- [How market data flows: tickers, candles, and the watcher](explanation-market-data.md)
+- [Signal admission and entry sizing](explanation-signal-admission.md)
+- [Autopilot Memory: how symbol trust is learned](explanation-autopilot-memory.md)
+- [Why accumulation has its own lifecycle](explanation-accumulation-lifecycle.md)
+- [Frontend architecture: views, stores, and the live-data contract](explanation-frontend-architecture.md)
 - [Dashboard history loading](designs/delta-loading.md)
+
+## Developer documentation
+
+- [Developer documentation, architecture ownership, and documentation policy](development.md)
+- [How to add and recover a schema migration](howto-add-migrations.md)
 - [Dependency management and supply-chain policy](dependencies.md)
 - [Update dependencies after supply-chain review](howto-update-dependencies.md)
-- [Why accumulation has its own lifecycle](explanation-accumulation-lifecycle.md)
 - [Product record](../PRODUCT.md)
 - [Design system](../DESIGN.md)
 - [Project backlog](../TODOS.md)

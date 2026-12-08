@@ -299,12 +299,16 @@ Full backups include:
 - trade/order history required by Moonwalker state
 - per-deal execution replay history
 - archived replay candles for closed-trade charts
-- autopilot history
+- autopilot history (mode-transition records; the derived Autopilot Memory
+  tables are not exported — they are relearned from the restored closed trades)
 - uPNL history
 
-Full backups do not include the shared ticker candle history table. On full
-restore, Moonwalker clears current ticker history and fetches the required
-history again for restored active trades. Closed-trade replay archives are
+Full backups do not include the shared ticker candle history table. That table
+is pruned on a daily housekeeping cycle: rows older than the configured history
+lookback are deleted only for symbols without active trades (see
+[configuration](configuration.md)). On full restore, Moonwalker clears current
+ticker history and fetches the required history again for restored active
+trades. Closed-trade replay archives are
 preserved separately, so replay charts for newly archived deals do not depend on
 that shared ticker retention window. During startup backfill, Moonwalker also
 repairs sparse closed-trade replay archives from bounded exchange OHLCV when the
@@ -511,12 +515,17 @@ exchange side and want to remove it from the archive.
 
 ## Sell Protection
 
-Moonwalker has two main protections against selling into short-lived spikes:
+Moonwalker has three main protections against selling into short-lived spikes:
 
 - TP spike confirmation can delay TP sells until the move remains valid long
   enough.
 - Limit-sell market fallback uses a live-price floor guard before switching to a
   market sell.
+- The **Exit Price Guard** is always on: before any market sell is submitted,
+  the engine fetches the live price once and verifies it against per-reason
+  bounds. Fetch failures and out-of-bounds prices fail closed and keep the
+  position open for the next event. See
+  [configuration](configuration.md#exit-price-guard).
 
 This means a wick can still trigger evaluation, but Moonwalker tries to avoid
 closing the trade at a worse price after the spike has already faded.
