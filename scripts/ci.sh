@@ -53,10 +53,17 @@ TEST_DB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") || {
     echo "❌ Cannot create the per-run test directory; check TMPDIR." >&2
     exit 1
 }
+case "$TEST_DB_DIR" in
+    *'#'*|*'?'*)
+        echo "❌ TMPDIR contains URL-special characters (# or ?); the SQLite URL would truncate." >&2
+        exit 1
+        ;;
+esac
 trap 'rm -rf "$TEST_DB_DIR"' EXIT
 BACKEND_COVERAGE_JSON="$TEST_DB_DIR/backend-coverage.json"
 run_step "Backend tests + coverage (pytest)" env \
     MOONWALKER_DB_URL="sqlite://$TEST_DB_DIR/test.sqlite" \
+    COVERAGE_FILE="$TEST_DB_DIR/.coverage" \
     PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     "$PYTHON_BIN" "$ROOT_DIR/scripts/run_pytest.py" \
@@ -74,6 +81,11 @@ run_step "Backend coverage ratchet" \
 run_step "Frontend type check (vue-tsc)" npm --prefix "$ROOT_DIR/frontend" run type-check
 run_step "Frontend legacy + rendered tests" npm --prefix "$ROOT_DIR/frontend" run test
 run_step "Frontend coverage ratchet" npm --prefix "$ROOT_DIR/frontend" run test:coverage
+if [ -L "$ROOT_DIR/frontend/dist" ]; then
+    echo "❌ frontend/dist is a symlink. Aborting CI build." >&2
+    echo "   Refusing to build into an external directory (Vite would empty its target)." >&2
+    exit 1
+fi
 run_step "Frontend build (vite)" npm --prefix "$ROOT_DIR/frontend" run build-only
 if [ "${MOONWALKER_RUN_E2E:-0}" = "1" ]; then
     run_step "Frontend dry-run E2E (Playwright)" \
