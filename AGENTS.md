@@ -15,7 +15,6 @@ This file provides guidance to agentic coding agents (such as Claude Code) when 
 - See [documentation ownership](docs/development.md) for the full policy.
 
 ## Build, Lint, and Test Commands
-- With the OpenCode Desktop/CLI agent, NEVER use the `edit` tool because it breaks indentation. It is disabled. Use the `write` tool and format the written Python file with Ruff.
 
 ### Mandatory CI Check
 - After every code change, run CI from the scripts directory directly: `cd scripts && ./ci.sh`
