@@ -55,6 +55,15 @@ logging = helper.LoggerFactory.get_logger("logs/watcher.log", "watcher")
 utils = helper.Utils()
 
 
+class ExchangeNotConfiguredError(RuntimeError):
+    """A watch cycle ran before the exchange was configured.
+
+    The pre-configuration startup race is not an operational failure: the
+    reconnect loop defers it at warning level with a parameterized message
+    instead of a traceback and error noise until the configuration lands.
+    """
+
+
 class Watcher:
     """Watch exchange tickers and process trading signals."""
 
@@ -1050,6 +1059,16 @@ class Watcher:
                     e,
                     delay,
                 )
+            except ExchangeNotConfiguredError as e:
+                # Pre-configuration startup race: defer quietly (warning,
+                # no traceback) until the exchange configuration lands.
+                had_failure = True
+                delay = await self._wait_for_symbol_retry(
+                    symbol,
+                    "exchange not configured yet",
+                    e,
+                    delay,
+                )
             except (
                 IndexError,
                 KeyError,
@@ -1083,7 +1102,7 @@ class Watcher:
         """Process exactly one websocket read cycle for a symbol."""
         exchange = self.exchange
         if exchange is None:
-            raise RuntimeError(
+            raise ExchangeNotConfiguredError(
                 "No exchange has been configured yet. Please finalize your configuration."
             )
 

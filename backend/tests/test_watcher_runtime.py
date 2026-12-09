@@ -511,3 +511,81 @@ async def test_watch_symbol_with_reconnect_logs_recovery(monkeypatch) -> None:
     assert attempts == ["BTC/USDC", "BTC/USDC", "BTC/USDC"]
     assert sleep_calls == [watcher.RECONNECT_DELAY]
     assert ("Recovered websocket stream for %s", ("BTC/USDC",)) in info_messages
+
+
+@pytest.mark.asyncio
+async def test_watch_symbol_with_reconnect_defers_unconfigured_exchange_quietly(
+    monkeypatch,
+) -> None:
+    """The pre-configuration race defers at warning level without a traceback.
+
+    A startup poll that runs before the exchange is configured is not an
+    operational failure: the reconnect loop must not emit error-level
+    tracebacks until the configuration lands (QA 2026-12-09, ISSUE-003).
+    """
+    watcher = Watcher()
+    warnings: list[tuple[str, tuple[object, ...], bool]] = []
+    errors: list[tuple[str, tuple[object, ...], bool]] = []
+    calls = {"n": 0}
+
+    async def fake_sleep(delay: int) -> None:
+        return None
+
+    def fake_warning(message: str, *args: object, exc_info: bool = False) -> None:
+        warnings.append((message, args, bool(exc_info)))
+
+    def fake_error(message: str, *args: object, exc_info: bool = False) -> None:
+        errors.append((message, args, bool(exc_info)))
+
+    async def fake_watch_symbol(symbol: str) -> None:
+        calls["n"] += 1
+        if calls["n"] < 2:
+            raise watcher_module.ExchangeNotConfiguredError(
+                "No exchange has been configured yet."
+            )
+        watcher.status = False
+
+    monkeypatch.setattr(watcher_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(watcher_module.logging, "warning", fake_warning)
+    monkeypatch.setattr(watcher_module.logging, "error", fake_error)
+    watcher.watch_symbol = fake_watch_symbol
+
+    await watcher.watch_symbol_with_reconnect("BTC/USDC")
+
+    assert errors == []
+    assert any(
+        "exchange not configured yet" in args and not exc_info
+        for _message, args, exc_info in warnings
+    )
+
+
+@pytest.mark.asyncio
+async def test_watch_symbol_with_reconnect_still_errors_on_generic_runtime_error(
+    monkeypatch,
+) -> None:
+    """The quiet deferral must not swallow real unexpected errors."""
+    watcher = Watcher()
+    errors: list[tuple[str, tuple[object, ...], bool]] = []
+    calls = {"n": 0}
+
+    async def fake_sleep(delay: int) -> None:
+        return None
+
+    def fake_error(message: str, *args: object, exc_info: bool = False) -> None:
+        errors.append((message, args, bool(exc_info)))
+
+    async def fake_watch_symbol(symbol: str) -> None:
+        calls["n"] += 1
+        if calls["n"] < 2:
+            raise RuntimeError("boom")
+        watcher.status = False
+
+    monkeypatch.setattr(watcher_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(watcher_module.logging, "error", fake_error)
+    watcher.watch_symbol = fake_watch_symbol
+
+    await watcher.watch_symbol_with_reconnect("BTC/USDC")
+
+    assert len(errors) == 1
+    assert "unexpected error" in errors[0][1]
+    assert errors[0][2] is True
