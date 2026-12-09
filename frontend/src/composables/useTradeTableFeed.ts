@@ -22,6 +22,10 @@ type UseTradeTableFeedResult<T> = {
    * frame that the feed has not confirmed since. Bulk actions that the
    * server applies to ALL records must stay gated on this. */
   feedStale: Ref<boolean>
+  /** Update the retained rows from a client-side post-action projection
+   * (e.g. after a single-row resolve) WITHOUT re-certifying the feed:
+   * only a server frame clears feedStale. */
+  applyLocalRows: (nextRows: T[]) => void
 }
 
 export function useTradeTableFeed<T>(
@@ -57,6 +61,21 @@ export function useTradeTableFeed<T>(
     { immediate: true },
   )
 
+  // Every feed retraction funnels through store.invalidate() — bad frames,
+  // the socket CLOSED handler and the hidden-tab suspend path all bump
+  // generation WITHOUT touching data, so the data watcher alone would miss
+  // them. A generation bump means: retained rows are no longer certified
+  // until the next good server frame arrives.
+  watch(websocketState.generation, (generation, previousGeneration) => {
+    if (generation > previousGeneration) {
+      feedStale.value = true
+    }
+  })
+
+  function applyLocalRows(nextRows: T[]): void {
+    rows.value = nextRows
+  }
+
   const isTableLoading = computed(
     () =>
       !websocketState.hasReceivedData.value &&
@@ -73,5 +92,6 @@ export function useTradeTableFeed<T>(
     isTableLoading,
     tableEmptyText,
     feedStale,
+    applyLocalRows,
   }
 }

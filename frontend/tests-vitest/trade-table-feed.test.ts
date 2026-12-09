@@ -116,4 +116,45 @@ describe("useTradeTableFeed · invalid WS payloads keep last good rows", () => {
     await nextTick()
     expect(feed.feedStale.value).toBe(false)
   })
+
+  it("marks the feed stale on store invalidation (disconnect/suspend) with no data change", async () => {
+    const { store, feed } = makeFeed()
+
+    store.setRaw(JSON.stringify([{ id: 1 }]), true)
+    await nextTick()
+    expect(feed.feedStale.value).toBe(false)
+
+    // App.vue's CLOSED handler and the hidden-tab suspend path both call
+    // store.invalidate() WITHOUT changing data — the generation watcher
+    // must catch what the data watcher cannot.
+    store.invalidate()
+    await nextTick()
+    expect(feed.feedStale.value).toBe(true)
+    expect(feed.rows.value).toHaveLength(1)
+
+    // Only a good server frame re-certifies.
+    store.setRaw(JSON.stringify([{ id: 2 }]), true)
+    await nextTick()
+    expect(feed.feedStale.value).toBe(false)
+  })
+
+  it("applyLocalRows updates rows without re-certifying a stale feed", async () => {
+    const { store, feed } = makeFeed()
+
+    store.setRaw(JSON.stringify([{ id: 1 }, { id: 2 }]), true)
+    await nextTick()
+    store.invalidate()
+    await nextTick()
+    expect(feed.feedStale.value).toBe(true)
+
+    // A client-side post-action projection (single-row resolve) must not
+    // re-certify the feed: bulk actions stay gated on a real server frame.
+    feed.applyLocalRows([{ id: "2" }])
+    expect(feed.rows.value).toHaveLength(1)
+    expect(feed.feedStale.value).toBe(true)
+
+    store.setRaw(JSON.stringify([{ id: 2 }, { id: 3 }]), true)
+    await nextTick()
+    expect(feed.feedStale.value).toBe(false)
+  })
 })

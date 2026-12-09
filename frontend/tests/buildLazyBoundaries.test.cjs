@@ -69,11 +69,18 @@ test('production startup keeps charts behind lazy route boundaries', async () =>
                 )
                 assert.ok(vendor, 'the stable vendor chunk (vue/@vue/pinia) is missing')
                 const vendorModules = Object.keys(vendor.modules)
+                // Pin each runtime family separately: an any-of assertion
+                // would keep passing when Pinia alone drifts out of the
+                // vendor chunk, which defeats the stable-split guarantee.
                 assert.ok(
                     vendorModules.some((id) =>
-                        /\/node_modules\/(?:@vue|vue|pinia)\//.test(id),
+                        /\/node_modules\/(?:@vue|vue)\//.test(id),
                     ),
-                    'the vendor chunk does not contain the vue/pinia runtime',
+                    'the vendor chunk does not contain the vue runtime',
+                )
+                assert.ok(
+                    vendorModules.some((id) => /\/node_modules\/pinia\//.test(id)),
+                    'the vendor chunk does not contain the pinia runtime',
                 )
                 assert.ok(
                     !vendorModules.some((id) => /\/node_modules\/naive-ui\//.test(id)),

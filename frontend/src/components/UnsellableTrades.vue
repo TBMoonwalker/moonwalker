@@ -65,6 +65,7 @@ const {
     isTableLoading,
     tableEmptyText,
     feedStale,
+    applyLocalRows,
 } = useTradeTableFeed<UnsellableTradeRow>({
     websocketId: 'unsellableTrades',
     waitingText: 'Waiting for live unsellable trades...',
@@ -201,6 +202,16 @@ async function handleResolveAllUnsellableTrades(): Promise<void> {
         positiveText: 'Resolve all',
         negativeText: 'Cancel',
         onPositiveClick: async () => {
+            // The confirmation and the execution must see the same
+            // freshness state: a bad frame or a disconnect since the
+            // dialog opened would make the retained count understate
+            // what the server deletes at execution time.
+            if (feedStale.value) {
+                message.warning(
+                    'Live feed is stale — wait for a fresh update before resolving all.',
+                )
+                return
+            }
             d.loading = true
             try {
                 const result = await fetchJson<{ result: string; count: number }>(
@@ -237,7 +248,12 @@ async function handleResolveUnsellableTrade(
                     { method: 'POST' }
                 )
                 if (result.result === 'deleted') {
-                    syncUnsellableRows(
+                    // Local projection of the server-confirmed delete:
+                    // update the retained rows without re-certifying the
+                    // feed (a per-row delete says nothing about the rest
+                    // of the set), so Resolve-all stays gated on a real
+                    // server frame.
+                    applyLocalRows(
                         unsellable_trades.value.filter(
                             (trade) => Number(trade.id) !== Number(rowData.id),
                         ),
