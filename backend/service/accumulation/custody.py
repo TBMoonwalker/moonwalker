@@ -931,7 +931,7 @@ class AccumulationCustodyDetector:
                 return None
             for event in folded.events:
                 await self._notify_event(
-                    event, symbol, activation, config, folded.tolerance
+                    event, symbol, activation, config, folded.tolerance, folded.total
                 )
             cross_check = None
             if now >= self._next_cross_check_ms.get(symbol, 0):
@@ -1187,6 +1187,7 @@ class AccumulationCustodyDetector:
         activation: model.AccumulationActivation,
         config: dict[str, Any],
         tolerance: str,
+        persisted_total: Decimal | None = None,
     ) -> None:
         base = symbol.split("/")[0]
         messages = {
@@ -1245,6 +1246,31 @@ class AccumulationCustodyDetector:
                     f"custody reconciliation absorbed: the venue evidence now "
                     f"matches your declaration for {symbol}; the ledger "
                     f"follows the venue."
+                )
+        elif event.kind in ("returned", "cleared"):
+            # Ruling (b) 2026-12-09: the flip event alone does not prove the
+            # sell gate opened. An outstanding reconciliation marker keeps
+            # the persisted total - and the latch - engaged even when the
+            # venue cycle cleared, so the message must follow the persisted
+            # total instead of claiming "unblocked" over a still-blocked
+            # position.
+            if persisted_total is not None and Decimal(persisted_total) > Decimal(
+                tolerance
+            ):
+                lead = (
+                    f"{event.amount} {base} returned to the exchange"
+                    if event.kind == "returned"
+                    else f"custody residual {event.residual} {base} cleared"
+                )
+                message = (
+                    f"{lead}, but {persisted_total} {base} is still "
+                    f"off-exchange; sell for {symbol} stays blocked "
+                    f"(outstanding reconciliation marker; re-reconcile to "
+                    f"release)."
+                )
+            else:
+                message = messages.get(
+                    event.kind, f"custody {event.kind} for {symbol}."
                 )
         else:
             message = messages.get(event.kind, f"custody {event.kind} for {symbol}.")

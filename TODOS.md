@@ -178,41 +178,6 @@ performance-fix wave (task T1 of that review).
 
 **Priority:** P3
 
-### Rule the custody reconciliation-marker re-base semantics
-
-**Status:** Pending the maintainer ruling. The 6.5.0.0 ship decision
-(2026-12-07, PR #215) ships the current behavior as a PR-body ruled note
-and leaves the ruling open for a post-ship change. Flagged across six
-review rounds (p10, p11, p12, p15, p16) and independently reproduced by
-both codex readers in the p16 round. A ruling draft with the three options,
-trade-offs and a recommendation (b: keep the marker authoritative, make the
-release notification truthful) was recorded 2026-12-09 at
-`~/.gstack/projects/TBMoonwalker-moonwalker/custody-reconciliation-marker-ruling-20261209.md`.
-
-**What:** When an operator reconciles a missed exchange movement (the
-RECONCILE marker declares the off-exchange balance) and the coins later
-return, the fold's dedicated clearance (backend/service/accumulation/
-custody.py) clears the venue deposit and emits the release notification,
-but never clears the reconciliation marker, so the persisted
-off-exchange total re-derives from the marker alone and the position's
-sell block stays engaged even though the release was announced. The
-latch-up direction is safe (it blocks sales, never authorizes them) and
-re-reconciling is the one-command recovery. Two candidate rulings:
-(a) retire the marker together with the matching return when the covered
-return matures, and derive the fold's events from the total that will be
-persisted; (b) keep the marker authoritative until a re-reconcile and
-stop emitting the release notification while the persisted total still
-exceeds the tolerance, so the notification never contradicts the
-database.
-
-**Why:** This is the one open defect family in the custody feature that
-reviewers keep labeling blocking. The behavior is safe, but a "selling
-unblocked" notification next to a rejected sale is a contradiction the
-operator can see, and the fix requires a semantics decision about the
-marker's lifetime — a maintainer decision, not a mechanical fix.
-
-**Priority:** P2
-
 ### QA 2026-12-09 follow-ups: sort_key semantics, watcher startup log, redeploy verify
 
 **Status:** Recorded from the 2026-12-09 `/qa` run against
@@ -245,6 +210,25 @@ for the QA run but worth durable tracking.
 **Priority:** P3
 
 ## Completed
+
+### Rule the custody reconciliation-marker re-base semantics
+
+**Status:** Ruled 2026-12-09 (option b, delegated by the operator) and
+implemented. The reconciliation marker stays authoritative until an
+explicit re-reconcile, and the release notifications
+(`returned`/`cleared` custody flips) are now state-dependent on the
+post-fold persisted total: while it exceeds the dust tolerance the
+message says the sell "stays blocked (outstanding reconciliation marker;
+re-reconcile to release)" instead of "unblocked", so the notification
+never contradicts the database. Implementation:
+`backend/service/accumulation/custody.py` (`_notify_event` takes the
+persisted total; call site passes `folded.total`); regression:
+`backend/tests/test_accumulation_custody.py::test_release_flip_stays_truthful_while_a_marker_holds_the_latch`
+(red pre-fix, green post-fix; full custody file 144 passed). Ruling draft
+and decision record:
+`~/.gstack/projects/TBMoonwalker-moonwalker/custody-reconciliation-marker-ruling-20261209.md`.
+Option (a) (retire the marker with the matching return) remains an
+optional later self-healing upgrade; not built now.
 
 ### Remove the unreferenced legacy logo assets
 
