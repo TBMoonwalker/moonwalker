@@ -33,10 +33,14 @@ export function useTradeTableFeed<T>(
     (nextData) => {
       if (!Array.isArray(nextData)) {
         // A one-off bad frame degrades to a stale table instead of wiping
-        // the last good rows: the backend never broadcasts non-arrays and
-        // the store already refuses to certify freshness for invalid
-        // payloads, so staleness stays visible through `fresh`/`generation`
-        // without emptying an otherwise healthy table.
+        // the last good rows. Unparseable payloads are demoted by the
+        // store (setRaw sets fresh=false); a PARSEABLE non-array frame
+        // would otherwise stay certified fresh, so demote it here: the
+        // table then shows stale rows under a not-fresh indicator instead
+        // of passing them off as current.
+        if (nextData !== null && websocketState.hasReceivedData.value) {
+          websocketStore.invalidate()
+        }
         return
       }
       rows.value = normalizeRows(nextData as unknown[])

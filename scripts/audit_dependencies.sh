@@ -6,8 +6,16 @@ PYTHON_BIN="${PYTHON_BIN:-$ROOT_DIR/.venv/bin/python}"
 
 # Distinguish "interpreter cannot run" (missing venv, dangling symlink,
 # permission denied, wrong PYTHON_BIN) from "interpreter lacks dev tools",
-# so the remedy message matches the actual failure.
-if [ ! -x "$PYTHON_BIN" ]; then
+# so the remedy message matches the actual failure. A bare command name
+# (PYTHON_BIN=python3) resolves through PATH; a path value must be an
+# executable non-directory, or the message below would be a lie.
+if [[ "$PYTHON_BIN" == */* ]]; then
+    if [ ! -x "$PYTHON_BIN" ] || [ -d "$PYTHON_BIN" ]; then
+        echo "ERROR: interpreter not found or not executable: $PYTHON_BIN" >&2
+        echo "Set PYTHON_BIN to an existing Python environment, or create the project venv." >&2
+        exit 1
+    fi
+elif ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
     echo "ERROR: interpreter not found or not executable: $PYTHON_BIN" >&2
     echo "Set PYTHON_BIN to an existing Python environment, or create the project venv." >&2
     exit 1

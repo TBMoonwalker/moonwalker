@@ -54,6 +54,30 @@ describe("useTradeTableFeed · invalid WS payloads keep last good rows", () => {
     expect(feed.rows.value).toHaveLength(2)
   })
 
+  it("demotes freshness on parseable non-array frames so stale rows are not passed off as current", async () => {
+    const { store, feed } = makeFeed()
+
+    store.setRaw(JSON.stringify([{ id: 1 }]), true)
+    await nextTick()
+    expect(store.fresh).toBe(true)
+    const generationBefore = store.generation
+
+    // Parseable non-array: the store would keep certifying freshness from
+    // the producer flag; the composable demotes it instead, so the stale
+    // rows surface under a not-fresh indicator.
+    store.setRaw(JSON.stringify({ error: "upstream glitch" }), true)
+    await nextTick()
+    expect(store.fresh).toBe(false)
+    expect(store.generation).toBe(generationBefore + 1)
+    expect(feed.rows.value).toHaveLength(1)
+
+    // A good array frame restores certification.
+    store.setRaw(JSON.stringify([{ id: 2 }]), true)
+    await nextTick()
+    expect(store.fresh).toBe(true)
+    expect(feed.rows.value).toHaveLength(1)
+  })
+
   it("still replaces rows on every good array frame", async () => {
     const { store, feed } = makeFeed()
 

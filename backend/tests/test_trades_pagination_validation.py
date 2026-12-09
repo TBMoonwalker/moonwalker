@@ -38,6 +38,22 @@ def test_closed_trades_pagination_rejects_non_integer_page() -> None:
     assert response.status_code == 400
     body = response.json()
     assert isinstance(body.get("error"), str) and body["error"]
+    # Sibling error paths in this controller use the {"result": "", "error"}
+    # envelope; this endpoint must not diverge from it.
+    assert body.get("result") == ""
+
+
+def test_closed_trades_pagination_rejects_negative_page() -> None:
+    """A negative page must be rejected: SQLite silently answers offset(-1)
+    with the first page, so passing it through would contradict the guard."""
+    app = Litestar(route_handlers=[trades_controller.closed_trades_pagination])
+    with TestClient(app=app) as client:
+        response = client.get("/trades/closed/-1")
+
+    assert response.status_code == 400
+    body = response.json()
+    assert isinstance(body.get("error"), str) and body["error"]
+    assert body.get("result") == ""
 
 
 def test_closed_trades_pagination_accepts_integer_page(monkeypatch) -> None:

@@ -13,6 +13,7 @@ from litestar.handlers import get, post, websocket_stream
 from litestar.params import FromPath, FromQuery
 from service.accumulation.csv_accounting import declared_purchase_history
 from service.config import Config
+from service.order_persistence import invalidate_analytics_overview_cache
 from service.order_requests import normalize_order_symbol
 from service.runtime_services import runtime_service_proxy
 from service.websocket_fanout import WebSocketFanout
@@ -54,6 +55,9 @@ async def invalidate_trade_read_caches() -> None:
         cache_clear = getattr(cached_reader, "cache_clear", None)
         if cache_clear is not None:
             await cache_clear()
+    # ClosedTrades mutations (delete, backup/restore replacement) must not
+    # leave the analytics overview serving deleted rows for the full TTL.
+    await invalidate_analytics_overview_cache()
 
 
 async def _build_open_trades_payload() -> str:
@@ -169,7 +173,9 @@ async def closed_trades_pagination(
     try:
         page_number = int(page)
     except ValueError:
-        return json_response({"error": "page must be an integer"}, 400)
+        return json_response({"result": "", "error": "page must be an integer"}, 400)
+    if page_number < 0:
+        return json_response({"result": "", "error": "page must be non-negative"}, 400)
     response = await trades.get_closed_trades(
         page_number,
         sort_key=sort_key,
@@ -218,6 +224,7 @@ async def closed_trade_delete(trade_id: FromPath[str]) -> Any:
 
     deleted = await trades.delete_closed_trade(trade_identifier)
     if deleted:
+        await invalidate_analytics_overview_cache()
         return {"result": "deleted"}
     return json_response({"result": "", "error": "Trade not found."}, 404)
 

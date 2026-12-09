@@ -1702,6 +1702,74 @@ async def test_release_flip_stays_truthful_while_a_marker_holds_the_latch(
 
 
 @pytest.mark.asyncio
+async def test_cleared_flip_stays_truthful_while_a_marker_holds_the_latch(
+    custody_db, monkeypatch
+):
+    """The cleared sibling of ruling (b): a cycle that clears with a residual
+    while an outstanding out-direction marker holds the latch must also say
+    "stays blocked", never "unblocked".
+
+    State-machine untested cell (batched state-machines reader, 2026-12-09):
+    cleared x marker-holds-latch. The deposit here leaves a residual inside
+    tolerance (after = 0.0001 <= 0.0003), so the fold takes the cleared
+    branch instead of the surplus-clear/returned branch; the marker keeps the
+    persisted total at 2 and the sell gate engaged.
+    """
+    notify = _spy_notifications(monkeypatch)
+    activation = await _activation()
+    withdrawal_ledger = dict(LEDGER_WITHDRAWAL, movement_id="w1", amount="2", fee="0")
+    await model.AccumulationCustody.create(
+        activation=activation,
+        venue="binance",
+        scope="account-1",
+        off_exchange_base="0",
+        custody_fee_base="0",
+        dust_tolerance="0.0003",
+        state="none",
+        ledger_json=json.dumps([withdrawal_ledger], sort_keys=True),
+    )
+    service = AccumulationLifecycleService(None)
+    reconciled = await service.submit(
+        {
+            "symbol": "BTC/USDC",
+            "action": "reconcile_custody",
+            "operation_id": "rc-marker-out-2",
+            "expected_revision": activation.revision,
+            "off_exchange_base": "4",
+            "custody_revision": 0,
+        },
+        account_scope="account-1",
+    )
+    assert reconciled.status == "applied"
+
+    w1 = _movement(movement_id="w1", amount="2", fee="0")
+    # Residual inside tolerance: before(4) - 3.9999 = 0.0001 <= tolerance.
+    d1 = _movement(movement_id="d1", direction=MOVEMENT_IN, amount="3.9999")
+    adapter, state = _detector_adapter(movements=[w1, d1], fee_default="0")
+    detector = AccumulationCustodyDetector(adapter)
+
+    state["now"] = T0 + HORIZON + 2 * MINUTE
+    first = await detector.observe(activation, CONFIG)
+    assert first.latched is True
+
+    state["now"] = T0 + 3 * HORIZON + 2 * MINUTE
+    second = await detector.observe(activation, CONFIG)
+    assert second.latched is True
+    row = await model.AccumulationCustody.get(activation_id=activation.id)
+    assert Decimal(row.off_exchange_base) == Decimal("2")
+
+    kinds = [call.args[0]["kind"] for call in notify.await_args_list]
+    assert "cleared" in kinds, f"expected a cleared flip, got {kinds}"
+    cleared_messages = [
+        call.args[0]["message"]
+        for call in notify.await_args_list
+        if call.args[0]["kind"] == "cleared"
+    ]
+    assert cleared_messages, "expected a cleared flip notification"
+    assert any("stays blocked" in message for message in cleared_messages)
+
+
+@pytest.mark.asyncio
 async def test_fold_refreshes_normalized_evidence_on_later_sightings(
     custody_db, monkeypatch
 ):
