@@ -164,10 +164,14 @@ async def closed_trades_pagination(
     page: FromPath[str],
     sort_key: FromQuery[str | None] = None,
     sort_dir: FromQuery[str | None] = None,
-) -> dict[str, Any]:
+) -> Any:
     """Get paginated closed trades data."""
+    try:
+        page_number = int(page)
+    except ValueError:
+        return json_response({"error": "page must be an integer"}, 400)
     response = await trades.get_closed_trades(
-        int(page),
+        page_number,
         sort_key=sort_key,
         sort_direction=sort_dir,
     )
