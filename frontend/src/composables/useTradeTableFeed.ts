@@ -20,12 +20,10 @@ type UseTradeTableFeedResult<T> = {
   tableEmptyText: Ref<string>
   /** True while the table is showing rows retained from an earlier
    * frame that the feed has not confirmed since. Bulk actions that the
-   * server applies to ALL records must stay gated on this. */
+   * server applies to ALL records must stay gated on this. Seeded from
+   * store state at mount, so a retraction that lands while this
+   * component is unmounted (tab switch) still gates on remount. */
   feedStale: Ref<boolean>
-  /** Update the retained rows from a client-side post-action projection
-   * (e.g. after a single-row resolve) WITHOUT re-certifying the feed:
-   * only a server frame clears feedStale. */
-  applyLocalRows: (nextRows: T[]) => void
 }
 
 export function useTradeTableFeed<T>(
@@ -35,7 +33,14 @@ export function useTradeTableFeed<T>(
   const websocketStore = useWebSocketDataStore(websocketId)
   const websocketState = storeToRefs(websocketStore)
   const rows = shallowRef<T[]>([])
-  const feedStale = ref(false)
+  // Remount-safe seed: retained data predates the last retraction when
+  // its producing generation is behind the store's current one. A local
+  // projection (store.setLocalData) does not stamp dataGeneration, so
+  // it never clears this seed either.
+  const feedStale = ref(
+    websocketState.hasReceivedData.value &&
+      websocketStore.generation !== websocketStore.dataGeneration,
+  )
 
   watch(
     websocketState.data,
@@ -56,7 +61,12 @@ export function useTradeTableFeed<T>(
         return
       }
       rows.value = normalizeRows(nextData as unknown[])
-      feedStale.value = false
+      // Only a server frame certifies: setRaw stamps dataGeneration on a
+      // successful parse, so a local projection (which leaves the stamp
+      // behind after a retraction) must not clear the gate.
+      if (websocketStore.generation === websocketStore.dataGeneration) {
+        feedStale.value = false
+      }
     },
     { immediate: true },
   )
@@ -71,10 +81,6 @@ export function useTradeTableFeed<T>(
       feedStale.value = true
     }
   })
-
-  function applyLocalRows(nextRows: T[]): void {
-    rows.value = nextRows
-  }
 
   const isTableLoading = computed(
     () =>
@@ -92,6 +98,5 @@ export function useTradeTableFeed<T>(
     isTableLoading,
     tableEmptyText,
     feedStale,
-    applyLocalRows,
   }
 }

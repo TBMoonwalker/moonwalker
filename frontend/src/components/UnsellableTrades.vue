@@ -65,7 +65,6 @@ const {
     isTableLoading,
     tableEmptyText,
     feedStale,
-    applyLocalRows,
 } = useTradeTableFeed<UnsellableTradeRow>({
     websocketId: 'unsellableTrades',
     waitingText: 'Waiting for live unsellable trades...',
@@ -127,7 +126,23 @@ function toUnsellableSocketRow(
 }
 
 function syncUnsellableRows(nextRows: UnsellableTradeRow[]): void {
+    // Server-confirmed projection (used after resolve-all, where the
+    // server deleted EVERY record at execution time): setRaw stamps the
+    // certification generation, so badges, remounts and the gate all
+    // re-sync. The <=5s window in which the server set could have grown
+    // is the recorded server-side record-set-verification follow-up
+    // (TODOS: pre-landing review 2026-12-09, item 1).
     unsellable_trades_socket_store.setRaw(
+        JSON.stringify(nextRows.map(toUnsellableSocketRow)),
+    )
+}
+
+function projectLocalUnsellableRows(nextRows: UnsellableTradeRow[]): void {
+    // Client-side projection (used after a single-row resolve): updates
+    // the shared data so the tab badge and remounts stay consistent
+    // WITHOUT re-certifying the feed — the composable's gate only clears
+    // on a stamped server frame.
+    unsellable_trades_socket_store.setLocalData(
         JSON.stringify(nextRows.map(toUnsellableSocketRow)),
     )
 }
@@ -248,12 +263,12 @@ async function handleResolveUnsellableTrade(
                     { method: 'POST' }
                 )
                 if (result.result === 'deleted') {
-                    // Local projection of the server-confirmed delete:
-                    // update the retained rows without re-certifying the
-                    // feed (a per-row delete says nothing about the rest
-                    // of the set), so Resolve-all stays gated on a real
-                    // server frame.
-                    applyLocalRows(
+                    // Local projection of the server-confirmed single-row
+                    // delete: keep badges/remounts consistent without
+                    // re-certifying the feed (a per-row delete says
+                    // nothing about the rest of the set), so Resolve-all
+                    // stays gated on a real server frame.
+                    projectLocalUnsellableRows(
                         unsellable_trades.value.filter(
                             (trade) => Number(trade.id) !== Number(rowData.id),
                         ),

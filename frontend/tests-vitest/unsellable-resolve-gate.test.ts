@@ -12,7 +12,6 @@ const testState = vi.hoisted(() => ({
     },
     warning: vi.fn(),
     fetchJson: vi.fn(),
-    applyLocalRows: vi.fn(),
     setRaw: vi.fn(),
 }))
 
@@ -79,7 +78,6 @@ vi.mock('../src/composables/useTradeTableFeed', async () => {
             isTableLoading: ref(false),
             tableEmptyText: ref('No unsellable trades'),
             feedStale,
-            applyLocalRows: testState.applyLocalRows,
         }),
     }
 })

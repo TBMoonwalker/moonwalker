@@ -1204,6 +1204,7 @@ class AccumulationCustodyDetector:
                 f"sell for {symbol} is unblocked."
             ),
         }
+        off_exchange_for_payload = event.off_exchange_base
         if event.kind == "reverted":
             # State-dependent: a revert only releases the sell gate if the
             # post-revert total actually drops to the tolerance. Saying
@@ -1253,7 +1254,14 @@ class AccumulationCustodyDetector:
             # the persisted total - and the latch - engaged even when the
             # venue cycle cleared, so the message must follow the persisted
             # total instead of claiming "unblocked" over a still-blocked
-            # position.
+            # position. The payload's off-exchange field must tell the same
+            # story: event.off_exchange_base can be zero for a cleared
+            # cycle while the marker still holds coins off-exchange.
+            off_exchange_for_payload = (
+                str(persisted_total)
+                if persisted_total is not None
+                else event.off_exchange_base
+            )
             if persisted_total is not None and Decimal(persisted_total) > Decimal(
                 tolerance
             ):
@@ -1282,7 +1290,7 @@ class AccumulationCustodyDetector:
             movement_id=event.movement_id or None,
             txid=event.txid,
             amount=event.amount,
-            off_exchange_base=event.off_exchange_base,
+            off_exchange_base=off_exchange_for_payload,
         )
         await notify_accumulation_custody(payload, config)
 

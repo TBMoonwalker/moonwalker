@@ -1699,6 +1699,14 @@ async def test_release_flip_stays_truthful_while_a_marker_holds_the_latch(
     ]
     assert returned_messages, "expected a returned flip notification"
     assert any("stays blocked" in message for message in returned_messages)
+    # The payload's off-exchange field must agree with the message: the
+    # marker holds the persisted total, not the event-scoped zero.
+    returned_payloads = [
+        call.args[0]
+        for call in notify.await_args_list
+        if call.args[0]["kind"] == "returned"
+    ]
+    assert all(payload.get("off_exchange_base") == "2" for payload in returned_payloads)
 
 
 @pytest.mark.asyncio
@@ -1767,6 +1775,15 @@ async def test_cleared_flip_stays_truthful_while_a_marker_holds_the_latch(
     ]
     assert cleared_messages, "expected a cleared flip notification"
     assert any("stays blocked" in message for message in cleared_messages)
+    # Same payload/message agreement rule as the returned sibling: the
+    # cleared cycle's event can report zero off-exchange while the marker
+    # still holds the persisted total.
+    cleared_payloads = [
+        call.args[0]
+        for call in notify.await_args_list
+        if call.args[0]["kind"] == "cleared"
+    ]
+    assert all(payload.get("off_exchange_base") == "2" for payload in cleared_payloads)
 
 
 @pytest.mark.asyncio

@@ -138,7 +138,7 @@ describe("useTradeTableFeed · invalid WS payloads keep last good rows", () => {
     expect(feed.feedStale.value).toBe(false)
   })
 
-  it("applyLocalRows updates rows without re-certifying a stale feed", async () => {
+  it("local projections update rows without re-certifying a stale feed", async () => {
     const { store, feed } = makeFeed()
 
     store.setRaw(JSON.stringify([{ id: 1 }, { id: 2 }]), true)
@@ -147,14 +147,44 @@ describe("useTradeTableFeed · invalid WS payloads keep last good rows", () => {
     await nextTick()
     expect(feed.feedStale.value).toBe(true)
 
-    // A client-side post-action projection (single-row resolve) must not
-    // re-certify the feed: bulk actions stay gated on a real server frame.
-    feed.applyLocalRows([{ id: "2" }])
+    // A client-side post-action projection (single-row resolve) updates
+    // the shared data — badges and remounts stay consistent — but does
+    // not stamp dataGeneration, so the gate survives it.
+    store.setLocalData(JSON.stringify([{ id: 2 }]))
+    await nextTick()
     expect(feed.rows.value).toHaveLength(1)
     expect(feed.feedStale.value).toBe(true)
 
     store.setRaw(JSON.stringify([{ id: 2 }, { id: 3 }]), true)
     await nextTick()
     expect(feed.feedStale.value).toBe(false)
+  })
+
+  it("a remounted feed re-derives staleness from store state", async () => {
+    const { store } = makeFeed()
+
+    store.setRaw(JSON.stringify([{ id: 1 }]), true)
+    await nextTick()
+
+    // The component unmounts (tab switch) and the socket retracts while
+    // unmounted — the generation bump is invisible to any watcher.
+    store.invalidate()
+
+    // Switching back mounts a fresh composable over the same store: the
+    // retained data predates the retraction, so the gate seeds stale.
+    const remounted = useTradeTableFeed({
+      websocketId: "qa-trade-feed",
+      waitingText: "waiting",
+      emptyText: "empty",
+      normalizeRows: (raw: unknown[]) =>
+        raw.map((row) => ({ id: String((row as { id?: unknown }).id ?? "") })),
+    })
+    expect(remounted.feedStale.value).toBe(true)
+    expect(remounted.rows.value).toHaveLength(1)
+
+    // A real server frame re-certifies for everyone.
+    store.setRaw(JSON.stringify([{ id: 2 }]), true)
+    await nextTick()
+    expect(remounted.feedStale.value).toBe(false)
   })
 })

@@ -14,6 +14,12 @@ export const useWebSocketDataStore = (wsId: string) => defineStore(`${wsId}`, {
       reconnectCount: 0,
       fresh: false,
       generation: 0,
+      // Generation that produced `data`. Stamped by every successfully
+      // parsed server frame (setRaw) so a remounting consumer can tell
+      // whether retained data predates the last retraction: staleness is
+      // `generation !== dataGeneration` once data has been received.
+      // Local projections (setLocalData) deliberately do NOT stamp it.
+      dataGeneration: 0,
     }
   },
   actions: {
@@ -28,10 +34,23 @@ export const useWebSocketDataStore = (wsId: string) => defineStore(`${wsId}`, {
       }
       try {
         this.data = JSON.parse(payload)
+        this.dataGeneration = this.generation
         this.fresh = fresh
       } catch {
         this.data = null
         this.fresh = false
+      }
+    },
+    setLocalData(payload: string) {
+      // Client-side post-action projection (e.g. after a single-row
+      // resolve): updates `data` so badges and remounts stay consistent,
+      // WITHOUT certifying the feed — dataGeneration is not stamped, so
+      // consumers still see the retraction until a real server frame.
+      try {
+        this.data = JSON.parse(payload)
+      } catch {
+        // A malformed local projection is a programming error; keep the
+        // last good data rather than blanking the table.
       }
     },
     invalidate() {

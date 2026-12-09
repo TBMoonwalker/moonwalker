@@ -141,7 +141,12 @@ fixed on the ship lane (`7fef000`, `c624257`); the items below are noted
 1. **Server-side record-set verification for bulk delete** (from the fixed
    blocking finding): `/trades/unsellable/delete/all` deletes every record
    at execution time; the UI now gates on feed freshness, but the server
-   should verify the exact record set the client confirmed.
+   should verify the exact record set the client confirmed. The final
+   review also noted the confirmation dialog snapshots its count at open
+   time: a good frame arriving while the dialog is open can grow the set,
+   so the server would delete more than the dialog showed — verify the
+   confirmed ids at execution time (or re-confirm on mismatch) rather
+   than trusting any client-side snapshot.
 2. **Custody `reverted` branch uses the event-scoped total**
    (`backend/service/accumulation/custody.py` ~1217): a same-poll revert +
    re-count can announce "custody released" while the persisted total keeps
