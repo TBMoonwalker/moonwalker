@@ -4,6 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-$ROOT_DIR/.venv/bin/python}"
 
+# Distinguish "interpreter cannot run" (missing venv, dangling symlink,
+# permission denied, wrong PYTHON_BIN) from "interpreter lacks dev tools",
+# so the remedy message matches the actual failure.
+if [ ! -x "$PYTHON_BIN" ]; then
+    echo "ERROR: interpreter not found or not executable: $PYTHON_BIN" >&2
+    echo "Set PYTHON_BIN to an existing Python environment, or create the project venv." >&2
+    exit 1
+fi
+
 # The gate and the audit steps need the dev lock's tools; fail before the
 # first step with a clear message when the selected interpreter is a
 # runtime-only environment.
