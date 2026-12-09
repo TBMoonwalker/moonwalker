@@ -79,9 +79,12 @@ test('overview waits for new snapshots and rejects an old sell confirmation', as
   // Value: protects=malformed recovery snapshots cannot enable trade actions;
   // fails_when=invalid socket data certifies freshness; why_new=the prior flow
   // waited only for valid data; seam=none; no_claim=real exchange data.
+  // Since the retain-rows deferral (TODOS 2026-11-18), an invalid frame keeps
+  // the last good rows on screen, so the gated contract is the disabled
+  // action, not a wiped table.
   trades[1].send('not-json')
   statistics[1].send(JSON.stringify({ funds_available: 'invalid' }))
-  await expect(sell).toHaveCount(0)
+  await expect(sell).toBeDisabled()
   trades[1].send(JSON.stringify([{ ...row, amount: 2 }]))
   statistics[1].send(JSON.stringify(profit))
   await expect(sell).toBeEnabled()
