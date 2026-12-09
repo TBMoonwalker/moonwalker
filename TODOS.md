@@ -105,13 +105,15 @@ reconnect loop defers it at warning level without a traceback
 plus a guard test that generic RuntimeErrors still log error+exc_info).
 
 **What:**
-1. ISSUE-001 (fixed in repo, verify on redeploy): `GET /trades/closed/{page}`
+1. ISSUE-001 (verified on redeploy 2026-12-09): `GET /trades/closed/{page}`
    now rejects non-integer pages with 400 instead of 500
    (`backend/controller/trades.py`, regression test
-   `backend/tests/test_trades_pagination_validation.py`). The deployed dry-run
-   instance at 192.168.6.5:8160 still runs pre-fix code; re-run
-   `curl http://192.168.6.5:8160/trades/closed/not-a-number` after the next
-   deploy and expect 400.
+   `backend/tests/test_trades_pagination_validation.py`). Confirmed live on
+   the dry-run instance at 192.168.6.5:8160 after the 2026-12-09 deploy:
+   `not-a-number` → 400 with the established
+   `{"result": "", "error": ...}` envelope, `-1` → 400
+   "page must be non-negative", and pages 0/1/sorted-2 → 200 with data.
+   Closed.
 2. ISSUE-002 (deferred): unknown `sort_key`/`sort_dir` query values on
    `/trades/closed/{page}` are silently ignored with default ordering. Decide
    reject-with-400 vs documented-fallback semantics, then add a controller
