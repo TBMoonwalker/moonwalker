@@ -254,6 +254,37 @@ marker's lifetime — a maintainer decision, not a mechanical fix.
 
 **Priority:** P2
 
+### QA 2026-12-09 follow-ups: sort_key semantics, watcher startup log, redeploy verify
+
+**Status:** Recorded from the 2026-12-09 `/qa` run against
+`http://192.168.6.5:8160` (report:
+`.gstack/tmp/qa-reports/run-20261209T080300Z/qa-report-192.168.6.5-8160-2026-12-09.md`).
+
+**What:**
+1. ISSUE-001 (fixed in repo, verify on redeploy): `GET /trades/closed/{page}`
+   now rejects non-integer pages with 400 instead of 500
+   (`backend/controller/trades.py`, regression test
+   `backend/tests/test_trades_pagination_validation.py`). The deployed dry-run
+   instance at 192.168.6.5:8160 still runs pre-fix code; re-run
+   `curl http://192.168.6.5:8160/trades/closed/not-a-number` after the next
+   deploy and expect 400.
+2. ISSUE-002 (deferred): unknown `sort_key`/`sort_dir` query values on
+   `/trades/closed/{page}` are silently ignored with default ordering. Decide
+   reject-with-400 vs documented-fallback semantics, then add a controller
+   test.
+3. ISSUE-003 (deferred): the pre-configuration startup race logs
+   `RuntimeError: No exchange has been configured yet` as a raw traceback plus
+   an ERROR line (seen once at 2026-12-09 06:30:48 on the dry-run host,
+   `service/watcher.py:1019→1086`). Consider a warning-level, parameterized
+   log line so operational logs stay signal-dense (AGENTS.md logging rules).
+
+**Why:** The 500 was user-reachable only via crafted API calls (the UI always
+sends integers), the sort_key silence is an API-contract ambiguity rather than
+a crash, and the traceback is one-off noise; all three are below the fix bar
+for the QA run but worth durable tracking.
+
+**Priority:** P3
+
 ## Completed
 
 ### Upgrade pip-tools to 7.7.0
