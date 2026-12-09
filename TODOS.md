@@ -129,6 +129,58 @@ tracking until the redeploy verify and the semantics ruling land.
 
 **Priority:** P3
 
+### Pre-landing review 2026-12-09: noted follow-ups (pass 1)
+
+**Status:** Recorded from the `/gstack-ship` pre-landing review pass 1
+(2026-12-09, base origin/main 6778c75; reviewers: batched specialists,
+red-team, adversarial-native, codex outside-voice). In-diff findings were
+fixed on the ship lane (`7fef000`, `c624257`); the items below are noted
+(out-of-diff or below the fix bar) and need durable tracking.
+
+**What:**
+1. **Server-side record-set verification for bulk delete** (from the fixed
+   blocking finding): `/trades/unsellable/delete/all` deletes every record
+   at execution time; the UI now gates on feed freshness, but the server
+   should verify the exact record set the client confirmed.
+2. **Custody `reverted` branch uses the event-scoped total**
+   (`backend/service/accumulation/custody.py` ~1217): a same-poll revert +
+   re-count can announce "custody released" while the persisted total keeps
+   the latch — the same contradiction class ruling (b) fixes for
+   returned/cleared. Pre-existing; outside the ship diff. Route `reverted`
+   (and `reconciliation_absorbed`) through the persisted_total gate.
+3. **Analytics cache invalidation is best-effort** (`backend/helper/
+   async_cache.py`): an in-flight `get_overview` that started before the
+   persist commit can store a stale result after
+   `invalidate_analytics_overview_cache()` ran (codex confirmed a
+   deterministic repro). Add a generation counter captured before compute
+   and verified before store.
+4. **Restore-service invalidation boundary** (`backend/service/
+   backup_restore.py` ~336): the controller clears the analytics cache
+   after the restore service also reloads config and refreshes exchange
+   history; invalidate at the service's commit boundary instead.
+5. **useTradeTableFeed malformed-array frames** (`[null]`): normalization
+   can throw while rows stay retained and the store still certifies
+   freshness, so action gates see retained rows as actionable. Certify
+   freshness only after normalization succeeds.
+6. **Huge pagination offsets** (`GET /trades/closed/{page}`): a nonnegative
+   integer above SQLite's signed range (e.g. 9223372036854775808) still
+   reaches the database and yields 500. Reject out-of-range offsets with
+   the 400 envelope.
+7. **Watcher deferral does not wake on readiness**
+   (`backend/service/watcher.py` ~1062): the exchange-ready event shares
+   the connection-failure backoff, so ticker processing can idle up to
+   ~60s after the client becomes ready. Wake deferred symbol tasks when
+   the client is published.
+8. **audit_dependencies.sh dev-tools message** (~line 27): an executable
+   non-Python binary passes the interpreter guard, then the import probe
+   reports "missing the dev tools". Probe Python startup before imports.
+
+**Why:** All are real but out-of-diff, pre-existing, or below the ship
+fix bar; each is bounded and individually worth a focused change with its
+own regression test.
+
+**Priority:** P3
+
 ## Completed
 
 ### Split stable vendor code into its own chunk (manualChunks)
