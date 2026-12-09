@@ -14,8 +14,10 @@ from service.ai_trust import build_analytics_payload
 # Only touch recent data to keep queries fast on large datasets.
 ANALYTICS_LOOKBACK_YEARS = 2
 # Cached overview lifetime. The overview is cached per (instance, mode) for
-# this many seconds, so a freshly closed trade may be up to this many seconds
-# behind until expiry or an explicit ``get_overview.cache_clear()``.
+# this many seconds. Committed ClosedTrades mutations (close, delete,
+# backup/restore replacement) invalidate the cache right after their
+# transaction commits, so the TTL is a backstop for racing readers and
+# un-instrumented write paths, not the expected staleness bound.
 ANALYTICS_CACHE_TTL_SECONDS = 60
 
 
@@ -30,10 +32,14 @@ class Analytics:
         and profit distribution in a single pass.
 
         The result is cached per (instance, mode) for
-        ANALYTICS_CACHE_TTL_SECONDS, so callers may see data up to 60s behind
-        after a trade closes (documented staleness bound). The cached dict is
-        read-only; clear it with ``await get_overview.cache_clear()`` when
-        the backing data changes and freshness matters.
+        ANALYTICS_CACHE_TTL_SECONDS. Committed ClosedTrades mutations
+        invalidate this cache right after their transaction commits (see
+        ``service.order_persistence`` and the trades controller's delete
+        seam), so committed changes normally show up immediately; the TTL
+        only bounds racing readers whose query started before the commit.
+        The cached dict is read-only; clear it with
+        ``await get_overview.cache_clear()`` when the backing data changes
+        through some other path.
         """
         cutoff = datetime.now(UTC) - timedelta(days=ANALYTICS_LOOKBACK_YEARS * 365)
 
