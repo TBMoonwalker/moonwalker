@@ -2,6 +2,52 @@
 
 All notable changes to Moonwalker are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- **Bulk cleanup can no longer delete records you never confirmed.** The
+  unsellable-trades table keeps its last good rows when a live-feed frame
+  arrives corrupted, and "Resolve all" is now disabled while those rows are
+  unconfirmed — the server deletes every unsellable record at execution
+  time, so the confirmation now only opens against a freshly certified
+  feed, and re-checks freshness at the moment you confirm. A single-row
+  resolve no longer makes stale rows look current, and the tab badge and
+  table stay consistent right after it.
+- **A glitchy feed no longer blanks your trade tables.** Open, closed and
+  unsellable tables keep their last good rows on invalid websocket frames
+  instead of wiping to empty, with the staleness made visible rather than
+  passed off as current.
+- **Closed-trades pagination rejects bad pages cleanly.** Requesting a
+  non-integer or negative page number returns a clear 400 error instead of
+  a 500, and the error body matches the API's established shape.
+- **Custody release notifications tell the truth.** When an outstanding
+  reconciliation marker still holds coins off-exchange, a returned or
+  cleared custody cycle now says the sell gate stays blocked instead of
+  claiming the position was released — and the notification's
+  off-exchange figure matches the message.
+- **Statistics update immediately after trades close or are deleted.** The
+  analytics overview no longer lags up to a minute behind committed
+  closes and deletes.
+- **Cleaner startup logs before the exchange is configured.** The
+  watcher defers quietly at warning level instead of flooding logs with
+  tracebacks during the pre-configuration startup race.
+
+### Changed
+
+- **Faster repeat visits after a deploy.** The Vue and Pinia runtime now
+  ships as its own stable vendor chunk, so app-only changes no longer
+  invalidate the cached runtime download.
+- **Clearer dependency-audit errors.** The audit script now distinguishes
+  "interpreter not found or not executable" (including bare command names
+  resolved through PATH) from "environment is missing the dev tools", so
+  the suggested remedy matches the actual failure.
+
+### Removed
+
+- **Dead weight gone:** unreferenced legacy logo assets were removed from
+  the frontend bundle.
+
 ## [6.5.2.0] - 2026-12-08
 
 ### Changed
