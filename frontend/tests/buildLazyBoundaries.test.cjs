@@ -50,6 +50,35 @@ test('production startup keeps charts behind lazy route boundaries', async () =>
                         chunk.facadeModuleId?.endsWith(`/views/${view}.vue`),
                     ), `${view} lost its lazy entry`)
                 }
+                // Stable vendor chunk (2026-12-09 benchmark-findings D5):
+                // the vue/@vue/pinia runtime must land in one dedicated
+                // chunk so deploys that don't touch it keep returning-visitor
+                // cache hits.
+                //
+                // Value: protects=the manualChunks vendor split in
+                // vite.config.mts; fails_when=the split is removed or its
+                // regex stops matching (vue/pinia fall back into the entry
+                // and shared chunks, so every deploy re-downloads the
+                // runtime); why_new=no other assertion here pins the vendor
+                // chunk itself - the 250 KB budget only catches naive-ui
+                // being vendored, and the lazy-entry assertions only catch
+                // route boundaries moving; seam=none; no_claim=build output
+                // only - network-level cache behavior is the benchmark's.
+                const vendor = chunks.find((chunk) =>
+                    /(?:^|\/)vendor-[^/]+\.js$/.test(chunk.fileName),
+                )
+                assert.ok(vendor, 'the stable vendor chunk (vue/@vue/pinia) is missing')
+                const vendorModules = Object.keys(vendor.modules)
+                assert.ok(
+                    vendorModules.some((id) =>
+                        /\/node_modules\/(?:@vue|vue|pinia)\//.test(id),
+                    ),
+                    'the vendor chunk does not contain the vue/pinia runtime',
+                )
+                assert.ok(
+                    !vendorModules.some((id) => /\/node_modules\/naive-ui\//.test(id)),
+                    'naive-ui must stay on automatic splitting, outside the vendor chunk',
+                )
                 // Self-hosted font subsets (DV-2): every woff2 must ship as a
                 // separate asset so unicode-range can gate it at the network
                 // level; inlining it as a data URI would defeat the gating.

@@ -589,3 +589,51 @@ async def test_watch_symbol_with_reconnect_still_errors_on_generic_runtime_error
     assert len(errors) == 1
     assert "unexpected error" in errors[0][1]
     assert errors[0][2] is True
+
+
+# Value: protects=the real watch_symbol raises ExchangeNotConfiguredError
+# when no exchange is configured (the ISSUE-003 quiet-deferral contract);
+# fails_when=the raise site reverts to a plain RuntimeError, which the
+# reconnect loop's broad catch swallows at error level with a traceback;
+# why_new=the two deferral tests above stub watch_symbol and cannot catch a
+# reverted raise site; seam=none; no_claim=real-exchange startup timing
+# (exchange is None here and the loop backoff is stubbed).
+@pytest.mark.asyncio
+async def test_watch_symbol_unconfigured_exchange_defers_from_the_real_raise_site(
+    monkeypatch,
+) -> None:
+    """The real watch_symbol raises the typed pre-configuration error.
+
+    The deferral tests above stub watch_symbol; this pins the other half of
+    the ISSUE-003 fix: with no exchange configured, the real watch_symbol
+    must raise ExchangeNotConfiguredError, not a plain RuntimeError. A plain
+    RuntimeError falls into the reconnect loop's broad catch and floods the
+    log with error-level tracebacks on every startup poll until the
+    configuration lands.
+    """
+    watcher = Watcher()
+    assert watcher.exchange is None
+    warnings: list[tuple[str, tuple[object, ...], bool]] = []
+    errors: list[tuple[str, tuple[object, ...], bool]] = []
+
+    def fake_warning(message: str, *args: object, exc_info: bool = False) -> None:
+        warnings.append((message, args, bool(exc_info)))
+
+    def fake_error(message: str, *args: object, exc_info: bool = False) -> None:
+        errors.append((message, args, bool(exc_info)))
+
+    async def fake_sleep(delay: int) -> None:
+        # One deferred attempt is enough: stop the reconnect loop.
+        watcher.status = False
+
+    monkeypatch.setattr(watcher_module.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(watcher_module.logging, "warning", fake_warning)
+    monkeypatch.setattr(watcher_module.logging, "error", fake_error)
+
+    await watcher.watch_symbol_with_reconnect("BTC/USDC")
+
+    assert errors == []
+    assert any(
+        "exchange not configured yet" in args and not exc_info
+        for _message, args, exc_info in warnings
+    )
