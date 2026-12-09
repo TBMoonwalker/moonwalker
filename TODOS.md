@@ -93,27 +93,6 @@ confirmed it: the full frontend CI passed unmodified, and the typescript
 
 **Priority:** P3
 
-### Keep last good rows in useTradeTableFeed on invalid WS payloads
-
-**Status:** Deferred 2026-11-18 from the QA run of the open trades resize
-defect (same report). Data-side insurance, not the root cause of that defect
-(which was breakpoint re-rendering, fixed in `useViewport.ts`).
-
-**What:** In `frontend/src/composables/useTradeTableFeed.ts`, a non-array WS
-payload currently resets `rows` to `[]`, which surfaces as an empty table with
-the "No open trades"/waiting text even though the last good push is still in
-memory. Keep the last normalized rows on non-array payloads (optionally
-surfacing staleness through the existing `fresh`/`generation` mechanism)
-instead of clearing, so a one-off bad frame degrades to a stale table rather
-than an empty one.
-
-**Why:** The backend never broadcasts non-arrays and App.vue already refuses
-to certify freshness for invalid payloads, so this is a double-safety against
-any future feed hiccup (or a client-side parse edge) rather than a fix for a
-known producer bug.
-
-**Priority:** P3
-
 ### Split stable vendor code into its own chunk (manualChunks)
 
 **Status:** Deferred 2026-11-24 from the benchmark-findings plan-eng-review
@@ -178,11 +157,16 @@ performance-fix wave (task T1 of that review).
 
 **Priority:** P3
 
-### QA 2026-12-09 follow-ups: sort_key semantics, watcher startup log, redeploy verify
+### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify
 
 **Status:** Recorded from the 2026-12-09 `/qa` run against
 `http://192.168.6.5:8160` (report:
 `.gstack/tmp/qa-reports/run-20261209T080300Z/qa-report-192.168.6.5-8160-2026-12-09.md`).
+Item 3 (watcher startup log) was completed the same day: the pre-configuration
+race now raises `service/watcher.py::ExchangeNotConfiguredError` and the
+reconnect loop defers it at warning level without a traceback
+(`backend/tests/test_watcher_runtime.py::test_watch_symbol_with_reconnect_defers_unconfigured_exchange_quietly`
+plus a guard test that generic RuntimeErrors still log error+exc_info).
 
 **What:**
 1. ISSUE-001 (fixed in repo, verify on redeploy): `GET /trades/closed/{page}`
@@ -196,20 +180,30 @@ performance-fix wave (task T1 of that review).
    `/trades/closed/{page}` are silently ignored with default ordering. Decide
    reject-with-400 vs documented-fallback semantics, then add a controller
    test.
-3. ISSUE-003 (deferred): the pre-configuration startup race logs
-   `RuntimeError: No exchange has been configured yet` as a raw traceback plus
-   an ERROR line (seen once at 2026-12-09 06:30:48 on the dry-run host,
-   `service/watcher.py:1019→1086`). Consider a warning-level, parameterized
-   log line so operational logs stay signal-dense (AGENTS.md logging rules).
+3. ISSUE-003 (completed 2026-12-09): the pre-configuration startup race used
+   to log `RuntimeError: No exchange has been configured yet` as a raw
+   traceback plus an ERROR line (seen once at 2026-12-09 06:30:48 on the
+   dry-run host); it now defers quietly at warning level, keeping operational
+   logs signal-dense (AGENTS.md logging rules). See Status above.
 
 **Why:** The 500 was user-reachable only via crafted API calls (the UI always
-sends integers), the sort_key silence is an API-contract ambiguity rather than
-a crash, and the traceback is one-off noise; all three are below the fix bar
-for the QA run but worth durable tracking.
+sends integers) and the sort_key silence is an API-contract ambiguity rather
+than a crash; both remain below the fix bar for the QA run but worth durable
+tracking until the redeploy verify and the semantics ruling land.
 
 **Priority:** P3
 
 ## Completed
+
+### Keep last good rows in useTradeTableFeed on invalid WS payloads
+
+**Status:** Completed 2026-12-09. `frontend/src/composables/useTradeTableFeed.ts`
+now keeps the last normalized rows when a WS frame is unparseable or
+non-array (degrades to a stale table instead of an empty one); good array
+frames still replace rows. Regression:
+`frontend/tests-vitest/trade-table-feed.test.ts` (3 cases: starts empty,
+keeps last good rows on unparseable + non-array frames, replaces on good
+frames). Frontend type-check and CI green.
 
 ### Rule the custody reconciliation-marker re-base semantics
 
