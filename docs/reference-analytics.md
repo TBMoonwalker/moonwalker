@@ -19,9 +19,11 @@ For the dashboard streams inventory and log locations see
 `GET /analytics/overview?mode=dynamic_dca|unknown` (no mode = all attributed
 and unattributed rows). Unsupported mode values raise a validation error.
 Results are cached per `(instance, mode)` for **60 seconds**
-(`ANALYTICS_CACHE_TTL_SECONDS`), so a freshly closed trade may be up to 60 s
-behind until expiry or an explicit cache clear. The lookback window is
-**2 years** (`ANALYTICS_LOOKBACK_YEARS = 2`).
+(`ANALYTICS_CACHE_TTL_SECONDS`). A committed close, a closed-trade deletion,
+or a backup/restore replacement explicitly clears the cache, so those changes
+appear immediately; any other cached response can otherwise lag up to 60 s
+until expiry or an explicit `get_overview.cache_clear()`. The lookback window
+is **2 years** (`ANALYTICS_LOOKBACK_YEARS = 2`).
 
 ### Exclusion and attribution rules
 

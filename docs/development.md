@@ -60,9 +60,13 @@ own placeholder background; `.chart-wrap` remains available to dashboard layout
 overrides.
 
 Frontend builds use Vite's automatic chunk splitting to preserve the router's
-lazy view boundaries. Package-wide manual groups can pull chart and form code
-into startup through shared dependencies. The production-build regression test
-checks that startup contains no chart modules and stays below 250 KB gzip.
+lazy view boundaries, plus one deliberate manual group: a stable `vendor`
+chunk for the Vue runtime and Pinia, which dominate the startup bundle and
+rarely change between deploys. Package-wide manual groups can pull chart and
+form code into startup through shared dependencies, so naive-ui and the charts
+stay on automatic splitting. The production-build regression test checks that
+startup contains no chart modules, stays below 250 KB gzip, and keeps the
+vendor chunk boundary stable (vue/@vue/pinia in, naive-ui out).
 
 ## Where documentation belongs
 

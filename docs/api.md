@@ -549,6 +549,9 @@ shape remains the same as the ordinary stream.
 | `POST` | `/trades/mission/pause/{symbol}` | Pause automation for one open mission. |
 | `POST` | `/trades/mission/resume/{symbol}` | Resume automation for one open mission. |
 
+`/trades/closed/{page}` validates the page segment: a non-integer or negative
+page returns HTTP 400 rather than a server error.
+
 The executions response retains its native `result` array and additionally returns
 `declared_purchases` and `declaration_status` (`none`, `available`, or `unavailable`).
 Accumulation CSV purchases include exact decimal strings for price, net amount,
@@ -605,7 +608,10 @@ closed records are attributed to accumulation when matching deal, activation and
 order evidence is available, and to classic DCA when their mode is provable (the
 closure predates accumulation on that database, or the database never ran
 accumulation); other records remain unclassified. The response is cached per
-mode for 60 seconds, so it can lag a just-closed trade by up to 60 seconds.
+mode for 60 seconds. Any committed change to the closed-trade set — a close, a
+closed-trade deletion, or a backup/restore replacement — clears this cache, so
+the overview reflects those events immediately; a cached response can
+otherwise lag by up to 60 seconds.
 
 ## Market Data
 

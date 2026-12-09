@@ -511,7 +511,10 @@ Important behavior:
 - the UI shows them in a dedicated `Unsellable` tab
 
 Use the `Resolve` action after you have manually cleaned up the remainder on the
-exchange side and want to remove it from the archive.
+exchange side and want to remove it from the archive. The `Resolve all` bulk
+action additionally requires a fresh live-feed frame: while the unsellable
+stream is stale or disconnected it is refused, so the confirmed count cannot
+understate what the server deletes at execution time.
 
 ## Sell Protection
 

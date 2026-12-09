@@ -69,7 +69,7 @@ removed `#accumulation-controls` deep link instead of 404-ing it.
 | `profit.ts` | setup | Per-period profit history; 5-minute in-memory TTL **plus** a `mw_profit_history` web-storage warm cache (stale-while-revalidate), deduped in-flight loads. |
 | `trades.ts` | options | Row normalizers for open/closed/unsellable rows: decimal-digit detection, precision-aware formatting, unverified manual-stop nulling, accumulation dust. |
 | `upnl.ts` | setup | 12-month timeline with abortable forced loads, a generation counter, `mw_upnl_overall_timeline` persistent SWR cache, and `historyVerified` gating. |
-| `websocket.ts` | **factory** | `useWebSocketDataStore(wsId)` — not a singleton: each stream (trades open/closed/unsellable, statistics) gets its own state instance (raw/parsed data, status, reconnect count, freshness, generation). Parsing failures degrade to `data=null` rather than breaking the view. |
+| `websocket.ts` | **factory** | `useWebSocketDataStore(wsId)` — not a singleton: each stream (trades open/closed/unsellable, statistics) gets its own state instance (raw/parsed data, status, reconnect count, freshness, generation, and the `dataGeneration` stamp of the last certified server frame). Unparseable payloads degrade to `data=null` rather than breaking the view; `setLocalData` applies client-side post-action projections without certifying the feed. |
 
 ### Helpers
 
@@ -86,6 +86,11 @@ the cheapest unit-test surface in the repo and carry most of the Vitest suite.
   all subscribers; clients do not poll. `?recovery=true` subscribers get an
   uncached fresh producer that only emits post-admission results, so a stale
   cached snapshot can never overwrite refreshed data.
+- **Bad frames degrade, they do not wipe.** A non-array or unparseable
+  trade-stream frame keeps the last good table rows and marks the feed stale
+  (the store `generation` runs ahead of `dataGeneration`); server-wide bulk
+  actions such as resolve-all unsellable stay gated until a certified server
+  frame re-certifies the feed.
 - **Stale-while-revalidate caches.** The two persistent caches
   (`mw_profit_history`, `mw_upnl_overall_timeline`) serve the last known good
   payload instantly and refresh in the background; the server-side timeline
