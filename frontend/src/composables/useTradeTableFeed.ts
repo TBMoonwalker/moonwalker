@@ -32,7 +32,11 @@ export function useTradeTableFeed<T>(
     websocketState.data,
     (nextData) => {
       if (!Array.isArray(nextData)) {
-        rows.value = []
+        // A one-off bad frame degrades to a stale table instead of wiping
+        // the last good rows: the backend never broadcasts non-arrays and
+        // the store already refuses to certify freshness for invalid
+        // payloads, so staleness stays visible through `fresh`/`generation`
+        // without emptying an otherwise healthy table.
         return
       }
       rows.value = normalizeRows(nextData as unknown[])
