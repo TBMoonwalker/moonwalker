@@ -93,36 +93,99 @@ confirmed it: the full frontend CI passed unmodified, and the typescript
 
 **Priority:** P3
 
-### Split stable vendor code into its own chunk (manualChunks)
+### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify
 
-**Status:** Deferred 2026-11-24 from the benchmark-findings plan-eng-review
-(`main @ 630c693`; decision D5 — owner chose to defer rather than build it
-in the performance-fix wave).
+**Status:** Recorded from the 2026-12-09 `/qa` run against
+`http://192.168.6.5:8160` (report:
+`.gstack/tmp/qa-reports/run-20261209T080300Z/qa-report-192.168.6.5-8160-2026-12-09.md`).
+Item 3 (watcher startup log) was completed the same day: the pre-configuration
+race now raises `service/watcher.py::ExchangeNotConfiguredError` and the
+reconnect loop defers it at warning level without a traceback
+(`backend/tests/test_watcher_runtime.py::test_watch_symbol_with_reconnect_defers_unconfigured_exchange_quietly`
+plus a guard test that generic RuntimeErrors still log error+exc_info).
 
-**What:** Add `build.rollupOptions.output.manualChunks` to
-`frontend/vite.config.mts` so the stable vendor libraries (vue, naive-ui)
-land in their own chunk(s), separated from app code, so post-deploy
-returning visitors re-fetch only the app-code chunk.
+**What:**
+1. ISSUE-001 (fixed in repo, verify on redeploy): `GET /trades/closed/{page}`
+   now rejects non-integer pages with 400 instead of 500
+   (`backend/controller/trades.py`, regression test
+   `backend/tests/test_trades_pagination_validation.py`). The deployed dry-run
+   instance at 192.168.6.5:8160 still runs pre-fix code; re-run
+   `curl http://192.168.6.5:8160/trades/closed/not-a-number` after the next
+   deploy and expect 400.
+2. ISSUE-002 (deferred): unknown `sort_key`/`sort_dir` query values on
+   `/trades/closed/{page}` are silently ignored with default ordering. Decide
+   reject-with-400 vs documented-fallback semantics, then add a controller
+   test.
+3. ISSUE-003 (completed 2026-12-09): the pre-configuration startup race used
+   to log `RuntimeError: No exchange has been configured yet` as a raw
+   traceback plus an ERROR line (seen once at 2026-12-09 06:30:48 on the
+   dry-run host); it now defers quietly at warning level, keeping operational
+   logs signal-dense (AGENTS.md logging rules). See Status above.
 
-**Why:** There is no `manualChunks` today, and the 2026-11-24 benchmark
-measured 574KB of JS visited on `/` (≈407KB in the initial parse chain —
-already inside the 500KB budget, so no first-visit violation); returning
-visitors re-fetch ≈300–400KB of mixed vendor+app chunks after every deploy.
-The split is a deploy cache-rotation win for repeat visits, not a
-first-visit byte reduction.
-
-**Context:** ECharts (≈167KB) is already outside the initial chain
-(`defineAsyncComponent`, `frontend/src/views/TradesView.vue:22`); the
-remaining lever is the vendor/app split. Start at
-`build.rollupOptions.output.manualChunks` in `frontend/vite.config.mts`
-(currently only `chunkSizeWarningLimit: 600`). Proof requirement before
-keeping the change: re-run `/benchmark http://192.168.6.5:8160` and compare
-against `.gstack/benchmark-reports/baselines/baseline.json` (compare
-`range_ms` ranges, not point values — warm-machine runs vary ~2x).
-
-**Effort:** S
+**Why:** The 500 was user-reachable only via crafted API calls (the UI always
+sends integers) and the sort_key silence is an API-contract ambiguity rather
+than a crash; both remain below the fix bar for the QA run but worth durable
+tracking until the redeploy verify and the semantics ruling land.
 
 **Priority:** P3
+
+## Completed
+
+### Split stable vendor code into its own chunk (manualChunks)
+
+**Status:** Completed 2026-12-09 with a measured scope change. `frontend/vite.config.mts`
+adds `build.rollupOptions.output.manualChunks` for the stable, startup-required Vue runtime
+and Pinia (`vue`, `@vue/*`, `pinia` -> `vendor` chunk, 92.8 kB raw / 35.9 kB gzip). Startup
+JS gzip 178.0 -> 157.5 kB (-11.5%), cold `/` JS transfer 594.1 -> 539.7 kB (-9.2%), requests
+45 -> 53 (below the +30% warning), warm timings equal within loopback noise;
+`buildLazyBoundaries.test.cjs` green (250 KB gzip startup budget). naive-ui and charts stay on
+automatic splitting on purpose: a whole-naive-ui static vendor chunk pulled lazy-view-only
+components into startup and broke the budget (measured 319.7 kB). Local A/B report:
+`.gstack/benchmark-reports/20261209T094448Z-benchmark.md`. Remaining field check: re-run
+`/benchmark http://192.168.6.5:8160` against the stored baseline after the next deploy to
+confirm the repeat-visit cache-rotation win in the field (tracked with the redeploy verify
+item).
+
+### Invalidate the analytics overview cache when a trade closes
+
+**Status:** Completed 2026-12-09. `backend/service/order_persistence.py` adds
+`invalidate_analytics_overview_cache()` (mirrors the statistics read-cache precedent) and
+calls it right after the persistence transaction commits in both ClosedTrades seams
+(`persist_closed_trade`, `persist_unsellable_remainder`), so a committed close no longer
+lags the statistics page for the 60s TTL. Regressions:
+`backend/tests/test_order_persistence.py` —
+`test_closed_trade_seams_invalidate_analytics_cache` (both seams invoke the invalidation) and
+`test_committed_close_recomputes_analytics_overview_immediately` (warm cache recomputes after
+a close). Full CI green.
+
+### Keep last good rows in useTradeTableFeed on invalid WS payloads
+
+**Status:** Completed 2026-12-09. `frontend/src/composables/useTradeTableFeed.ts`
+now keeps the last normalized rows when a WS frame is unparseable or
+non-array (degrades to a stale table instead of an empty one); good array
+frames still replace rows. Regression:
+`frontend/tests-vitest/trade-table-feed.test.ts` (3 cases: starts empty,
+keeps last good rows on unparseable + non-array frames, replaces on good
+frames). Frontend type-check and CI green.
+
+### Rule the custody reconciliation-marker re-base semantics
+
+**Status:** Ruled 2026-12-09 (option b, delegated by the operator) and
+implemented. The reconciliation marker stays authoritative until an
+explicit re-reconcile, and the release notifications
+(`returned`/`cleared` custody flips) are now state-dependent on the
+post-fold persisted total: while it exceeds the dust tolerance the
+message says the sell "stays blocked (outstanding reconciliation marker;
+re-reconcile to release)" instead of "unblocked", so the notification
+never contradicts the database. Implementation:
+`backend/service/accumulation/custody.py` (`_notify_event` takes the
+persisted total; call site passes `folded.total`); regression:
+`backend/tests/test_accumulation_custody.py::test_release_flip_stays_truthful_while_a_marker_holds_the_latch`
+(red pre-fix, green post-fix; full custody file 144 passed). Ruling draft
+and decision record:
+`~/.gstack/projects/TBMoonwalker-moonwalker/custody-reconciliation-marker-ruling-20261209.md`.
+Option (a) (retire the marker with the matching return) remains an
+optional later self-healing upgrade; not built now.
 
 ### Remove the unreferenced legacy logo assets
 

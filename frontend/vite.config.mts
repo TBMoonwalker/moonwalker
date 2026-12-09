@@ -39,6 +39,30 @@ export default defineConfig({
       return filePath.endsWith('.woff2') ? false : content.length < 4096
     },
     // Automatic splitting keeps route-only dependencies out of startup.
+    rollupOptions: {
+      output: {
+        // Stable vendor chunk (2026-12-09 benchmark-findings D5): the Vue
+        // runtime and Pinia dominate the startup bundle and rarely change
+        // between deploys, so splitting them out lets returning visitors
+        // re-fetch only the app-code chunk after a deploy. naive-ui and the
+        // charts stay on Vite's automatic splitting on purpose: a whole
+        // naive-ui chunk pulled lazy-view-only components into the startup
+        // chain and broke the 250 KB gzip budget measured by
+        // buildLazyBoundaries.test.cjs (319.7 KB), so its per-component
+        // tree-shaking across lazy boundaries is worth more than a stable
+        // hash. Route-only dependencies stay behind the lazy view
+        // boundaries asserted by the same test.
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) {
+            return undefined
+          }
+          if (/[\\/]node_modules[\\/](?:@vue|vue|pinia)[\\/]/.test(id)) {
+            return 'vendor'
+          }
+          return undefined
+        },
+      },
+    },
   },
   resolve: {
     alias: {
