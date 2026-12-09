@@ -1,4 +1,4 @@
-export type PlacementRecoveryIntentState = 'quarantined' | 'restored_quarantined'
+type PlacementRecoveryIntentState = 'quarantined' | 'restored_quarantined'
 
 export interface PlacementRecoveryIntent {
   operation_id: string

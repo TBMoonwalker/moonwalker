@@ -291,3 +291,27 @@ def test_node_runtime_validation_preserves_supported_path_and_rejects_others(
             str(tmp_path / "node"),
             str(tmp_path / "npm"),
         ]
+
+
+def test_startup_script_rejects_symlinked_build_output_before_staging() -> None:
+    """Symlinked build outputs must abort startup before build and staging."""
+    script = RUN_SCRIPT.read_text()
+
+    prebuild_guard = "if [ -L frontend/dist ]; then"
+    build_step = "npm ci --ignore-scripts"
+    guard = (
+        "if [ -L frontend/dist ] || [ -L frontend/dist/assets ] || "
+        "[ -L frontend/dist/index.html ]; then"
+    )
+    refuse = "Refusing to stage external content"
+    cleanup_step = "rm -rf backend/static/* backend/templates/*"
+    copy_step = "cp -R frontend/dist/assets backend/static/"
+
+    assert prebuild_guard in script
+    assert script.index(prebuild_guard) < script.index(build_step)
+    assert guard in script
+    assert refuse in script
+    assert script.index(guard) < script.index(cleanup_step)
+    assert script.index(cleanup_step) < script.index(copy_step)
+    guard_block = script[script.index(guard) : script.index(cleanup_step)]
+    assert "exit 1" in guard_block

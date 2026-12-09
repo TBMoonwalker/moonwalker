@@ -147,8 +147,14 @@ start_services() {
     check_frontend_runtime
     bootstrap_python="$(find_python_runtime .python-version)" || return 1
 
+    if [ -L frontend/dist ]; then
+        echo "❌ frontend/dist is a symlink. Aborting startup."
+        echo "   Refusing to build into an external directory (Vite would empty its target)."
+        exit 1
+    fi
+
     echo "📦 Installing frontend deps & building Vue..."
-    cd frontend
+    cd ./frontend
     npm ci --ignore-scripts
     # Startup path should prioritize successful asset build over type-checking.
     # Type checks are still available via `npm run build`/CI.
@@ -161,9 +167,15 @@ start_services() {
         exit 1
     fi
 
+    if [ -L frontend/dist ] || [ -L frontend/dist/assets ] || [ -L frontend/dist/index.html ]; then
+        echo "❌ Symlinked build output under frontend/dist. Aborting startup."
+        echo "   Refusing to stage external content into backend/static + backend/templates."
+        exit 1
+    fi
+
     echo "📂 Copying assets into backend..."
     rm -rf backend/static/* backend/templates/*
-    cp -r frontend/dist/assets backend/static/
+    cp -R frontend/dist/assets backend/static/
     cp frontend/dist/index.html backend/templates/
 
     if [ ! -f backend/templates/index.html ] || [ ! -d backend/static/assets ]; then
@@ -223,7 +235,7 @@ start_services() {
     configure_runtime_memory_env
 
     echo "🚀 Starting Litestar..."
-    cd backend
+    cd ./backend
     if [ "$trace" = "true" ]; then
         MOONWALKER_LOG_LEVEL=TRACE MOONWALKER_PORT="$port" ../.venv/bin/python app.py > ../run.log 2>&1 &
     elif [ "$debug" = "true" ]; then

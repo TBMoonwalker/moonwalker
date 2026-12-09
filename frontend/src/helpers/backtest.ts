@@ -124,7 +124,7 @@ interface BacktestStats {
 export interface AccumulationBacktestFill {
     signal_close_ms: number; execution_open_ms: number; quantity: string; spent: string; fee: string; execution_price: string
 }
-export interface AccumulationBacktestReport {
+interface AccumulationBacktestReport {
     funding: string; strategy_version_id: number; gap_count: number; trades_truncated: boolean; caveats: string[]
     accumulation_trades: AccumulationBacktestFill[]
     results: Array<{ strategy: string; contributed_quote: string; units: string; spent_quote_including_fees: string; fees_quote: string; cash_quote: string; ending_value_quote: string; maximum_drawdown_fraction: string; buy_count: number }>
