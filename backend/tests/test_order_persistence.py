@@ -1,10 +1,16 @@
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 import service.order_persistence as persistence_module
-from service.persistence_records import TradePersistenceRecord
+from service.persistence_records import (
+    ClosedTradePersistenceRecord,
+    TradePersistenceRecord,
+    UnsellableTradePersistenceRecord,
+)
 from service.placement_intents import PlacementIntentState
 from tortoise import Tortoise
 from tortoise.exceptions import IntegrityError
@@ -617,3 +623,228 @@ async def test_persist_manual_buy_add_requires_matching_open_trade(
             _trade_record(),
             {"amount": 1.5},
         )
+
+
+@pytest.mark.asyncio
+async def test_closed_trade_seams_invalidate_analytics_cache(
+    tmp_path, monkeypatch
+) -> None:
+    """Both ClosedTrades persistence seams drop the analytics TTL cache.
+
+    A committed close must not lag the statistics page for the full 60s TTL
+    (TODOS: invalidate the analytics overview cache when a trade closes).
+    """
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'analytics-invalidate.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        spy = AsyncMock()
+        monkeypatch.setattr(
+            persistence_module, "invalidate_analytics_overview_cache", spy
+        )
+        monkeypatch.setattr(
+            persistence_module,
+            "archive_replay_candles_for_deal",
+            AsyncMock(return_value=0),
+        )
+        monkeypatch.setattr(
+            persistence_module,
+            "has_prediction_for_deal",
+            AsyncMock(return_value=False),
+        )
+
+        await model.Trades.create(
+            timestamp="1778000000000",
+            ordersize=10.0,
+            fee=0.0,
+            precision=8,
+            amount=1.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="BTC/USDC",
+            orderid="buy-close-seam",
+            bot="invalidate_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-close-seam",
+        )
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal-close-seam",
+            amount=1.0,
+            cost=10.0,
+            execution_history_complete=True,
+        )
+        closed_record = cast(
+            ClosedTradePersistenceRecord,
+            {
+                "symbol": "BTC/USDC",
+                "amount": 1.0,
+                "cost": 10.0,
+                "profit": 1.0,
+                "profit_percent": 10.0,
+                "open_date": "2026-12-09T00:00:00+00:00",
+                "close_date": "2026-12-09T01:00:00+00:00",
+                "so_count": 1,
+                "sell_executions": [],
+            },
+        )
+        await persistence_module.persist_closed_trade("BTC/USDC", closed_record)
+        assert spy.await_count == 1
+
+        # Second seam: the unsellable remainder also commits a closed trade.
+        await model.Trades.create(
+            timestamp="1778000000000",
+            ordersize=10.0,
+            fee=0.0,
+            precision=8,
+            amount=1.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="BTC/USDC",
+            orderid="buy-close-seam-2",
+            bot="invalidate_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-close-seam-2",
+        )
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal-close-seam-2",
+            amount=1.0,
+            cost=10.0,
+            execution_history_complete=True,
+        )
+        await model.PlacementIntent.create(
+            operation_id="int-close-seam-2",
+            client_order_id="mw-close-seam-2",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state=PlacementIntentState.FILLED.value,
+        )
+        unsellable_record = cast(
+            UnsellableTradePersistenceRecord,
+            {"symbol": "BTC/USDC", "amount": 0.1, "cost": 1.0},
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "BTC/USDC",
+            unsellable_record,
+            partial_amount=0.9,
+            partial_proceeds=9.9,
+            closed_trade_payload={
+                "symbol": "BTC/USDC",
+                "amount": 0.9,
+                "cost": 9.0,
+                "profit": 0.9,
+            },
+            placement_operation_id="int-close-seam-2",
+        )
+        assert spy.await_count == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_committed_close_recomputes_analytics_overview_immediately(
+    tmp_path,
+) -> None:
+    """A warm analytics cache is invalidated by a committed close.
+
+    Without the seam invalidation the cached overview would keep serving the
+    pre-close view for the full TTL; with it the next fetch recomputes and
+    sees the just-closed trade.
+    """
+    from datetime import UTC, datetime
+
+    import model
+    from service.analytics import Analytics
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'analytics-recompute.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        analytics = Analytics()
+        warm = await analytics.get_overview()
+        assert warm["summary"]["total_trades"] == 0
+
+        now = datetime.now(UTC)
+        await model.Trades.create(
+            timestamp="1778000000000",
+            ordersize=10.0,
+            fee=0.0,
+            precision=8,
+            amount=1.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="LINK/USDC",
+            orderid="buy-analytics-recompute",
+            bot="invalidate_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-analytics-recompute",
+        )
+        await model.OpenTrades.create(
+            symbol="LINK/USDC",
+            deal_id="deal-analytics-recompute",
+            amount=1.0,
+            cost=10.0,
+            execution_history_complete=True,
+        )
+        await model.PlacementIntent.create(
+            operation_id="int-analytics-recompute",
+            client_order_id="mw-analytics-recompute",
+            exchange_name="binance",
+            symbol="LINK/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state=PlacementIntentState.FILLED.value,
+        )
+        unsellable_record = cast(
+            UnsellableTradePersistenceRecord,
+            {"symbol": "LINK/USDC", "amount": 0.1, "cost": 1.0},
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "LINK/USDC",
+            unsellable_record,
+            partial_amount=0.9,
+            partial_proceeds=9.9,
+            closed_trade_payload={
+                "symbol": "LINK/USDC",
+                "amount": 0.9,
+                "cost": 9.0,
+                "profit": 0.9,
+                "open_date": (now - timedelta(hours=1)).isoformat(),
+                "close_date": now.isoformat(),
+            },
+            placement_operation_id="int-analytics-recompute",
+        )
+
+        fresh = await analytics.get_overview()
+        assert fresh["summary"]["total_trades"] == 1
+    finally:
+        await Tortoise.close_connections()

@@ -18,6 +18,7 @@ from service.ai_trust import (
     schedule_entry_observation,
     schedule_outcome_attribution,
 )
+from service.analytics import Analytics
 from service.database import run_sqlite_write_with_retry
 from service.dca.recovery_sizing import (
     LEGACY_SIZING_MODE,
@@ -492,6 +493,19 @@ async def persist_buy_trade(
         )
 
 
+async def invalidate_analytics_overview_cache() -> None:
+    """Drop the /analytics/overview TTL cache after a trade reached ClosedTrades.
+
+    The 60s TTL is an accepted staleness window, but a committed close should
+    not lag the statistics page by up to a minute when freshness is cheap.
+    Mirrors the statistics read-cache invalidation precedent: callers invoke
+    this right after the persistence transaction commits.
+    """
+    cache_clear = getattr(Analytics.get_overview, "cache_clear", None)
+    if cache_clear is not None:
+        await cache_clear()
+
+
 async def persist_closed_trade(
     symbol: str,
     payload: ClosedTradePersistenceRecord,
@@ -601,6 +615,7 @@ async def persist_closed_trade(
     await run_sqlite_write_with_retry(
         _persist_sell, f"persisting sell order for {symbol}"
     )
+    await invalidate_analytics_overview_cache()
     await _repair_replay_archive_after_commit(
         closed_deal_id,
         symbol,
@@ -1134,3 +1149,4 @@ async def persist_unsellable_remainder(
         _persist_unsellable_remainder,
         f"persisting unsellable remainder for {symbol}",
     )
+    await invalidate_analytics_overview_cache()
