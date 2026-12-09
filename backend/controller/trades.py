@@ -176,6 +176,11 @@ async def closed_trades_pagination(
         return json_response({"result": "", "error": "page must be an integer"}, 400)
     if page_number < 0:
         return json_response({"result": "", "error": "page must be non-negative"}, 400)
+    # QA 2026-12-09 ISSUE-002 ruling: unknown sort parameters are rejected
+    # at the boundary instead of silently falling back to default ordering.
+    sort_error = trades.closed_trade_sort_error(sort_key, sort_dir)
+    if sort_error:
+        return json_response({"result": "", "error": sort_error}, 400)
     response = await trades.get_closed_trades(
         page_number,
         sort_key=sort_key,

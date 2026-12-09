@@ -93,44 +93,6 @@ confirmed it: the full frontend CI passed unmodified, and the typescript
 
 **Priority:** P3
 
-### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify
-
-**Status:** Recorded from the 2026-12-09 `/qa` run against
-`http://192.168.6.5:8160` (report:
-`.gstack/tmp/qa-reports/run-20261209T080300Z/qa-report-192.168.6.5-8160-2026-12-09.md`).
-Item 3 (watcher startup log) was completed the same day: the pre-configuration
-race now raises `service/watcher.py::ExchangeNotConfiguredError` and the
-reconnect loop defers it at warning level without a traceback
-(`backend/tests/test_watcher_runtime.py::test_watch_symbol_with_reconnect_defers_unconfigured_exchange_quietly`
-plus a guard test that generic RuntimeErrors still log error+exc_info).
-
-**What:**
-1. ISSUE-001 (verified on redeploy 2026-12-09): `GET /trades/closed/{page}`
-   now rejects non-integer pages with 400 instead of 500
-   (`backend/controller/trades.py`, regression test
-   `backend/tests/test_trades_pagination_validation.py`). Confirmed live on
-   the dry-run instance at 192.168.6.5:8160 after the 2026-12-09 deploy:
-   `not-a-number` → 400 with the established
-   `{"result": "", "error": ...}` envelope, `-1` → 400
-   "page must be non-negative", and pages 0/1/sorted-2 → 200 with data.
-   Closed.
-2. ISSUE-002 (deferred): unknown `sort_key`/`sort_dir` query values on
-   `/trades/closed/{page}` are silently ignored with default ordering. Decide
-   reject-with-400 vs documented-fallback semantics, then add a controller
-   test.
-3. ISSUE-003 (completed 2026-12-09): the pre-configuration startup race used
-   to log `RuntimeError: No exchange has been configured yet` as a raw
-   traceback plus an ERROR line (seen once at 2026-12-09 06:30:48 on the
-   dry-run host); it now defers quietly at warning level, keeping operational
-   logs signal-dense (AGENTS.md logging rules). See Status above.
-
-**Why:** The 500 was user-reachable only via crafted API calls (the UI always
-sends integers) and the sort_key silence is an API-contract ambiguity rather
-than a crash; both remain below the fix bar for the QA run but worth durable
-tracking until the redeploy verify and the semantics ruling land.
-
-**Priority:** P3
-
 ### Pre-landing review 2026-12-09: noted follow-ups (pass 1)
 
 **Status:** Recorded from the `/gstack-ship` pre-landing review pass 1
@@ -189,6 +151,56 @@ own regression test.
 **Priority:** P3
 
 ## Completed
+
+### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify
+
+**Status:** Completed 2026-12-09. All three items are closed: the pagination
+400 fix was verified live on the redeployed dry-run instance
+(`http://192.168.6.5:8160`: `not-a-number` → 400 with the established
+envelope, `-1` → 400 non-negative, valid pages → 200 with data); the
+sort-parameter ruling landed as reject-with-400 (owner ruling 2026-12-09,
+`Trades.closed_trade_sort_error`, contract tests in
+`backend/tests/test_trades_pagination_validation.py`, documented in
+`docs/api.md`); the watcher startup-log item was completed the same day
+(`service/watcher.py::ExchangeNotConfiguredError` defers at warning level
+without a traceback, pinned by
+`test_watch_symbol_with_reconnect_defers_unconfigured_exchange_quietly`
+plus a generic-RuntimeError guard test).
+
+Recorded from the 2026-12-09 `/qa` run against
+`http://192.168.6.5:8160` (report:
+`.gstack/tmp/qa-reports/run-20261209T080300Z/qa-report-192.168.6.5-8160-2026-12-09.md`).
+
+**What:**
+1. ISSUE-001 (verified on redeploy 2026-12-09): `GET /trades/closed/{page}`
+   now rejects non-integer pages with 400 instead of 500
+   (`backend/controller/trades.py`, regression test
+   `backend/tests/test_trades_pagination_validation.py`). Confirmed live on
+   the dry-run instance at 192.168.6.5:8160 after the 2026-12-09 deploy:
+   `not-a-number` → 400 with the established
+   `{"result": "", "error": ...}` envelope, `-1` → 400
+   "page must be non-negative", and pages 0/1/sorted-2 → 200 with data.
+   Closed.
+2. ISSUE-002 (resolved 2026-12-09, owner ruling reject-with-400): unknown
+   `sort_key`/`sort_dir` query values on `/trades/closed/{page}` now return
+   HTTP 400 with the established `{"result": "", "error": ...}` envelope
+   instead of silently falling back to default ordering. Validation lives in
+   `Trades.closed_trade_sort_error` (single source of truth for the valid
+   keys); blank values mean "no preference". Contract tests:
+   `backend/tests/test_trades_pagination_validation.py`; documented in
+   `docs/api.md`. Closes the last open QA 2026-12-09 follow-up.
+3. ISSUE-003 (completed 2026-12-09): the pre-configuration startup race used
+   to log `RuntimeError: No exchange has been configured yet` as a raw
+   traceback plus an ERROR line (seen once at 2026-12-09 06:30:48 on the
+   dry-run host); it now defers quietly at warning level, keeping operational
+   logs signal-dense (AGENTS.md logging rules). See Status above.
+
+**Why:** The 500 was user-reachable only via crafted API calls (the UI always
+sends integers) and the sort_key silence was an API-contract ambiguity rather
+than a crash; both stayed below the fix bar for the QA run and are now closed
+by the redeploy verify and the semantics ruling.
+
+**Priority:** P3
 
 ### Split stable vendor code into its own chunk (manualChunks)
 

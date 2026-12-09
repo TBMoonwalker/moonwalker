@@ -20,7 +20,9 @@ All notable changes to Moonwalker are documented in this file.
   passed off as current.
 - **Closed-trades pagination rejects bad pages cleanly.** Requesting a
   non-integer or negative page number returns a clear 400 error instead of
-  a 500, and the error body matches the API's established shape.
+  a 500, and the error body matches the API's established shape. Unknown
+  `sort_key`/`sort_dir` values are rejected the same way instead of being
+  silently ignored.
 - **Custody release notifications tell the truth.** When an outstanding
   reconciliation marker still holds coins off-exchange, a returned or
   cleared custody cycle now says the sell gate stays blocked instead of

@@ -550,7 +550,14 @@ shape remains the same as the ordinary stream.
 | `POST` | `/trades/mission/resume/{symbol}` | Resume automation for one open mission. |
 
 `/trades/closed/{page}` validates the page segment: a non-integer or negative
-page returns HTTP 400 rather than a server error.
+page returns HTTP 400 rather than a server error. The optional `sort_key` and
+`sort_dir` query parameters are validated the same way: an unknown `sort_key`
+(valid: `id`, `symbol`, `amount`, `cost`, `profit`, `profit_percent`,
+`so_count`, `open_date`, `close_date`, `close_reason`, case-insensitive) or a
+`sort_dir` other than `asc`/`desc` returns HTTP 400 with
+`{"result": "", "error": ...}` instead of silently falling back to the default
+ordering; blank values mean "no preference" and keep the defaults (`id`,
+`desc`).
 
 The executions response retains its native `result` array and additionally returns
 `declared_purchases` and `declaration_status` (`none`, `available`, or `unavailable`).

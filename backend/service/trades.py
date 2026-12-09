@@ -313,6 +313,27 @@ class Trades:
         direction = str(sort_direction or "desc").strip().lower()
         return column_name if direction == "asc" else f"-{column_name}"
 
+    @classmethod
+    def closed_trade_sort_error(
+        cls,
+        sort_key: str | None,
+        sort_direction: str | None,
+    ) -> str | None:
+        """Return a rejection reason for unsupported sort parameters.
+
+        The HTTP boundary rejects unknown values instead of silently
+        falling back to defaults (QA 2026-12-09 ISSUE-002 ruling). Blank
+        values count as omitted, mirroring ``_resolve_closed_trade_sort``'s
+        normalization; returns None when both parameters are usable.
+        """
+        if sort_key is not None and sort_key.strip():
+            if sort_key.strip().lower() not in cls.CLOSED_TRADE_SORT_FIELDS:
+                return "unknown sort_key"
+        if sort_direction is not None and sort_direction.strip():
+            if sort_direction.strip().lower() not in {"asc", "desc"}:
+                return "unknown sort_dir"
+        return None
+
     async def get_open_trades(
         self,
         *,
