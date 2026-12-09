@@ -114,30 +114,6 @@ known producer bug.
 
 **Priority:** P3
 
-### Split the audit-script precheck diagnostic for missing interpreters
-
-**Status:** Recorded 2026-11-22 as a follow-up of the completed "Fix the
-lock policy gate's tooling environment (uv --no-project + venv precheck)"
-entry (pre-landing review finding on PR #209; owner decision 2026-11-22:
-record, do not fix in that changeset).
-
-**What:** `scripts/audit_dependencies.sh` prechecks the selected interpreter
-with `"$PYTHON_BIN" -c "import packaging, pip_audit" 2>/dev/null`, so
-interpreter-level failures (a missing `.venv`, a dangling symlink,
-permission denied, a wrong-arch or mistyped `PYTHON_BIN`) are suppressed and
-reported as "is missing the dev tools (packaging, pip_audit). Install the
-development lock first." — the wrong diagnosis in each of those cases, where
-the interpreter itself does not exist or cannot run. Add an
-`[ -x "$PYTHON_BIN" ]` guard with a distinct "interpreter not found/not
-executable" message, keeping the import probe for the missing-tools case.
-
-**Why:** Behavior is fail-closed (`exit 1` before any step runs) and the
-common fresh-clone case still receives a roughly correct remedy, so this is
-diagnostic confusion only — recorded rather than fixed inside the review
-round cap.
-
-**Priority:** P3
-
 ### Split stable vendor code into its own chunk (manualChunks)
 
 **Status:** Deferred 2026-11-24 from the benchmark-findings plan-eng-review
@@ -202,33 +178,16 @@ performance-fix wave (task T1 of that review).
 
 **Priority:** P3
 
-### Remove the unreferenced legacy logo assets
-
-**Status:** Noted 2026-11-25 during the ship review of the 2026-11-25
-benchmark-fix wave (DT1 re-encoded the header logo as `logo-header.png`).
-
-**What:** Delete `frontend/src/assets/logo.png` and
-`frontend/src/assets/logo.svg` — neither is imported or referenced anywhere
-in `frontend/src`, the tests, or the build config (verified 2026-11-25; the
-only grep match is a string path inside
-`frontend/tests/assetsInlineLimit.test.cjs`, which exercises the
-inline-limit function, not the file).
-
-**Why:** The DT1 header-logo swap left them as dead weight in the asset
-source tree; a knip pass (or a manual prune) can confirm and remove them
-alongside any other dead assets.
-
-**Effort:** XS
-
-**Priority:** P3
-
 ### Rule the custody reconciliation-marker re-base semantics
 
 **Status:** Pending the maintainer ruling. The 6.5.0.0 ship decision
 (2026-12-07, PR #215) ships the current behavior as a PR-body ruled note
 and leaves the ruling open for a post-ship change. Flagged across six
 review rounds (p10, p11, p12, p15, p16) and independently reproduced by
-both codex readers in the p16 round.
+both codex readers in the p16 round. A ruling draft with the three options,
+trade-offs and a recommendation (b: keep the marker authoritative, make the
+release notification truthful) was recorded 2026-12-09 at
+`~/.gstack/projects/TBMoonwalker-moonwalker/custody-reconciliation-marker-ruling-20261209.md`.
 
 **What:** When an operator reconciles a missed exchange movement (the
 RECONCILE marker declares the off-exchange balance) and the coins later
@@ -286,6 +245,26 @@ for the QA run but worth durable tracking.
 **Priority:** P3
 
 ## Completed
+
+### Remove the unreferenced legacy logo assets
+
+**Status:** Completed 2026-12-09. Deleted `frontend/src/assets/logo.png` and
+`frontend/src/assets/logo.svg` after re-verifying zero references in
+`frontend/src`, `frontend/index.html`, `frontend/vite.config.mts`, tests,
+scripts and docs (the only match, the synthetic path strings in
+`frontend/tests/assetsInlineLimit.test.cjs`, exercise the pure
+`assetsInlineLimit` function and never touch the filesystem). The live header
+asset `logo-header.png` and the docs original
+`docs/assets/logo-moonwalker.png` are untouched. Full CI green.
+
+### Split the audit-script precheck diagnostic for missing interpreters
+
+**Status:** Completed 2026-12-09. `scripts/audit_dependencies.sh` now guards
+with `[ -x "$PYTHON_BIN" ]` and reports "interpreter not found or not
+executable" separately from the missing-dev-tools case, so a dangling
+`PYTHON_BIN`/missing `.venv` no longer gets the wrong "install the
+development lock first" remedy. shellcheck clean; both failure branches
+verified by hand. Full CI green.
 
 ### Upgrade pip-tools to 7.7.0
 
