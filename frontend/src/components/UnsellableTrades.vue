@@ -8,7 +8,7 @@
                 size="small"
                 type="warning"
                 ghost
-                :disabled="unsellableTradesCount === 0"
+                :disabled="unsellableTradesCount === 0 || feedStale"
                 @click="handleResolveAllUnsellableTrades"
             >
                 Resolve all
@@ -64,6 +64,7 @@ const {
     rows: unsellable_trades,
     isTableLoading,
     tableEmptyText,
+    feedStale,
 } = useTradeTableFeed<UnsellableTradeRow>({
     websocketId: 'unsellableTrades',
     waitingText: 'Waiting for live unsellable trades...',
@@ -181,6 +182,16 @@ async function handleResolveAllUnsellableTrades(): Promise<void> {
     const count = unsellableTradesCount.value
     if (count === 0) {
         message.info('No unsellable trades to resolve.')
+        return
+    }
+    if (feedStale.value) {
+        // The server deletes EVERY unsellable record at execution time;
+        // the retained rows no longer describe that set, so the retained
+        // count would understate what gets deleted. Block until a good
+        // frame re-certifies the feed.
+        message.warning(
+            'Live feed is stale — wait for a fresh update before resolving all.',
+        )
         return
     }
 

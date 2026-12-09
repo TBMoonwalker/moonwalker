@@ -90,4 +90,30 @@ describe("useTradeTableFeed · invalid WS payloads keep last good rows", () => {
     expect(feed.rows.value).toHaveLength(2)
     expect(feed.rows.value[1]?.id).toBe("3")
   })
+
+  it("flags retained rows stale on bad frames and clears on the next good frame", async () => {
+    const { store, feed } = makeFeed()
+
+    expect(feed.feedStale.value).toBe(false)
+
+    store.setRaw(JSON.stringify([{ id: 1 }]), true)
+    await nextTick()
+    expect(feed.feedStale.value).toBe(false)
+
+    // Unparseable payload (store normalizes to data=null): rows retained.
+    store.setRaw("{not-json", false)
+    await nextTick()
+    expect(feed.feedStale.value).toBe(true)
+    expect(feed.rows.value).toHaveLength(1)
+
+    // Parseable non-array payload: same staleness gate.
+    store.setRaw(JSON.stringify({ error: "upstream glitch" }), true)
+    await nextTick()
+    expect(feed.feedStale.value).toBe(true)
+
+    // A good frame re-certifies and unblocks bulk actions.
+    store.setRaw(JSON.stringify([{ id: 2 }]), true)
+    await nextTick()
+    expect(feed.feedStale.value).toBe(false)
+  })
 })
