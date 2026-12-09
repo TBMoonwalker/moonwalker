@@ -288,7 +288,7 @@ npm run build
 cd ..
 
 # Copy built assets to backend
-cp -r frontend/dist/assets backend/static/
+cp -R frontend/dist/assets backend/static/
 cp frontend/dist/index.html backend/templates/
 
 # Run backend
