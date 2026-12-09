@@ -17,7 +17,11 @@ SUMMARY_RE = re.compile(r"=+ .* in .*s(?: \([\d:]+\))? =+")
 
 def main() -> int:
     """Forward pytest output while enforcing execution and shutdown deadlines."""
-    timeout_seconds = int(os.getenv("PYTEST_TIMEOUT", "300"))
+    # The hang guard, not a performance budget: the full backend suite runs
+    # ~2 minutes locally but coverage-instrumented CI runners can need
+    # several times that, so the default leaves headroom while still
+    # failing a wedged run. Override per environment with PYTEST_TIMEOUT.
+    timeout_seconds = int(os.getenv("PYTEST_TIMEOUT", "900"))
     post_summary_timeout = int(
         os.getenv("PYTEST_POST_SUMMARY_TIMEOUT", os.getenv("PYTEST_IDLE_TIMEOUT", "5"))
     )
