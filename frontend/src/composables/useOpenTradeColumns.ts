@@ -497,7 +497,7 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         {
                             class: 'trade-action-button trade-action-sell',
                             'aria-label': `Sell ${rowData.symbol}`,
-                            primary: true,
+                            type: 'primary',
                             size: 'medium',
                             ghost: true,
                             style: tradeActionButtonStyle,

@@ -224,10 +224,20 @@ defineEmits<{
     line-height: 1.35;
 }
 
-.mission-panel :deep(.n-button--primary-type .n-button__content) {
+.mission-panel :deep(.n-button--primary-type:not(.n-button--secondary) .n-button__content) {
     color: var(--mw-color-surface-panel);
     font-weight: 500;
     letter-spacing: 0.01em;
+}
+
+/* Secondary primary-type buttons sit on a primary wash; the filled on-primary
+   token lands there at ~1.2-1.5:1, so they take primary-strong instead (mirrors
+   ControlCenterView's utility-action-button secondary rule). */
+.mission-panel
+    :deep(.n-button--primary-type.n-button--secondary:not(.n-button--disabled) .n-button__content),
+.mission-panel
+    :deep(.n-button--primary-type.n-button--secondary:not(.n-button--disabled) .n-button__icon) {
+    color: var(--mw-color-primary-strong);
 }
 
 @media (max-width: 767px) {

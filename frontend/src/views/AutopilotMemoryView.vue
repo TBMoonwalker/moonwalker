@@ -650,6 +650,11 @@ function formatTrustBoardSymbol(symbol: string): string {
         flex-direction: column;
     }
 
+    /* In column direction the 200px basis would become a height basis. */
+    .trust-row-copy {
+        flex-basis: auto;
+    }
+
     .event-meta {
         white-space: normal;
     }

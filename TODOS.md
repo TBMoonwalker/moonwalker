@@ -1233,3 +1233,10 @@ Fixed in that run: FINDING-001 (`588dbb0`), 002 (`d879893`), 005 (`61927a4`),
   by identical "Autopilot memory is ready to assist." rows; group or dedupe.
 - **FINDING-017 (polish, interaction):** "View statistics", the logo link, and
   "Monitoring ↗" have no hover state.
+- **Residuals from the 2026-12-10 fix wave (ship review, Step 9):**
+  - Amber cooling scores (`AutopilotMemoryView.vue` `#8a5e15`, ~2.4:1 on the
+    tinted badge in dark) belong to the FINDING-010 scheme-blind color family;
+    tokenize with the warning token when that sweep runs.
+  - Card framing remains around individually bordered Statistics KPIs and the
+    Autopilot Memory trust columns (FINDING-006 / hard-rejection #7 residual);
+    flatten to heading-led groups with the FINDING-006 follow-up.
