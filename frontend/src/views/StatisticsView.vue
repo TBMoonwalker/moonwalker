@@ -370,8 +370,8 @@ function getSymbolColumns(): DataTableColumns<AnalyticsOverview['per_symbol'][nu
        sortOrder: columnSortOrder('total_profit'),
        render(row: any) {
         const color = row.total_profit >= 0
-              ? '#2E7D5B'
-              : '#B4443F'
+              ? 'var(--mw-color-success)'
+              : 'var(--mw-color-error)'
         return h('span', { style: { color } }, row.total_profit.toFixed(2))
         },
       },
@@ -418,8 +418,8 @@ function getDurationColumns(): DataTableColumns<AnalyticsOverview['duration_extr
        width: 100,
         render(row: any) {
          const color = row.profit >= 0
-               ? '#2E7D5B'
-               : '#B4443F'
+               ? 'var(--mw-color-success)'
+               : 'var(--mw-color-error)'
          return h('span', { style: { color } }, row.profit.toFixed(2))
           },
       },
@@ -429,8 +429,8 @@ function getDurationColumns(): DataTableColumns<AnalyticsOverview['duration_extr
        width: 100,
         render(row: any) {
          const color = row.profit_percent >= 0
-               ? '#2E7D5B'
-               : '#B4443F'
+               ? 'var(--mw-color-success)'
+               : 'var(--mw-color-error)'
          return h('span', { style: { color } }, `${row.profit_percent}%`)
           },
       },
@@ -1126,12 +1126,14 @@ function getAiTrustColumns(): DataTableColumns<AiTrustPrediction> {
 }
 
 .ai-calibration-panel {
+  /* Flat sub-section of the cockpit card: a divider, not a nested card. */
   display: grid;
   gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--mw-color-border);
-  border-radius: var(--mw-radius-sm, 6px);
-  background: var(--mw-surface-card-muted);
+  padding-top: 12px;
+  border: none;
+  border-top: 1px solid var(--mw-color-border);
+  border-radius: 0;
+  background: none;
 }
 
 .ai-calibration-summary {
