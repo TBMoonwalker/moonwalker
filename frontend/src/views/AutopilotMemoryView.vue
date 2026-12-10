@@ -435,6 +435,9 @@ function formatTrustBoardSymbol(symbol: string): string {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    /* Narrow board columns wrap the score badge below the copy instead of
+       squeezing the symbol/reason text to one word per line. */
+    flex-wrap: wrap;
     text-align: left;
     gap: 12px;
     cursor: pointer;
@@ -465,7 +468,7 @@ function formatTrustBoardSymbol(symbol: string): string {
 }
 
 .trust-row-copy {
-    flex: 1 1 auto;
+    flex: 1 1 200px;
     min-width: 0;
 }
 
