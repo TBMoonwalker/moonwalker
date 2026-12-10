@@ -383,8 +383,8 @@ function getSymbolColumns(): DataTableColumns<AnalyticsOverview['per_symbol'][nu
        sortOrder: columnSortOrder('avg_profit'),
         render(row: any) {
          const color = row.avg_profit >= 0
-               ? '#2E7D5B'
-               : '#B4443F'
+               ? 'var(--mw-color-success)'
+               : 'var(--mw-color-error)'
          return h('span', { style: { color } }, row.avg_profit.toFixed(2))
           },
       },
