@@ -162,7 +162,9 @@ defineEmits<{
 
 .mission-heading-group
     :deep(.mission-status-tag.n-tag--success-type .n-tag__content) {
-    color: #f7f8f6;
+    /* On-primary text flips with the scheme: white on deep green (light),
+       near-black on lime (dark); the panel surface token carries both. */
+    color: var(--mw-color-surface-panel);
 }
 
 .mission-heading-group :deep(.mission-status-tag .n-tag__content) {
@@ -223,7 +225,7 @@ defineEmits<{
 }
 
 .mission-panel :deep(.n-button--primary-type .n-button__content) {
-    color: #f7f8f6;
+    color: var(--mw-color-surface-panel);
     font-weight: 500;
     letter-spacing: 0.01em;
 }
