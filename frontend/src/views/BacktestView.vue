@@ -210,7 +210,7 @@ const tradeColumns: DataTableColumns<BacktestTrade> = [
         key: 'profit',
         width: 120,
         render(row) {
-            const color = row.profit >= 0 ? '#2E7D5B' : '#B4443F'
+            const color = row.profit >= 0 ? 'var(--mw-color-success)' : 'var(--mw-color-error)'
             return h('span', { style: { color } }, formatBacktestNumber(row.profit))
         },
     },
@@ -219,7 +219,8 @@ const tradeColumns: DataTableColumns<BacktestTrade> = [
         key: 'profit_percent',
         width: 110,
         render(row) {
-            const color = row.profit_percent >= 0 ? '#2E7D5B' : '#B4443F'
+            const color =
+                row.profit_percent >= 0 ? 'var(--mw-color-success)' : 'var(--mw-color-error)'
             return h(
                 'span',
                 { style: { color } },
