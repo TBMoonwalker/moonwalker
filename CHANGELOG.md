@@ -2,9 +2,24 @@
 
 All notable changes to Moonwalker are documented in this file.
 
-## [Unreleased]
+## [6.5.3.0] - 2026-12-10
 
 ### Fixed
+
+- **Profit and loss numbers stay readable in dark mode.** The open and closed
+  trade ledgers, the backtest table, and the statistics tables color gains and
+  losses with the theme's success and error colors, replacing hardcoded green
+  and red that nearly vanished against dark panels.
+- **Text on colored surfaces keeps its contrast in both themes.** Filled
+  primary buttons and success status tags use on-primary text, and the
+  secondary "Save changes" button keeps a strong primary label on its tinted
+  wash instead of near-white-on-lime.
+- **The Sell action in the Dynamic DCA ledger keeps its accent.** An invalid
+  button prop silently rendered it as a default button; it is now a proper
+  ghost primary that follows the theme in both schemes.
+- **The Autopilot trust board stops squeezing text.** Symbol and reason lines
+  wrap normally on narrow boards instead of one word per line, and stacked
+  mobile rows size to their content.
 
 - **Bulk cleanup can no longer delete records you never confirmed.** The
   unsellable-trades table keeps its last good rows when a live-feed frame
@@ -44,6 +59,9 @@ All notable changes to Moonwalker are documented in this file.
   "interpreter not found or not executable" (including bare command names
   resolved through PATH) from "environment is missing the dev tools", so
   the suggested remedy matches the actual failure.
+- **The AI Trust Cockpit reads as one panel.** Local Calibration is now a
+  divider-delimited sub-section instead of a card nested inside the cockpit
+  card.
 
 ### Removed
 
