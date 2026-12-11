@@ -13,7 +13,10 @@ import {
 
 import AccumulationOrderStatus from '../components/AccumulationOrderStatus.vue'
 import type { AccumulationStatus } from '../types/accumulation'
+import ManualOrderReceipt from '../components/ManualOrderReceipt.vue'
 import OpenTradeExpandedRow from '../components/OpenTradeExpandedRow.vue'
+import { fetchJson } from '../api/client'
+import { manualOrderReceiptStore } from '../helpers/manualOrderReceipts'
 import {
     OPEN_TRADES_MOBILE_COLUMN_KEYS,
     OPEN_TRADES_TABLET_COLUMN_KEYS,
@@ -45,6 +48,8 @@ interface UseOpenTradeColumnsOptions {
     isTablet: Ref<boolean>
     missionActionErrors: Record<string, string | null>
     onAddManualBuy: (rowData: OpenTradeRow) => void
+    onManualOrderBuy: (rowData: OpenTradeRow) => void
+    onManualLimitCancel: (rowData: OpenTradeRow) => void
     onDealSell: (rowData: OpenTradeRow) => void
     onDealStop: (rowData: OpenTradeRow) => void
     onDealDeny: (rowData: OpenTradeRow) => void
@@ -106,8 +111,103 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
         )
     }
 
+    function hasArmedManualLimit(rowData: OpenTradeRow): boolean {
+        return Boolean(
+            String(rowData.manual_limit_order_id ?? '').trim(),
+        )
+    }
+
+    function renderMenuRow(label: string, hint: string) {
+        return h(
+            'div',
+            { style: 'display:flex; flex-direction:column; gap:2px; padding:2px 0;' },
+            [
+                h('span', { style: 'font-size:14px;' }, label),
+                h(
+                    'span',
+                    {
+                        style: 'font-size:12px; color:var(--mw-color-text-muted);',
+                    },
+                    hint,
+                ),
+            ],
+        )
+    }
+
+    function renderManualLimitSurfaces(
+        rowData: OpenTradeRow,
+        armed: boolean,
+    ): Array<ReturnType<typeof h>> {
+        const surfaces: Array<ReturnType<typeof h>> = []
+        const [symbol, currency] = splitTradeSymbol(
+            String(rowData.symbol ?? '').toLowerCase(),
+        )
+        const receipts = manualOrderReceiptStore.forSymbol(rowData.symbol)
+        for (const receipt of receipts) {
+            surfaces.push(
+                h(ManualOrderReceipt, {
+                    receipt,
+                    style: 'margin-top:8px; max-width:340px;',
+                    onDismiss: () =>
+                        manualOrderReceiptStore.dismiss(
+                            receipt.symbol,
+                            receipt.operationId,
+                        ),
+                    onCancelRemainder: () =>
+                        options.onManualLimitCancel(rowData),
+                    onCheckStatus: () => {
+                        void fetchJson<{ armed: boolean }>(
+                            `/orders/manual-limit/${encodeURIComponent(symbol)}-${currency}/status`,
+                        )
+                            .then((status) => {
+                                if (!status.armed) {
+                                    manualOrderReceiptStore.update(
+                                        receipt.symbol,
+                                        { state: 'filled' },
+                                    )
+                                }
+                            })
+                            .catch(() => undefined)
+                    },
+                }),
+            )
+        }
+        if (armed && receipts.length === 0) {
+            // Derived armed indicator: persisted state, survives reload and
+            // restart (design P2-d). Filled/reserved figures arrive through
+            // the receipt once the order was submitted from this session.
+            surfaces.push(
+                h(
+                    'div',
+                    {
+                        style: 'margin-top:8px; max-width:340px; display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--mw-color-text-secondary);',
+                        'aria-live': 'polite',
+                    },
+                    [
+                        h(
+                            'span',
+                            {},
+                            `Monitoring manual limit${rowData.manual_limit_order_price ? ` @ ${formatFixed(Number(rowData.manual_limit_order_price), rowData.precision ?? 8)}` : ''} · quote reserved`,
+                        ),
+                        h(
+                            NButton,
+                            {
+                                size: 'tiny',
+                                style: 'min-height:32px;',
+                                onClick: () => options.onManualLimitCancel(rowData),
+                            },
+                            { default: () => 'Cancel remainder' },
+                        ),
+                    ],
+                ),
+            )
+        }
+        return surfaces
+    }
+
     function renderOverflowActions(rowData: OpenTradeRow) {
         const automationAction = rowData.automation_paused ? 'resume' : 'pause'
+        const armed = hasArmedManualLimit(rowData)
         const overflowOptions = [
             {
                 key: automationAction,
@@ -119,11 +219,28 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                     automationAction,
                 ) || options.dcaDataFresh?.value === false,
             },
-             {
-                key: 'manual-buy',
-                label: 'Add manual buy',
+            {
+                key: 'manual-order',
+                label: renderMenuRow('Manual buy', 'places a real order'),
                 disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
-              },
+            },
+            {
+                key: 'manual-buy',
+                label: renderMenuRow('Record buy', 'ledger only, no order'),
+                disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
+            },
+            ...(armed
+                ? [
+                      {
+                          key: 'manual-limit-cancel',
+                          label: renderMenuRow(
+                              'Cancel remainder',
+                              'cancel the armed manual limit',
+                          ),
+                          disabled: options.dcaDataFresh?.value === false,
+                      },
+                  ]
+                : []),
               {
                 key: 'deny',
                 label: 'Deny from new entries',
@@ -157,6 +274,14 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                     }
                     if (key === 'pause') {
                         void options.onPauseMission(rowData)
+                        return
+                    }
+                    if (key === 'manual-order') {
+                        options.onManualOrderBuy(rowData)
+                        return
+                    }
+                    if (key === 'manual-limit-cancel') {
+                        options.onManualLimitCancel(rowData)
                         return
                     }
                     if (key === 'manual-buy') {
@@ -492,44 +617,66 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         ]
                     }
                     const actionError = resolveActionError(rowData)
+                    const manualLimitArmed = hasArmedManualLimit(rowData)
                     const sellAction = h(
-                        NButton,
+                        NTooltip,
+                        manualLimitArmed
+                            ? { trigger: 'hover', placement: 'top' }
+                            : {},
                         {
-                            class: 'trade-action-button trade-action-sell',
-                            'aria-label': `Sell ${rowData.symbol}`,
-                            primary: true,
-                            size: 'medium',
-                            ghost: true,
-                            color: '#2E7D5B',
-                            style: tradeActionButtonStyle,
-                            disabled: options.dcaDataFresh?.value === false && !options.canRetry?.(rowData, 'manual_sell'),
-                            onClick: () => options.onDealSell(rowData),
-                        },
-                        {
-                            icon: () =>
+                            trigger: () =>
                                 h(
-                                    NIcon,
-                                    { size: 18 },
-                                    { default: () => h(CashOutline) },
+                                    NButton,
+                                    {
+                                        class: 'trade-action-button trade-action-sell',
+                                        'aria-label': manualLimitArmed
+                                            ? `Sell blocked: cancel armed manual limit first`
+                                            : `Sell ${rowData.symbol}`,
+                                        primary: true,
+                                        size: 'medium',
+                                        ghost: true,
+                                        color: '#2E7D5B',
+                                        style: tradeActionButtonStyle,
+                                        disabled:
+                                            (options.dcaDataFresh?.value === false &&
+                                                !options.canRetry?.(rowData, 'manual_sell')) ||
+                                            manualLimitArmed,
+                                        onClick: () => options.onDealSell(rowData),
+                                    },
+                                    {
+                                        icon: () =>
+                                            h(
+                                                NIcon,
+                                                { size: 18 },
+                                                { default: () => h(CashOutline) },
+                                            ),
+                                        default: () =>
+                                            h(
+                                                'span',
+                                                { class: 'trade-action-label' },
+                                                'Sell',
+                                            ),
+                                    },
                                 ),
-                            default: () =>
-                                h(
-                                    'span',
-                                    { class: 'trade-action-label' },
-                                    'Sell',
-                                ),
+                            default: manualLimitArmed
+                                ? () => 'Cancel armed manual limit first'
+                                : undefined,
                         },
                     )
                     const stopAction = h(
                         NButton,
                         {
                             class: 'trade-action-button trade-action-stop',
-                            'aria-label': `Stop ${rowData.symbol}`,
+                            'aria-label': manualLimitArmed
+                                ? 'Stop blocked: cancel armed manual limit first'
+                                : `Stop ${rowData.symbol}`,
                             type: 'error',
                             size: 'medium',
                             ghost: true,
                             style: tradeActionButtonStyle,
-                            disabled: options.dcaDataFresh?.value === false,
+                            disabled:
+                                options.dcaDataFresh?.value === false ||
+                                manualLimitArmed,
                             onClick: () => options.onDealStop(rowData),
                         },
                         {
@@ -560,6 +707,10 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                                   renderOverflowActions(rowData),
                               ],
                     )
+                    const manualLimitSurfaces = renderManualLimitSurfaces(
+                        rowData,
+                        manualLimitArmed,
+                    )
                     return [
                         compactActions,
                         actionError
@@ -571,6 +722,7 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                                   actionError,
                               )
                             : null,
+                        ...manualLimitSurfaces,
                     ]
                 },
                 align: 'center',

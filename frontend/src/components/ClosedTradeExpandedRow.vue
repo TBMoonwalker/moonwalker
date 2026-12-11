@@ -378,7 +378,13 @@ function getBuyTitle(
     baseOrderIndex: number,
 ): string {
     if (execution.role === 'manual_buy') {
-        return 'Manual buy'
+        return 'Recorded buy'
+    }
+    if (execution.role === 'manual_order') {
+        const orderType = String(execution.order_type ?? '').toLowerCase()
+        return orderType === 'limit'
+            ? 'Manual buy (limit)'
+            : 'Manual buy (market)'
     }
     if (execution.role === 'base_order') {
         if (baseOrderIndex <= 1) {
@@ -419,6 +425,9 @@ function getBuyLineTitle(
     baseOrderIndex: number,
 ): string {
     if (execution.role === 'manual_buy') {
+        return 'RECORDED'
+    }
+    if (execution.role === 'manual_order') {
         return 'MANUAL'
     }
     if (execution.role === 'base_order') {

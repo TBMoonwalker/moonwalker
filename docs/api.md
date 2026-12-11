@@ -411,12 +411,23 @@ All mutating order endpoints use `POST`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/orders/sell/{symbol}` | Trigger a manual sell for a symbol. |
-| `POST` | `/orders/buy/{symbol}/{ordersize}` | Trigger a manual buy / additional safety order. |
+| `POST` | `/orders/buy/{symbol}/{ordersize}` | Place a manual buy (real order). Query `type=market\|limit` (default `market`) and `price` (required for `limit`). |
 | `POST` | `/orders/stop/{symbol}` | Close a DCA trade's ledger at its latest tracked market price, without selling coins. |
-| `POST` | `/orders/buy/manual` | Append a manual buy row without placing an exchange order. |
+| `POST` | `/orders/buy/manual` | Record a buy ("Record buy"): append a ledger-only row without placing an exchange order. |
+| `POST` | `/orders/manual-limit/{symbol}/cancel` | Cancel the armed operator manual limit buy for a symbol (explicit; books any cumulative fill once, releases the unused reservation). |
+| `GET` | `/orders/manual-limit/{symbol}/status` | Derived armed-manual-limit state (order id, price, amount, reserved quote, environment badge, last engine cancel), persisted-state derived so it survives reload/restart. |
 | `GET` | `/orders/placement-recovery` | List quarantined placement intents that keep the startup gate closed. |
 | `POST` | `/orders/placement-recovery/{operation_id}/repair` | Look one quarantined intent up on the exchange and apply its confirmed terminal state. |
 | `POST` | `/orders/placement-recovery/{operation_id}/dismiss` | Record an explicit operator dismissal of one quarantined intent. |
+
+Manual buys share the buy-like gates: global and mission pause, the per-symbol
+pair denylist, and the delisting/inactive-market gate apply to both order
+types. A second manual limit while one is armed is rejected with
+`manual_limit_armed`; operator Sell and Stop are refused while a manual limit
+is armed (the engine cancels the armed limit first before engine-driven sells
+and announces the cancel). Armed manual limits are reconciled at startup and
+excluded from the readiness gate; the unresolved placement intent remains the
+durable owner of the reserved quote.
 
 Placement recovery is the operator exit for quarantined classic-DCA placement
 intents. It stays reachable while the startup gate is closed (see
@@ -497,7 +508,7 @@ X-Moonwalker-Operation-Id: manual-sell-btc-20260802-01
 }
 ```
 
-Manual buy payload:
+Record buy payload (ledger only, no exchange order):
 
 ```json
 {
@@ -506,6 +517,13 @@ Manual buy payload:
   "price": 65000,
   "amount": 0.01
 }
+```
+
+Manual buy (real order) example — limit:
+
+```http
+POST /orders/buy/btc-usdt/500?type=limit&price=64000 HTTP/1.1
+X-Moonwalker-Operation-Id: manual-buy-btc-20261211-01
 ```
 
 ## Trades

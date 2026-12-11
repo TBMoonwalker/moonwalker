@@ -675,6 +675,68 @@ class Trades:
             await self._clear_order_cache()
         return bool(updated)
 
+    async def set_manual_limit_order(
+        self,
+        symbol: str,
+        *,
+        order_id: str,
+        price: float,
+        amount: float,
+    ) -> bool:
+        """Persist the armed operator manual limit buy for a symbol.
+
+        The placement intent intentionally stays open (AM-3): the unresolved
+        intent is the single durable owner of the reserved quote, so this
+        write never transitions the intent state.
+        """
+
+        async def _set_manual_limit_order() -> int:
+            return await model.OpenTrades.filter(symbol=symbol).update(
+                manual_limit_order_id=order_id,
+                manual_limit_order_price=float(price),
+                manual_limit_order_amount=float(amount),
+                manual_limit_order_armed_at=datetime.now(timezone.utc).isoformat(),
+            )
+
+        try:
+            updated_count = await run_sqlite_write_with_retry(
+                _set_manual_limit_order,
+                f"setting manual limit buy order for {symbol}",
+            )
+        except BaseORMException as exc:
+            self._log_db_error(
+                f"Error setting manual limit buy order for {symbol}.",
+                exc,
+            )
+            return False
+        if updated_count <= 0:
+            logging.error(
+                "Could not persist manual limit buy order for %s: open trade missing.",
+                symbol,
+            )
+            return False
+        await self._clear_order_cache()
+        return True
+
+    async def clear_manual_limit_order(self, symbol: str) -> bool:
+        """Clear the armed manual limit buy metadata for a symbol."""
+        try:
+            updated = await model.OpenTrades.filter(symbol=symbol).update(
+                manual_limit_order_id=None,
+                manual_limit_order_price=None,
+                manual_limit_order_amount=None,
+                manual_limit_order_armed_at=None,
+            )
+        except BaseORMException as exc:
+            self._log_db_error(
+                f"Error clearing manual limit buy order for {symbol}.",
+                exc,
+            )
+            return False
+        if updated:
+            await self._clear_order_cache()
+        return bool(updated)
+
     async def get_partial_sell_execution(
         self,
         symbol: str,
@@ -933,6 +995,20 @@ class Trades:
                 ),
                 "tp_limit_order_armed_at": (
                     open_trade.get("tp_limit_order_armed_at") if open_trade else None
+                ),
+                "manual_limit_order_id": (
+                    open_trade.get("manual_limit_order_id") if open_trade else None
+                ),
+                "manual_limit_order_price": (
+                    open_trade.get("manual_limit_order_price") if open_trade else None
+                ),
+                "manual_limit_order_amount": (
+                    open_trade.get("manual_limit_order_amount") if open_trade else None
+                ),
+                "manual_limit_order_armed_at": (
+                    open_trade.get("manual_limit_order_armed_at")
+                    if open_trade
+                    else None
                 ),
                 "dca_sizing_mode": (
                     str(open_trade.get("dca_sizing_mode") or "legacy_factors")

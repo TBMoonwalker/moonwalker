@@ -22,6 +22,7 @@ from service.placement_intents import (
     deserialize_placement_payload,
     has_execution_scope,
     is_exchange_placement_enabled,
+    is_monitored_manual_limit,
     placement_scope_matches,
 )
 from service.placement_repair import (
@@ -92,12 +93,18 @@ class PlacementReconciler:
             str(intent.operation_id) for intent in action_required_rows
         )
         remaining = await self.intents.list_nonterminal()
+        # Design D4: an armed manual limit that is verified resting on the
+        # exchange is monitored state, not unresolved state; it must not
+        # halt the instance-wide startup gate.
+        blocking_remaining = [
+            intent for intent in remaining if not is_monitored_manual_limit(intent)
+        ]
         return PlacementReconciliationSummary(
             inspected=len(pending),
             completed=completed,
             rejected=rejected,
             quarantined=len(action_required_rows),
-            ready=not action_required and not remaining,
+            ready=not action_required and not blocking_remaining,
             action_required=action_required,
             remaining=len(remaining),
         )
@@ -329,7 +336,7 @@ class PlacementReconciler:
             "rejected",
             "expired",
         }
-        if action == PlacementAction.BUY.value:
+        if action in {PlacementAction.BUY.value, PlacementAction.LIMIT_BUY.value}:
             try:
                 raw_filled = order.get("filled")
                 if raw_filled is None or isinstance(raw_filled, bool):
@@ -356,6 +363,18 @@ class PlacementReconciler:
                 or exchange_state not in terminal_states
                 or (buy_filled == 0 and exchange_state in {"closed", "filled"})
             ):
+                if action == PlacementAction.LIMIT_BUY.value:
+                    # A manual limit that is still open (or partially filled
+                    # and still open) stays armed and monitored; partial fills
+                    # remain armed per the committed lifecycle (design D4).
+                    await self.intents.transition(
+                        operation_id,
+                        PlacementIntentState.ACCEPTED,
+                        exchange_order_id=str(order.get("id") or "") or None,
+                        result=order,
+                        reason_code="manual_limit_resting",
+                    )
+                    return PlacementIntentState.ACCEPTED.value
                 if runtime:
                     await self.intents.transition(
                         operation_id,
@@ -371,7 +390,14 @@ class PlacementReconciler:
                 return PlacementIntentState.QUARANTINED.value
         if exchange_state in {"canceled", "cancelled", "rejected", "expired"}:
             if action == PlacementAction.CANCEL.value:
-                if not has_reliable_cancel_evidence(intent, order):
+                cancel_request = deserialize_placement_payload(intent.request_json)
+                if cancel_request.get("manual_limit_buy"):
+                    # AM-2: manual limit cancels carry no sale-side
+                    # interpretation; the terminal evidence alone confirms
+                    # the cancel, and the fill (if any) is booked through
+                    # the original LIMIT_BUY intent.
+                    pass
+                elif not has_reliable_cancel_evidence(intent, order):
                     await self._quarantine(
                         operation_id,
                         reason_code="cancel_fill_unconfirmed",

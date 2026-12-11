@@ -28,10 +28,26 @@ def build_manual_buy_order_intent(
     ordersize: float,
     trades: dict[str, Any],
     actual_pnl: float,
+    *,
+    order_type: str = "market",
+    limit_price: float | None = None,
 ) -> BuyIntent:
-    """Build the buy order payload from aggregated trade data."""
+    """Build the buy order payload from aggregated trade data.
+
+    Args:
+        symbol: Trading pair symbol.
+        ordersize: Requested spend in quote currency.
+        trades: Aggregated open-trade data for the deal.
+        actual_pnl: Realized PnL used for the safety-order percentage.
+        order_type: "market" or "limit" for the real manual order.
+        limit_price: Required when order_type is "limit".
+
+    Returns:
+        The buy intent payload; ``manual_order`` marks it as an operator
+        real-order buy so the ledger records the dedicated role.
+    """
     safety_order_count = len(trades.get("safetyorders") or [])
-    return {
+    intent: BuyIntent = {
         "ordersize": float(ordersize),
         "symbol": symbol,
         "direction": str(trades["direction"]),
@@ -39,7 +55,11 @@ def build_manual_buy_order_intent(
         "baseorder": False,
         "safetyorder": True,
         "order_count": safety_order_count + 1,
-        "ordertype": "market",
+        "ordertype": order_type,
         "so_percentage": float(actual_pnl),
         "side": "buy",
+        "manual_order": True,
     }
+    if limit_price is not None:
+        intent["limit_price"] = float(limit_price)
+    return intent

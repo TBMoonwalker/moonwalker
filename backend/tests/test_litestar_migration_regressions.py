@@ -1233,6 +1233,8 @@ def test_order_mutations_require_post(monkeypatch) -> None:
         _config: Any,
         *,
         operation_id: str | None = None,
+        order_type: str = "market",
+        limit_price: float | None = None,
     ) -> OrderMutationResult:
         captured_calls.append(("buy", (symbol, ordersize)))
         captured_operation_ids.append(operation_id)
@@ -1304,7 +1306,7 @@ def test_order_mutations_require_post(monkeypatch) -> None:
     ]
     assert captured_calls == [
         ("sell", ("btc-usdt",)),
-        ("buy", ("btc-usdt", "10")),
+        ("buy", ("btc-usdt", 10.0)),
         ("stop", ("btc-usdt",)),
     ]
 

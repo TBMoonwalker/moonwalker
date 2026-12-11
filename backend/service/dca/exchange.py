@@ -25,7 +25,9 @@ from service.dca.sell_status import (
 from service.exchange import Exchange, logging
 from service.exchange_capabilities import (
     ExchangePostSubmissionFailure,
+    ExchangeSubmissionIndeterminate,
     UnsupportedExchangeCapability,
+    build_client_order_params,
     require_exchange_placement_capabilities,
 )
 from service.exchange_contexts import (
@@ -507,6 +509,144 @@ class DcaExchange(Exchange):
     ) -> dict[str, Any]:
         """Return a just-placed limit sell for external lifecycle ownership."""
         return sell_order
+
+    async def place_spot_limit_buy(
+        self, order: dict[str, Any], config: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Place a resting manual limit buy without fill waiting or fallback.
+
+        This is the dedicated resting-limit submission primitive (amendment
+        AM-1): it never overwrites the price with the live ask, never falls
+        back to market, and never waits for a fill. The order rests on the
+        exchange and is monitored through the placement journal.
+
+        Args:
+            order: Manual limit order payload with "symbol", "ordersize"
+                (quote spend), and "limit_price".
+            config: Runtime configuration snapshot.
+
+        Returns:
+            The exchange acknowledgement payload, or None on a proven
+            rejection. Raises ExchangeSubmissionIndeterminate when the
+            outcome is unknown.
+        """
+        try:
+            require_exchange_placement_capabilities(
+                config,
+                order_type="limit",
+            )
+        except UnsupportedExchangeCapability as exc:
+            self._last_buy_precheck_result = build_buy_precheck_result(
+                ok=False,
+                reason="unsupported_exchange_reconciliation",
+                symbol=str(order.get("symbol") or ""),
+                required_quote=self._resolve_required_buy_quote(order),
+            )
+            logging.error("%s", exc)
+            return None
+        await self._ensure_exchange(config)
+        await self._ensure_markets_loaded()
+        self._last_buy_precheck_result = None
+        symbol = str(order["symbol"])
+        limit_price = float(order.get("limit_price") or 0.0)
+        if limit_price <= 0:
+            self._last_buy_precheck_result = build_buy_precheck_result(
+                ok=False,
+                reason="invalid_price_or_amount",
+                symbol=symbol,
+                required_quote=self._resolve_required_buy_quote(order),
+            )
+            return None
+        try:
+            priced = self.exchange.price_to_precision(symbol, limit_price)
+        except (ccxt.BaseError, TypeError, ValueError) as exc:
+            self._last_buy_precheck_result = build_buy_precheck_result(
+                ok=False,
+                reason="invalid_price_or_amount",
+                symbol=symbol,
+                required_quote=self._resolve_required_buy_quote(order),
+            )
+            logging.warning(
+                "Manual limit buy for %s has a price outside exchange precision: %s",
+                symbol,
+                exc,
+            )
+            return None
+        try:
+            amount = await self._get_amount_from_symbol(
+                float(order["ordersize"]),
+                symbol,
+                priced,
+            )
+        except (ccxt.BaseError, RetryError, RuntimeError, TypeError, ValueError):
+            self._last_buy_precheck_result = build_buy_precheck_result(
+                ok=False,
+                reason="executable_price_unavailable",
+                symbol=symbol,
+                required_quote=self._resolve_required_buy_quote(order),
+            )
+            return None
+        if not amount or float(amount) <= 0:
+            self._last_buy_precheck_result = build_buy_precheck_result(
+                ok=False,
+                reason="invalid_price_or_amount",
+                symbol=symbol,
+                required_quote=self._resolve_required_buy_quote(order),
+            )
+            return None
+        params = build_client_order_params(order.get("client_order_id"))
+        try:
+            trade = await self.exchange.create_order(
+                symbol,
+                "limit",
+                "buy",
+                amount,
+                priced,
+                params,
+            )
+        except ccxt.InvalidOrder as exc:
+            self._last_buy_precheck_result = build_buy_precheck_result(
+                ok=False,
+                reason="exchange_rejected_order",
+                symbol=symbol,
+                required_quote=self._resolve_required_buy_quote(order),
+            )
+            logging.error(
+                "Manual limit buy for %s was rejected by the exchange: %s",
+                symbol,
+                exc,
+            )
+            return None
+        except ccxt.NetworkError as exc:
+            raise ExchangeSubmissionIndeterminate(
+                action="limit_buy",
+                symbol=symbol,
+                client_order_id=str(order.get("client_order_id") or "") or None,
+            ) from exc
+        except ccxt.BaseError as exc:
+            self._last_buy_precheck_result = build_buy_precheck_result(
+                ok=False,
+                reason="exchange_error",
+                symbol=symbol,
+                required_quote=self._resolve_required_buy_quote(order),
+            )
+            logging.error(
+                "Manual limit buy for %s failed: %s",
+                symbol,
+                exc,
+            )
+            return None
+        if not isinstance(trade, dict) or not trade.get("id"):
+            raise ExchangePostSubmissionFailure(
+                action="limit_buy",
+                symbol=symbol,
+                order={**order, **(trade if isinstance(trade, dict) else {})},
+                cause=TypeError(
+                    "Exchange accepted the manual limit buy but returned no order id"
+                ),
+                operation_id=str(order.get("operation_id") or "") or None,
+            )
+        return trade
 
     async def _can_fallback_to_market_sell(
         self, order: dict[str, Any], config: dict[str, Any]

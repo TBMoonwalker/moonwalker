@@ -150,6 +150,79 @@ own regression test.
 
 **Priority:** P3
 
+### Manual orders: accumulation increment (second PR)
+
+**Status:** The DCA increment of the approved manual-orders design
+(`docs/designs/manual-order-both-modes.md`) landed 2026-12-11: shared
+`manual_orders` service, DCA manual buy (market + limit) with armed-limit
+monitoring, confirmed cancel, startup reconcile-not-quarantine (D4),
+TP-cancel-at-arm (D5), the `manual_order` ledger role + migration
+(`2026-12-11-025-manual-orders`), the unified Record buy vocabulary with
+history rendering and wording guards, the receipt/armed UI surfaces, and
+the backend proofs in `backend/tests/test_manual_orders.py`. The
+accumulation increment is the remaining work, scoped by the eng review
+tasks T5/T6-accumulation/T7-attribution.
+
+**What:**
+1. `AccumulationAction.MANUAL_BUY` lifecycle command persisted before any
+   exchange effect, with operation-id idempotency; lifecycle-owned
+   placement (not opportunity-owned) via the shared manual-order service.
+2. Accounting binding invariant extension: lifecycle-owned BUY allowed
+   only for `manual_buy` (`backend/service/accumulation/accounting.py`
+   ~104-117); role derivation (~432) needs the tagged manual role.
+3. D6 per-tag basis lots: strategy and manual lots tracked separately;
+   sales split quantity/basis/fees/proceeds pro-rata by outstanding
+   quantity per tag; strategy returns stay pure; manual P&L separate;
+   verified stable after a historical rebuild. Position total return
+   stays the whole (tags are an attribution layer).
+4. AM-5 admission: `manual_buy` requires a verified existing holding
+   (an activation awaiting its first buy rejects).
+5. Armed-limit state on the lifecycle operation; one armed manual limit
+   per activation; panel Monitoring/Cancel targets the operation.
+6. Accumulation attribution proof: timeout → restart → same-operation-ID
+   retry ⇒ one order, fill accounted once, strategy attribution and
+   opportunity spacing unchanged, tagged fill counted once.
+7. Accumulation panel UI: "Manual buy" action + the shared "Record buy"
+   vocabulary on that surface (the inventory-correction control keeps its
+   own label, unchanged).
+
+**Why:** The design phases accumulation as the second PR (eng review
+SC-2); the DCA increment and the full vocabulary landed first so the
+vocabulary never half-ships across the split.
+
+**Priority:** P2 (assignment gate 2026-12-24 covers the DCA increment
+only; the accumulation increment follows it)
+
+### orjson 3.13.0: four unpatched advisories block the dependency audit gate
+
+**Status:** Recorded 2026-12-11 while landing the manual-orders feature.
+The mandatory `pip-audit` step in `scripts/ci.sh` now fails on every
+branch (pre-existing; the lock is untouched by the manual-orders work):
+`orjson==3.13.0` carries PYSEC-2026-4403..4406 (CVE-2026-111186 /
+GHSA-gxwc-9pfr-x84p and friends), published 2026-12-10/11: a heap buffer
+overflow in `orjson.dumps()` when serializing strings, hash-collision key
+substitution in `orjson.loads()` that can bypass access controls, and two
+further memory-safety issues. Research findings: no fixed release exists
+(3.13.0 is the newest PyPI version; the advisory range covers 3.12.0 and
+3.13.0 with no fix versions), so there is no safe upgrade or downgrade
+target, and no maintainer incident/compromise report was found — this is
+an upstream vulnerability without a patch yet.
+
+**What:** Decide the mitigation in a dedicated dependency/security change
+set (not bundled into a feature PR):
+1. Re-check upstream for a fixed release on every dependency hygiene pass.
+2. If still unpatched, evaluate: (a) replacing orjson usage with stdlib
+   `json` where the hot paths allow it, (b) an audited alternative
+   (e.g., the serializer already used elsewhere in the repo), or
+   (c) a time-boxed, documented audit-gate exemption with a tracking
+   issue — each with the security research the dependency policy requires.
+
+**Why:** The audit gate is mandatory and fails closed; shipping around it
+needs an explicit, recorded decision, and the feature lanes must not carry
+a dependency change silently.
+
+**Priority:** P1 (blocks the CI gate for every branch until decided)
+
 ## Completed
 
 ### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify

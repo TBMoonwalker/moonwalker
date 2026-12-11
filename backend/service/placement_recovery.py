@@ -42,7 +42,12 @@ def _matches_intent(payload: dict[str, Any], intent: Any) -> bool:
     """Reject evidence that explicitly identifies another symbol or side."""
     symbol = payload.get("symbol")
     side = payload.get("side")
-    expected_side = "buy" if str(intent.action) == PlacementAction.BUY.value else "sell"
+    expected_side = (
+        "buy"
+        if str(intent.action)
+        in {PlacementAction.BUY.value, PlacementAction.LIMIT_BUY.value}
+        else "sell"
+    )
     return (symbol is None or symbol == intent.symbol) and (
         side is None or str(side).strip().lower() == expected_side
     )
@@ -198,7 +203,10 @@ class PlacementRecoveryHandler:
                 )
             )
 
-        if action == PlacementAction.BUY.value:
+        if action in {
+            PlacementAction.BUY.value,
+            PlacementAction.LIMIT_BUY.value,
+        }:
             # Older intents omitted local context from request_json. Their
             # accepted result can still carry it even when lookup returns raw
             # exchange evidence with no Moonwalker fields.
@@ -235,6 +243,13 @@ class PlacementRecoveryHandler:
                 recovery_target=recovery_target,
             )
         if action == PlacementAction.CANCEL.value:
+            if request.get("manual_limit_buy"):
+                # AM-2: the sale-side interpretation must not apply to a
+                # manual limit cancel. The cancel effect only confirms the
+                # order left the book; any cumulative fill is booked exactly
+                # once through the original LIMIT_BUY intent's own
+                # resolution, never here.
+                return self._evidence_is_terminal(evidence)
             return await self._resume_cancel(
                 intent,
                 operation_id,
@@ -244,6 +259,19 @@ class PlacementRecoveryHandler:
                 recovery_target=recovery_target,
             )
         return False
+
+    @staticmethod
+    def _evidence_is_terminal(evidence: dict[str, Any]) -> bool:
+        """Return whether exchange evidence proves a terminal order state."""
+        status = str(evidence.get("status") or "").lower()
+        return status in {
+            "closed",
+            "filled",
+            "canceled",
+            "cancelled",
+            "rejected",
+            "expired",
+        }
 
     async def _resume_buy(
         self,

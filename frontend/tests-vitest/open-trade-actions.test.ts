@@ -2,8 +2,13 @@ import { ref } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MOONWALKER_OPERATION_HEADER } from '../src/api/client'
-import { useOpenTradeActions } from '../src/composables/useOpenTradeActions'
+import {
+    evaluateManualOrderConfirm,
+    MANUAL_LIMIT_DEVIATION_GUARD_PERCENT,
+    useOpenTradeActions,
+} from '../src/composables/useOpenTradeActions'
 import type { OpenTradeRow } from '../src/helpers/openTrades'
+import { manualOrderReceiptStore } from '../src/helpers/manualOrderReceipts'
 import type { OrderMutationStatus } from '../src/helpers/orderMutations'
 
 const fetchJsonMock = vi.hoisted(() => vi.fn())
@@ -182,10 +187,43 @@ describe('open trade order actions', () => {
          expect(message.error).toHaveBeenCalledTimes(1)
         })
 
-    it('reuses an indeterminate buy operation and releases it after success', async () => {
+    it('starts the manual-order dialog blank and gates confirmation', async () => {
+        fetchJsonMock.mockResolvedValueOnce({
+            armed: false,
+            environment: 'demo',
+            exchange: 'binance',
+        })
+        const actions = useOpenTradeActions({
+            availableFunds: ref(100),
+            dialog: dialog as never,
+            message: message as never,
+        })
+
+        actions.handleManualOrderBuy(trade())
+        // Blank start: confirming without entering a spend submits nothing.
+        expect(
+            await (dialogs[0].onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+        const posts = fetchJsonMock.mock.calls.filter(
+            ([, init]) =>
+                (init as { method?: string } | undefined)?.method === 'POST',
+        )
+        expect(posts).toHaveLength(0)
+    })
+
+    it('reuses an indeterminate manual buy operation and releases it after success', async () => {
         fetchJsonMock
+            .mockResolvedValueOnce({
+                armed: false,
+                environment: 'demo',
+                exchange: 'binance',
+            })
             .mockResolvedValueOnce(mutation('indeterminate'))
-            .mockResolvedValueOnce(mutation('applied'))
+            .mockResolvedValueOnce({
+                armed: false,
+                environment: 'demo',
+                exchange: 'binance',
+            })
             .mockResolvedValueOnce(mutation('applied'))
         const actions = useOpenTradeActions({
             availableFunds: ref(100),
@@ -193,22 +231,202 @@ describe('open trade order actions', () => {
             message: message as never,
         })
 
-        actions.handleDealBuy(trade())
+        actions.handleManualOrderBuy(trade())
+        const setSpend = findInputUpdater(dialogs[0], 'Spend in USDC')
+        expect(setSpend).not.toBeNull()
+        setSpend!(50)
         await (dialogs[0].onPositiveClick as () => Promise<unknown>)()
-        actions.handleDealBuy(trade())
-        await (dialogs[1].onPositiveClick as () => Promise<unknown>)()
-        actions.handleDealBuy(trade())
-        await (dialogs[2].onPositiveClick as () => Promise<unknown>)()
+        // The awaiting-reconciliation receipt persists until dismissed.
+        expect(
+            manualOrderReceiptStore
+                .forSymbol('BTC/USDC')
+                .some((receipt) => receipt.state === 'awaiting_reconciliation'),
+        ).toBe(true)
 
-        const operationIds = fetchJsonMock.mock.calls.map(
-            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        actions.handleManualOrderBuy(trade())
+        const setSpendRetry = findInputUpdater(dialogs[1], 'Spend in USDC')
+        setSpendRetry!(50)
+        await (dialogs[1].onPositiveClick as () => Promise<unknown>)()
+
+        const posts = fetchJsonMock.mock.calls.filter(
+            ([, init]) =>
+                (init as { method?: string } | undefined)?.method === 'POST',
+        )
+        const operationIds = posts.map(
+            ([, init]) =>
+                (init as { headers: Record<string, string> }).headers[
+                    MOONWALKER_OPERATION_HEADER
+                ],
         )
         expect(operationIds[1]).toBe(operationIds[0])
-        expect(operationIds[2]).not.toBe(operationIds[0])
+        expect(posts[0][0]).toContain('type=market')
         expect(message.error).toHaveBeenCalledWith(
             expect.stringContaining('Buy outcome: indeterminate'),
             { duration: 0, closable: true },
         )
-        expect(message.success).toHaveBeenCalledTimes(2)
+        expect(message.success).toHaveBeenCalledTimes(1)
+        // Success releases the operation identity for a fresh order.
+        expect(actions.canRetry(trade(), 'manual_buy')).toBe(false)
+        manualOrderReceiptStore.dismiss('BTC/USDC', 'server-operation')
+    })
+
+    it('rejects a second manual limit while one is armed, inline', async () => {
+        fetchJsonMock
+            .mockResolvedValueOnce({
+                armed: false,
+                environment: 'demo',
+                exchange: 'binance',
+            })
+            .mockResolvedValueOnce({
+                result: '',
+                mutation: {
+                    operation_id: 'server-operation',
+                    symbol: 'BTC/USDC',
+                    action: 'manual_buy',
+                    status: 'rejected',
+                    reason_code: 'manual_limit_armed',
+                    user_message:
+                        'A manual limit is already armed for this deal. Cancel it first.',
+                    exchange_order_id: null,
+                    client_order_id: null,
+                    persisted_execution_id: null,
+                },
+            })
+        const actions = useOpenTradeActions({
+            availableFunds: ref(100),
+            dialog: dialog as never,
+            message: message as never,
+        })
+
+        actions.handleManualOrderBuy(trade())
+        const setSpend = findInputUpdater(dialogs[0], 'Spend in USDC')
+        setSpend!(50)
+        const result = await (
+            dialogs[0].onPositiveClick as () => Promise<unknown>
+        )()
+        expect(result).toBe(false)
+        // The rejection stays inline (dialog open) instead of a toast.
+        const content = (dialogs[0].content as () => unknown)()
+        expect(collectText(content).join(' ')).toContain('already armed')
+    })
+})
+
+/** Finds a rendered NInputNumber updater by aria-label inside dialog content. */
+function findInputUpdater(
+    dialogOptions: Record<string, unknown>,
+    ariaLabel: string,
+): ((value: number | null) => void) | null {
+    const content = dialogOptions.content as () => unknown
+    const walk = (node: unknown): ((value: number | null) => void) | null => {
+        if (node == null) return null
+        if (Array.isArray(node)) {
+            for (const child of node) {
+                const found = walk(child)
+                if (found) return found
+            }
+            return null
+        }
+        const vnode = node as {
+            props?: Record<string, unknown>
+            children?: unknown
+        }
+        if (
+            vnode.props?.['aria-label'] === ariaLabel &&
+            typeof vnode.props['onUpdate:value'] === 'function'
+        ) {
+            return vnode.props['onUpdate:value'] as (
+                value: number | null,
+            ) => void
+        }
+        return walk(vnode.children)
+    }
+    return walk(content())
+}
+
+/** Collects every plain-text node inside a rendered VNode tree. */
+function collectText(node: unknown, acc: string[] = []): string[] {
+    if (node == null) return acc
+    if (typeof node === 'string') {
+        acc.push(node)
+        return acc
+    }
+    if (typeof node === 'number') {
+        acc.push(String(node))
+        return acc
+    }
+    if (Array.isArray(node)) {
+        for (const child of node) {
+            collectText(child, acc)
+        }
+        return acc
+    }
+    const vnode = node as { children?: unknown }
+    collectText(vnode.children, acc)
+    return acc
+}
+
+describe('manual order confirm evaluation', () => {
+    const base = {
+        orderType: 'market' as const,
+        spend: 50 as number | null,
+        limitPrice: null as number | null,
+        deviationAcknowledged: false,
+        markPrice: 100,
+        maxAmount: 100,
+        quote: 'USDC',
+    }
+
+    it('gates a blank dialog', () => {
+        const evaluation = evaluateManualOrderConfirm({
+            ...base,
+            spend: null,
+        })
+        expect(evaluation.valid).toBe(false)
+        expect(evaluation.error).toContain('Enter the spend')
+    })
+
+    it('accepts a valid market order within the available bound', () => {
+        expect(evaluateManualOrderConfirm(base).valid).toBe(true)
+        expect(
+            evaluateManualOrderConfirm({ ...base, spend: 101 }).valid,
+        ).toBe(false)
+    })
+
+    it('requires the deviation acknowledgment beyond the guard threshold', () => {
+        const deviated = {
+            ...base,
+            orderType: 'limit' as const,
+            limitPrice: 60,
+        }
+        const unacknowledged = evaluateManualOrderConfirm(deviated)
+        expect(unacknowledged.deviationGuardActive).toBe(true)
+        expect(unacknowledged.deviationPercent).toBeCloseTo(40)
+        expect(unacknowledged.valid).toBe(false)
+        expect(unacknowledged.error).toContain('Acknowledge')
+
+        const acknowledged = evaluateManualOrderConfirm({
+            ...deviated,
+            deviationAcknowledged: true,
+        })
+        expect(acknowledged.valid).toBe(true)
+
+        const withinGuard = evaluateManualOrderConfirm({
+            ...base,
+            orderType: 'limit' as const,
+            limitPrice: 90,
+        })
+        expect(withinGuard.deviationGuardActive).toBe(false)
+        expect(withinGuard.valid).toBe(true)
+        expect(MANUAL_LIMIT_DEVIATION_GUARD_PERCENT).toBe(20)
+    })
+
+    it('requires a limit price for limit orders', () => {
+        const evaluation = evaluateManualOrderConfirm({
+            ...base,
+            orderType: 'limit',
+            limitPrice: null,
+        })
+        expect(evaluation.valid).toBe(false)
+        expect(evaluation.error).toContain('limit price')
     })
 })

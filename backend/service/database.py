@@ -1205,8 +1205,40 @@ class Database:
                     "review-based custody commands commit against.",
                     apply=self._ensure_accumulation_custody_review_revision,
                 ),
+                MigrationDefinition(
+                    version="2026-12-11-025-manual-orders",
+                    phase="schema",
+                    description="Add the armed operator manual limit buy slot "
+                    "to open trades.",
+                    apply=self._ensure_manual_order_columns,
+                ),
             )
         )
+
+    async def _ensure_manual_order_columns(self) -> None:
+        """Ensure the armed manual limit buy columns exist on existing databases."""
+        if not self.db_url.startswith("sqlite://"):
+            return
+
+        connection = Tortoise.get_connection("default")
+        _, columns = await connection.execute_query("PRAGMA table_info('opentrades')")
+        existing = {row["name"] for row in columns}
+        alter_statements = _plan_additive_column_statements(
+            "opentrades",
+            existing,
+            (
+                ("manual_limit_order_id", "TEXT NULL"),
+                ("manual_limit_order_price", "REAL NULL"),
+                ("manual_limit_order_amount", "REAL NULL"),
+                ("manual_limit_order_armed_at", "TEXT NULL"),
+            ),
+        )
+        if alter_statements:
+            await connection.execute_script("\n".join(alter_statements))
+            logging.info(
+                "Added missing OpenTrades manual-order columns: %s",
+                ", ".join(_extract_added_column_names(alter_statements)),
+            )
 
     async def _ensure_accumulation_custody_columns(self) -> None:
         """Ensure additive custody columns exist on existing SQLite databases."""

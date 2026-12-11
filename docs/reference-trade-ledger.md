@@ -49,7 +49,8 @@ are the audit trail.
 | --- | --- |
 | `base_order` | The deal's initial purchase. |
 | `safety_order` | A dynamic-DCA safety order (SO). |
-| `manual_buy` | An operator's ledger-only buy-add. |
+| `manual_buy` | An operator's ledger-only record of an outside purchase ("Record buy"); rendered as **Recorded buy** in history. |
+| `manual_order` | A real operator manual order ("Manual buy"); `order_type` carries `market` or `limit`, rendered as **Manual buy (market/limit)** in history. |
 | `partial_sell` | A partial sell that leaves inventory open. |
 | `final_sell` | The terminal sell leg that closes the deal. |
 

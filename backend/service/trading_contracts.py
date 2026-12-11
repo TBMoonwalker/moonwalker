@@ -33,6 +33,8 @@ class BuyIntent(TypedDict):
     client_order_id: NotRequired[str]
     lifecycle_snapshot: NotRequired[dict[str, Any]]
     _ai_entry_evaluation: NotRequired[Any]
+    manual_order: NotRequired[bool]
+    limit_price: NotRequired[float]
 
 
 class SellIntent(TypedDict):
