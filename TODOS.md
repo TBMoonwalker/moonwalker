@@ -193,35 +193,46 @@ vocabulary never half-ships across the split.
 **Priority:** P2 (assignment gate 2026-12-24 covers the DCA increment
 only; the accumulation increment follows it)
 
-### orjson 3.13.0: four unpatched advisories block the dependency audit gate
+### orjson 3.13.0: four unpatched advisories — mitigated via meteorjson (time-boxed)
 
-**Status:** Recorded 2026-12-11 while landing the manual-orders feature.
-The mandatory `pip-audit` step in `scripts/ci.sh` now fails on every
-branch (pre-existing; the lock is untouched by the manual-orders work):
-`orjson==3.13.0` carries PYSEC-2026-4403..4406 (CVE-2026-111186 /
-GHSA-gxwc-9pfr-x84p and friends), published 2026-12-10/11: a heap buffer
-overflow in `orjson.dumps()` when serializing strings, hash-collision key
-substitution in `orjson.loads()` that can bypass access controls, and two
-further memory-safety issues. Research findings: no fixed release exists
-(3.13.0 is the newest PyPI version; the advisory range covers 3.12.0 and
-3.13.0 with no fix versions), so there is no safe upgrade or downgrade
-target, and no maintainer incident/compromise report was found — this is
-an upstream vulnerability without a patch yet.
+**Status:** Decided and mitigated 2026-12-11 in a dedicated dependency
+changeset. `orjson==3.13.0` carries PYSEC-2026-4403..4406 (CVE-2026-
+111182/111186/111189, CVE-2026-120505/120506): a heap buffer overflow in
+`orjson.dumps()`, key-substitution via hash collisions in `orjson.loads()`
+(demonstrated JWT admin forgery and persistent cross-request cache
+poisoning), and two further memory-safety issues. No fixed upstream
+release exists (3.13.0 is newest; 3.12.x/3.11.x also affected; downgrading
+is not a workaround), and ccxt 4.5.96 hard-requires orjson, so the pin
+cannot leave the lock.
 
-**What:** Decide the mitigation in a dedicated dependency/security change
-set (not bundled into a feature PR):
-1. Re-check upstream for a fixed release on every dependency hygiene pass.
-2. If still unpatched, evaluate: (a) replacing orjson usage with stdlib
-   `json` where the hot paths allow it, (b) an audited alternative
-   (e.g., the serializer already used elsewhere in the repo), or
-   (c) a time-boxed, documented audit-gate exemption with a tracking
-   issue — each with the security research the dependency policy requires.
+**Decision:** adopted Trail of Bits' patched fork `meteorjson[orjson]==3.13.0`
+(the disclosing team's temporary fork; maintenance window ends 2027-05-31).
+The `orjson` extra installs a startup import hook (`meteorjson-orjson`
+0.1.0, ~30 lines, no lifecycle hooks) that redirects every `import orjson`
+— including ccxt's opportunistic one — to the patched code. Verification
+performed 2026-12-11 before adoption: OSV lists no advisories for
+`meteorjson`/`meteorjson-orjson`; the fork's pre-release issue tracker shows
+the hardening reports closed; the disclosure's cache-poisoning PoC is fixed
+(distinct keys preserved, including the persistent cross-call form); the
+redirect wins with real orjson installed; `ccxt.base.exchange.json_parser`
+resolves to meteorjson and its `json_dumps`/`loads` path runs on it; the
+project venv passes the same checks. The repo imports orjson nowhere
+directly (litestar uses msgspec), so ccxt is the only consumer.
 
-**Why:** The audit gate is mandatory and fails closed; shipping around it
-needs an explicit, recorded decision, and the feature lanes must not carry
-a dependency change silently.
+**Gate:** `scripts/ci.sh` carries a time-boxed `--ignore-vuln` exemption for
+exactly the four known orjson advisory IDs (comment in the audit step);
+every other vulnerability still fails the gate. The pinned orjson binary is
+unreachable at runtime while the hook is installed.
 
-**Priority:** P1 (blocks the CI gate for every branch until decided)
+**Review triggers (any of):** upstream orjson ships fixes; ccxt drops orjson
+(or makes it optional); the fork's maintenance window closes (2027-05-31 —
+Trail of Bits guarantees no handoff); OSV publishes additional orjson
+advisory IDs (extend the ignore list only after re-verifying the runtime
+mitigation covers them). On any trigger, migrate to stdlib `json`, `jiter`,
+or another reviewed serializer per the disclosure's guidance.
+
+**Priority:** P2 (gate is green with the exemption; the migration deadline
+is the hard edge)
 
 ## Completed
 
