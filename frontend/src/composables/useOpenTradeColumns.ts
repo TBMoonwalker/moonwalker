@@ -717,7 +717,7 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                             ? h(
                                   'div',
                                   {
-                                      style: 'margin-top:8px; max-width:220px; font-size:12px; color:#B4443F; text-wrap:pretty;',
+                                      style: 'margin-top:8px; max-width:220px; font-size:12px; color:var(--mw-color-error); text-wrap:pretty;',
                                   },
                                   actionError,
                               )

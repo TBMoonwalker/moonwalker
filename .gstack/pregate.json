@@ -39,6 +39,9 @@
     ".gstack/pregate.json": [
       "backend/tests/test_dependency_lock_policy.py"
     ],
+    ".gstack/ship-policy.json": [
+      "backend/tests/test_ship_policy.py"
+    ],
     "docs/dependencies.md": [],
     "VERSION": [],
     "CHANGELOG.md": [],
