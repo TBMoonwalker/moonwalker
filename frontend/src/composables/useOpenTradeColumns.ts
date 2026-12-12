@@ -497,10 +497,9 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         {
                             class: 'trade-action-button trade-action-sell',
                             'aria-label': `Sell ${rowData.symbol}`,
-                            primary: true,
+                            type: 'primary',
                             size: 'medium',
                             ghost: true,
-                            color: '#2E7D5B',
                             style: tradeActionButtonStyle,
                             disabled: options.dcaDataFresh?.value === false && !options.canRetry?.(rowData, 'manual_sell'),
                             onClick: () => options.onDealSell(rowData),
@@ -566,7 +565,7 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                             ? h(
                                   'div',
                                   {
-                                      style: 'margin-top:8px; max-width:220px; font-size:12px; color:#B4443F; text-wrap:pretty;',
+                                      style: 'margin-top:8px; max-width:220px; font-size:12px; color:var(--mw-color-error); text-wrap:pretty;',
                                   },
                                   actionError,
                               )

@@ -1193,3 +1193,50 @@ work.
 **Effort:** M
 
 **Priority:** P2
+
+## Design review follow-ups (2026-12-10, /design-review @ 192.168.6.5:8160)
+
+Deferred findings from the design audit (full report:
+`~/.gstack/projects/TBMoonwalker-moonwalker/designs/design-audit-20261210/design-audit-192.168.6.5.md`).
+Fixed in that run: FINDING-001 (`588dbb0`), 002 (`d879893`), 005 (`61927a4`),
+006 (`89ec1f0`) — verify rendered on next deploy.
+
+- **FINDING-003 (high, interaction):** primary navigation is pointer-only —
+  NMenu renders menu items as divs (no keyboard focus/activation); the desktop
+  rail is an `aside` landmark, not `nav`. Replace with route links inside a
+  named navigation landmark with `aria-current`.
+- **FINDING-004 (medium, responsive):** touch targets under the project's 44px
+  rule: theme toggle 30×30, performance range buttons 42×28, ledger row
+  actions 36px above the 520px breakpoint.
+- **FINDING-007 (medium, typography):** 10px nav captions, 13px sidebar labels,
+  11px links/status copy sit outside the documented trade-ledger exception
+  (DESIGN.md:119); raise to the 12/14px scale.
+- **FINDING-008 (medium, content):** Performance/UpnlChart canvases have no
+  data alternative (summary or table) for non-pointer users.
+- **FINDING-009 (medium, consistency):** breakpoint fragmentation — ~15 distinct
+  widths; `Charts.vue` matchMedia 768 vs the 767px CSS gate; `useViewport`
+  desktop 1200 vs the 1280 shell gate.
+- **FINDING-010 (medium, color):** scheme-blind charts/heatmap/ledger borders
+  keep legacy hexes (`#2E7D5B`/`#B4443F` candle colors, `rgba(213,219,213,…)`
+  borders); Heatmap.vue comment misattributes them to current tokens.
+- **FINDING-011 (medium, spacing):** no `--mw-spacing-*` token layer; ~44% of
+  spacing declarations off-scale; DESIGN.md's spacing section contradicts its
+  own component specs (9px/10px/18px). Reconcile the spec, then tokenize.
+- **FINDING-012 (medium, motion):** Naive UI default 300ms + layout-property
+  transitions on hover/tabs; no authored entrance. Override motion tokens and
+  gate hover motion behind `@media (hover: hover) and (pointer: fine)`.
+- **FINDING-013/014/015 (polish):** ungated `:hover` rules; radius drift
+  (8px row actions `!important`, 4/5/6/7/9px chips vs the 6/10/14 family);
+  focus rules that change border-radius (TradesView.vue:501,
+  RecoveryDcaStatus.vue:178).
+- **FINDING-016 (polish, content):** Autopilot "Latest moves" log is dominated
+  by identical "Autopilot memory is ready to assist." rows; group or dedupe.
+- **FINDING-017 (polish, interaction):** "View statistics", the logo link, and
+  "Monitoring ↗" have no hover state.
+- **Residuals from the 2026-12-10 fix wave (ship review, Step 9):**
+  - Amber cooling scores (`AutopilotMemoryView.vue` `#8a5e15`, ~2.4:1 on the
+    tinted badge in dark) belong to the FINDING-010 scheme-blind color family;
+    tokenize with the warning token when that sweep runs.
+  - Card framing remains around individually bordered Statistics KPIs and the
+    Autopilot Memory trust columns (FINDING-006 / hard-rejection #7 residual);
+    flatten to heading-led groups with the FINDING-006 follow-up.
