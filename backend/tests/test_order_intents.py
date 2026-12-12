@@ -54,7 +54,29 @@ def test_build_manual_buy_order_intent_counts_existing_safety_orders() -> None:
         "ordertype": "market",
         "so_percentage": -7.25,
         "side": "buy",
+        "manual_order": True,
     }
+
+
+def test_build_manual_buy_order_intent_limit_carries_price_and_type() -> None:
+    order = build_manual_buy_order_intent(
+        "ETH/USDT",
+        50.0,
+        {
+            "direction": "long",
+            "bot": "asap_ETH/USDT",
+            "safetyorders": [],
+        },
+        actual_pnl=0.0,
+        order_type="limit",
+        limit_price=2100.5,
+    )
+
+    assert order["ordertype"] == "limit"
+    assert order["limit_price"] == 2100.5
+    assert order["manual_order"] is True
+    assert order["safetyorder"] is True
+    assert order["order_count"] == 1
 
 
 @pytest.mark.asyncio
@@ -140,6 +162,7 @@ async def test_receive_buy_signal_builds_and_dispatches_manual_buy_order(
                 "ordertype": "market",
                 "so_percentage": -10.0,
                 "side": "buy",
+                "manual_order": True,
             },
             {"dry_run": True},
         )

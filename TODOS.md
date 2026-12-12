@@ -150,6 +150,107 @@ own regression test.
 
 **Priority:** P3
 
+### Manual orders: accumulation increment (second PR)
+
+**Status:** The DCA increment of the approved manual-orders design
+(`docs/designs/manual-order-both-modes.md`) landed 2026-12-11: shared
+`manual_orders` service, DCA manual buy (market + limit) with armed-limit
+monitoring, confirmed cancel, startup reconcile-not-quarantine (D4),
+TP-cancel-at-arm (D5), the `manual_order` ledger role + migration
+(`2026-12-11-025-manual-orders`), the unified Record buy vocabulary with
+history rendering and wording guards, the receipt/armed UI surfaces, and
+the backend proofs in `backend/tests/test_manual_orders.py`. The
+accumulation increment is the remaining work, scoped by the eng review
+tasks T5/T6-accumulation/T7-attribution.
+
+**What:**
+1. `AccumulationAction.MANUAL_BUY` lifecycle command persisted before any
+   exchange effect, with operation-id idempotency; lifecycle-owned
+   placement (not opportunity-owned) via the shared manual-order service.
+2. Accounting binding invariant extension: lifecycle-owned BUY allowed
+   only for `manual_buy` (`backend/service/accumulation/accounting.py`
+   ~104-117); role derivation (~432) needs the tagged manual role.
+3. D6 per-tag basis lots: strategy and manual lots tracked separately;
+   sales split quantity/basis/fees/proceeds pro-rata by outstanding
+   quantity per tag; strategy returns stay pure; manual P&L separate;
+   verified stable after a historical rebuild. Position total return
+   stays the whole (tags are an attribution layer).
+4. AM-5 admission: `manual_buy` requires a verified existing holding
+   (an activation awaiting its first buy rejects).
+5. Armed-limit state on the lifecycle operation; one armed manual limit
+   per activation; panel Monitoring/Cancel targets the operation.
+6. Accumulation attribution proof: timeout → restart → same-operation-ID
+   retry ⇒ one order, fill accounted once, strategy attribution and
+   opportunity spacing unchanged, tagged fill counted once.
+7. Accumulation panel UI: "Manual buy" action + the shared "Record buy"
+   vocabulary on that surface (the inventory-correction control keeps its
+   own label, unchanged).
+
+**Why:** The design phases accumulation as the second PR (eng review
+SC-2); the DCA increment and the full vocabulary landed first so the
+vocabulary never half-ships across the split.
+
+**Priority:** P2 (assignment gate 2026-12-24 covers the DCA increment
+only; the accumulation increment follows it)
+
+### orjson 3.13.0: four unpatched advisories — mitigated via meteorjson (time-boxed)
+
+**Status:** Decided and mitigated 2026-12-11 in a dedicated dependency
+changeset. `orjson==3.13.0` carries PYSEC-2026-4403..4406 (CVE-2026-
+111182/111186/111189, CVE-2026-120505/120506): a heap buffer overflow in
+`orjson.dumps()`, key-substitution via hash collisions in `orjson.loads()`
+(demonstrated JWT admin forgery and persistent cross-request cache
+poisoning), and two further memory-safety issues. No fixed upstream
+release exists (3.13.0 is newest; 3.12.x/3.11.x also affected; downgrading
+is not a workaround), and ccxt 4.5.96 hard-requires orjson, so the pin
+cannot leave the lock.
+
+**Decision:** adopted Trail of Bits' patched fork `meteorjson[orjson]==3.13.0`
+(the disclosing team's temporary fork; maintenance window ends 2027-05-31).
+The `orjson` extra installs a startup import hook (`meteorjson-orjson`
+0.1.0, ~30 lines, no lifecycle hooks) that redirects every `import orjson`
+— including ccxt's opportunistic one — to the patched code. Verification
+performed 2026-12-11 before adoption: OSV lists no advisories for
+`meteorjson`/`meteorjson-orjson`; the fork's pre-release issue tracker shows
+the hardening reports closed; the disclosure's cache-poisoning PoC is fixed
+(distinct keys preserved, including the persistent cross-call form); the
+redirect wins with real orjson installed; `ccxt.base.exchange.json_parser`
+resolves to meteorjson and its `json_dumps`/`loads` path runs on it; the
+project venv passes the same checks. The repo imports orjson nowhere
+directly (litestar uses msgspec), so ccxt is the only consumer.
+
+**Gate:** `scripts/ci.sh` carries a time-boxed `--ignore-vuln` exemption for
+exactly the four known orjson advisory IDs (comment in the audit step);
+every other vulnerability still fails the gate. The pinned orjson binary is
+unreachable at runtime while the hook is installed.
+
+**Watch (2026-12-12): ccxt is removing orjson upstream.** ccxt issue
+#31567 ("urgent(security): remove orjson as dependency") was fixed by PR
+#31570 ("fix(python): make orjson optional dependency"), merged to ccxt
+master on 2026-12-11 (commit 88567ed): orjson moved out of ccxt's base
+dependencies into an opt-in `ccxt[orjson]` extra, dropped from its `dev`
+extra, and the REST/WS JSON paths keep their stdlib-`json` fallback. A
+follow-up (#31576) adds a vulnerability warning to ccxt's AI docs. This
+fix is **not in any PyPI release yet** — the newest release is 4.5.97
+(2026-12-09, two days before the merge) and still hard-requires orjson,
+so the pinned lock is unchanged and the mitigation above stays in force.
+When the next ccxt release ships the fix: research/verify that release per
+the dependency policy, upgrade ccxt, then **remove** `meteorjson[orjson]`,
+`meteorjson-orjson`, and the four `--ignore-vuln` flags from `scripts/ci.sh`
+in one dedicated changeset, and re-run `cd scripts && ./ci.sh`. That is the
+clean end state (no orjson in the lock at all).
+
+**Review triggers (any of):** upstream orjson ships fixes; ccxt drops orjson
+(or makes it optional) — see Watch above, already merged to master, awaiting
+a release; the fork's maintenance window closes (2027-05-31 — Trail of Bits
+guarantees no handoff); OSV publishes additional orjson advisory IDs (extend
+the ignore list only after re-verifying the runtime mitigation covers them).
+On any trigger, migrate to stdlib `json`, `jiter`, or another reviewed
+serializer per the disclosure's guidance.
+
+**Priority:** P2 (gate is green with the exemption; the migration deadline
+is the hard edge; the ccxt release watch may retire the fork sooner)
+
 ## Completed
 
 ### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify

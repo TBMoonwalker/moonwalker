@@ -124,11 +124,27 @@ if [ "${MOONWALKER_RUN_E2E:-0}" = "1" ]; then
 else
     RESULTS+=("SKIP: Frontend dry-run E2E (set MOONWALKER_RUN_E2E=1)")
 fi
+# Time-boxed audit exemption (2026-12-11, see TODOS.md "orjson 3.13.0"):
+# orjson 3.13.0 carries four unpatched advisories with no fixed upstream
+# release, and ccxt 4.5.96 hard-requires orjson, so the pin cannot leave
+# the lock. The runtime is mitigated instead: meteorjson[orjson] installs
+# a startup import hook that redirects every `import orjson` (including
+# ccxt's) to Trail of Bits' patched fork, making the pinned orjson binary
+# unreachable at runtime. These ignores cover only the four known orjson
+# advisory IDs; every other vulnerability still fails the gate. Review on
+# any of: upstream orjson ships fixes, ccxt drops orjson, or the fork's
+# maintenance window closes (2027-05-31). If OSV publishes additional
+# orjson advisory IDs, extend this list only after re-verifying the
+# runtime mitigation still covers them.
 run_step "Python dependency audit" \
     "$PYTHON_BIN" -m pip_audit \
     --disable-pip \
     --progress-spinner off \
     --strict \
+    --ignore-vuln PYSEC-2026-4403 \
+    --ignore-vuln PYSEC-2026-4404 \
+    --ignore-vuln PYSEC-2026-4405 \
+    --ignore-vuln PYSEC-2026-4406 \
     --requirement "$ROOT_DIR/backend/requirements-dev.txt"
 run_step "npm vulnerability audit" npm --prefix "$ROOT_DIR/frontend" audit --audit-level=high
 run_step "npm registry signatures" npm --prefix "$ROOT_DIR/frontend" audit signatures

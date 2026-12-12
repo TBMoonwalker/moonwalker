@@ -971,6 +971,29 @@ class Dca:
         if reconciled:
             return
 
+        # Monitor an armed operator manual limit buy: book terminal fills,
+        # clear dead slots. A manual fill keeps the deal open, so this never
+        # short-circuits the sell evaluation below.
+        if trades.get("manual_limit_order_id"):
+            if expected_snapshot is None:
+                await self.order_lifecycle.reconcile_manual_limit_order(
+                    trades,
+                    self.config or {},
+                )
+            else:
+                await self.order_lifecycle.reconcile_manual_limit_order(
+                    trades,
+                    self.config or {},
+                    expected_snapshot=expected_snapshot,
+                )
+            reloaded = await self.order_lifecycle.trades.get_trades_for_orders(
+                trades["symbol"]
+            )
+            if reloaded:
+                if expected_snapshot is not None:
+                    reloaded["_lifecycle_snapshot"] = expected_snapshot
+                trades = reloaded
+
         sellable_amount = float(
             trades.get("sellable_amount") or trades.get("total_amount") or 0.0
         )

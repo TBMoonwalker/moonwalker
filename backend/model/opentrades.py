@@ -40,6 +40,11 @@ class OpenTrades(Model):
     tp_limit_order_price = fields.FloatField(null=True)
     tp_limit_order_amount = fields.FloatField(null=True)
     tp_limit_order_armed_at = fields.TextField(null=True)
+    # Armed operator manual limit buy (single slot per deal; NULL when none).
+    manual_limit_order_id = fields.CharField(max_length=128, null=True)
+    manual_limit_order_price = fields.FloatField(null=True)
+    manual_limit_order_amount = fields.FloatField(null=True)
+    manual_limit_order_armed_at = fields.TextField(null=True)
     dca_sizing_mode = fields.CharField(max_length=32, default="legacy_factors")
     dca_policy_json = fields.TextField(null=True)
     dca_reference_price = fields.FloatField(default=0.0)

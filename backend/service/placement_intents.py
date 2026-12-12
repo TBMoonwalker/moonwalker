@@ -43,7 +43,22 @@ class PlacementAction(StrEnum):
     BUY = "buy"
     SELL = "sell"
     LIMIT_SELL = "limit_sell"
+    LIMIT_BUY = "limit_buy"
     CANCEL = "cancel"
+
+
+def is_monitored_manual_limit(intent: Any) -> bool:
+    """Return whether one intent is an armed manual limit resting on the exchange.
+
+    A reconciled manual limit buy stays intentionally non-terminal while it
+    rests (design D4): it is monitored, not unresolved state, so the startup
+    readiness gate must not halt the instance for it.
+    """
+    return str(
+        getattr(intent, "action", "") or ""
+    ) == PlacementAction.LIMIT_BUY.value and str(
+        getattr(intent, "state", "") or ""
+    ) in {PlacementIntentState.ACCEPTED.value, PlacementIntentState.RECONCILING.value}
 
 
 @dataclass(frozen=True)
@@ -198,6 +213,11 @@ _SAFE_REQUEST_KEYS = BUY_RECOVERY_CONTEXT_KEYS | frozenset(
         "accumulation_operation_id",
         "accumulation_action",
         "_execution_scope",
+        # Manual-order markers: the ledger role (manual_order) and the
+        # buy-side cancel interpretation (manual_limit_buy) must survive
+        # request serialization so recovery never re-infers them.
+        "manual_order",
+        "manual_limit_buy",
     }
 )
 
@@ -695,6 +715,35 @@ class PlacementIntentService:
                 PlacementIntentState.RESTORED_QUARANTINED.value,
             ]
         ).order_by("created_at")
+
+    @staticmethod
+    async def list_latest_engine_manual_cancel(symbol: str) -> dict[str, Any] | None:
+        """Return the newest engine-triggered manual limit cancel evidence.
+
+        Used to announce engine cancels to the operator: the armed manual
+        limit never disappears silently (committed lifecycle).
+        """
+        rows = await model.PlacementIntent.filter(
+            symbol=symbol,
+            action=PlacementAction.CANCEL.value,
+            side="buy",
+        ).order_by("-updated_at")[:20]
+        for row in rows:
+            request = deserialize_placement_payload(row.request_json)
+            if not request.get("manual_limit_buy"):
+                continue
+            result = deserialize_placement_payload(row.result_json)
+            if str(result.get("canceled_by") or "") != "engine":
+                continue
+            return {
+                "operation_id": str(row.operation_id),
+                "exchange_order_id": str(row.exchange_order_id or "") or None,
+                "state": str(row.state),
+                "canceled_at": (
+                    row.updated_at.isoformat() if row.updated_at is not None else None
+                ),
+            }
+        return None
 
     @staticmethod
     async def get(operation_id: str) -> Any | None:

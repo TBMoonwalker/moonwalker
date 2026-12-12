@@ -1,9 +1,10 @@
 # How to operate a Dynamic DCA trade manually
 
-Sell inventory, stop a deal without selling, add a manual buy row, pause one
-mission, and react correctly when an order action comes back `indeterminate`,
-`quarantined`, or `stale`. These are the day-to-day operator actions for
-classic-DCA deals; the automatic behavior behind them is explained in
+Sell inventory, stop a deal without selling, record an outside purchase, place
+a real manual buy (market or limit), pause one mission, and react correctly
+when an order action comes back `indeterminate`, `quarantined`, or `stale`.
+These are the day-to-day operator actions for classic-DCA deals; the
+automatic behavior behind them is explained in
 [how a ticker becomes a DCA order](explanation-dca-trading.md).
 
 ## Prerequisites
@@ -34,25 +35,59 @@ the valuation. If the TP-limit cancellation fails, the stop is refused and the
 trade stays open (the `tp_cancel_failed` status is the mission-pause variant;
 see below).
 
-## Add a manual buy row
+## Record a buy (ledger only)
 
-`POST /orders/buy/manual` with JSON `{"symbol", "date", "price", "amount"}`
-appends a ledger-only buy — **no exchange order is placed**. Use it to record
-a purchase you made outside Moonwalker so the deal's average and P&L reflect
-it.
+**Record buy** — `POST /orders/buy/manual` with JSON
+`{"symbol", "date", "price", "amount"}` — appends a ledger-only buy: **no
+exchange order is placed**. Use it to record a purchase you made outside
+Moonwalker so the deal's average and P&L reflect it. The shared label is
+"Record buy" in both trading modes; it is additions-only (the accumulation
+inventory-correction control keeps its own separate label and confirmation).
 
 - Requires an existing open trade for the symbol; older dates than the deal's
   open are rejected; a paused mission rejects it.
 - Over-budget manual buys **warn but persist** (`capital_budget_warning`):
   ledger rows are not exchange exposure, so the capital budget does not
   hard-fail them the way it does live buys.
-- The row appears in the deal's execution history as a `manual_buy` role.
+- The row appears in the deal's execution history as a `manual_buy` role,
+  rendered as **Recorded buy**.
 
-## Add a safety-order-sized buy
+## Place a manual buy (real order)
 
-`POST /orders/buy/{symbol}/{ordersize}` (`ordersize` in quote currency) adds a
-manual safety-order buy to an open deal. It passes the same capital lease,
-delisting gate, and placement journal as engine-placed SOs.
+**Manual buy** — `POST /orders/buy/{symbol}/{ordersize}` with optional query
+parameters `type=market|limit` (default `market`) and `price` (required for
+`limit`) places a real exchange order through the same capital lease,
+delisting gate, denylist gate, and placement journal as engine-placed
+safety orders. The row records as a `manual_order` role with the order type,
+rendered as **Manual buy (market)** or **Manual buy (limit)**.
+
+- **Market**: fills immediately and records with the safety-order math
+  (actual-PnL SO percentage).
+- **Limit**: the order rests on the exchange and Moonwalker monitors it until
+  it fills or you cancel it. Arming a manual limit cancels the deal's armed
+  proactive TP first (announced), so exactly one resting order exists per
+  deal. Partial fills stay armed. The reserved quote stays owned by the
+  unresolved placement intent until the order reaches a terminal state —
+  this survives restart.
+- **One armed manual limit per deal**: a second limit while one is armed is
+  rejected with `manual_limit_armed`.
+- **Blocked exits**: while a manual limit is armed, the operator Sell and Stop
+  actions are refused (`manual_limit_armed` — cancel the armed limit first).
+  Engine-driven TP/SL/autopilot sells are never blocked: the engine cancels
+  the armed manual limit first through the confirmed-cancel path, aborts the
+  sell if that cancel fails, and always announces the cancel.
+- **Cancel**: `POST /orders/manual-limit/{symbol}/cancel` cancels the armed
+  limit explicitly; any cumulative fill is booked exactly once and the unused
+  reservation is released. There is no timeout expiry.
+- **Armed state**: `GET /orders/manual-limit/{symbol}/status` returns the
+  derived armed indicator (order id, price, amount, reserved quote,
+  environment badge, last engine cancel), derived from persisted state so it
+  survives reload and restart.
+- The dialog shows a three-state venue badge (LIVE / SANDBOX / DEMO —
+  `dry_run` enables CCXT demo trading, so demo orders are labelled DEMO, not
+  read-only) and starts blank; the confirm button restates amount and type.
+  A limit price deviating more than 20% from the mark requires an explicit
+  acknowledgment.
 
 ## Pause one mission
 

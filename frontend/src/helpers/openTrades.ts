@@ -52,6 +52,10 @@ export type OpenTradeRow = {
     unsellable_reason?: string | null
     unsellable_min_notional?: number | null
     unsellable_estimated_notional?: number | null
+    manual_limit_order_id?: string | null
+    manual_limit_order_price?: number | null
+    manual_limit_order_amount?: number | null
+    manual_limit_order_armed_at?: string | null
 }
 
 export const TIMEFRAME_CHOICES: TimeframeChoice[] = [

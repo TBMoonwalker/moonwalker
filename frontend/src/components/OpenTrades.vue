@@ -183,6 +183,8 @@ const denylistValue = computed(() =>
 )
 const {
     handleAddManualBuy,
+    handleManualOrderBuy,
+    handleManualLimitCancel,
     handleDealSell,
     handleDealStop,
     handleDealDeny,
@@ -228,6 +230,8 @@ const {
         if (!isOpenTradeRowExpanded(rowData)) toggleOpenTradeRow(rowData, true)
     },
     onAddManualBuy: handleAddManualBuy,
+    onManualOrderBuy: handleManualOrderBuy,
+    onManualLimitCancel: handleManualLimitCancel,
     onDealSell: handleDealSell,
     onDealStop: handleDealStop,
     onDealDeny: handleDealDeny,

@@ -173,6 +173,11 @@ def _resolve_buy_execution_role(payload: Mapping[str, Any]) -> str:
         return "base_order"
     if str(payload.get("orderid") or "").startswith("manual-add-"):
         return "manual_buy"
+    if bool(payload.get("manual_order")):
+        # Real operator manual orders keep the safety-order accounting but
+        # carry their own ledger role so history and analytics can separate
+        # them from strategy safety orders (design D2).
+        return "manual_order"
     if bool(payload.get("safetyorder")):
         return "safety_order"
     return "buy"

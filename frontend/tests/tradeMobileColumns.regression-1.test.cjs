@@ -89,9 +89,17 @@ test('tablet closed trades keeps cost and PnL columns visible', () => {
 
 test('mobile open trade actions expose icon buttons with accessible labels', () => {
     assert.match(openTradeColumnsSource, /class: 'trade-action-button trade-action-sell'/)
-    assert.match(openTradeColumnsSource, /'aria-label': `Sell \$\{rowData\.symbol\}`/)
+    assert.match(openTradeColumnsSource, /: `Sell \$\{rowData\.symbol\}`/)
+    assert.match(
+        openTradeColumnsSource,
+        /Sell blocked: cancel armed manual limit first/,
+    )
     assert.match(openTradeColumnsSource, /class: 'trade-action-button trade-action-stop'/)
-    assert.match(openTradeColumnsSource, /'aria-label': `Stop \$\{rowData\.symbol\}`/)
+    assert.match(openTradeColumnsSource, /: `Stop \$\{rowData\.symbol\}`/)
+    assert.match(
+        openTradeColumnsSource,
+        /Stop blocked: cancel armed manual limit first/,
+    )
     assert.match(openTradeColumnsSource, /if \(options\.isMobile\.value\)/)
     assert.match(openTradeColumnsSource, /key: 'stop'/)
     assert.match(openTradeColumnsSource, /options\.isMobile\.value\s*\?\s*\[sellAction, renderOverflowActions\(rowData\)\]/)

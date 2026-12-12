@@ -2,6 +2,25 @@
 # ../scripts/compile_requirements.sh after changing this file.
 cachetools==8.0.5
 ccxt==4.5.96
+# orjson mitigation (2026-12-11): orjson carries four unpatched advisories
+# (PYSEC-2026-4403..4406; CVE-2026-111182/111186/111189, CVE-2026-120505/
+# 120506) with no fixed upstream release, and ccxt 4.5.96 hard-requires
+# orjson, so the vulnerable pin cannot leave the lock. meteorjson is
+# Trail of Bits' patched fork (the disclosing team); its `orjson` extra
+# installs a startup import hook that redirects every `import orjson` —
+# including ccxt's opportunistic one — to the patched code, making the
+# pinned orjson binary unreachable at runtime. Verified 2026-12-11: the
+# redirect wins with real orjson installed, the disclosure's cache-
+# poisoning PoC is fixed, OSV lists no advisories for either package, and
+# ccxt's json_dumps/loads path runs on meteorjson. The pip-audit gate in
+# scripts/ci.sh carries the matching time-boxed exemption. Review triggers:
+# upstream orjson ships fixes, ccxt drops orjson (merged to ccxt master
+# 2026-12-11 via PR #31570 — orjson is now an opt-in extra — but not yet in
+# a PyPI release; on the next release, upgrade ccxt and drop this fork), or
+# the fork's maintenance window closes (2027-05-31) — then migrate to
+# stdlib json or another reviewed serializer. See TODOS.md "orjson 3.13.0"
+# for the full record.
+meteorjson[orjson]==3.13.0
 pandas==3.1.2
 # Reviewed timezone engine for pandas, including post-2038 TZif support.
 # 4.0.0 (2026-11-01) drops the `six` dependency and tightens isoparse; the

@@ -73,12 +73,14 @@ async def buy_order(
     ordersize: FromPath[str],
     request: Request[Any, Any, Any],
 ) -> Any:
-    """Create a buy order for the specified symbol and size.
+    """Create a manual buy order for the specified symbol and size.
 
     Args:
         symbol: Trading pair symbol (e.g., "BTCUSDT").
         ordersize: Order size in quote currency.
-        request: HTTP request carrying an optional durable operation ID.
+        request: HTTP request carrying an optional durable operation ID and
+            the optional manual order type ("market" default, "limit" with
+            a "price" query parameter).
 
     Returns:
         Legacy result status plus the typed mutation result.
@@ -91,16 +93,79 @@ async def buy_order(
         operation_id = _operation_id_from_request(request)
     except ValueError as exc:
         return json_response({"result": "", "error": str(exc)}, 400)
+    query = request.query_params
+    order_type = str(query.get("type") or "market")
+    limit_price_raw = query.get("price")
+    limit_price: float | None = None
+    if limit_price_raw not in (None, ""):
+        try:
+            limit_price = float(limit_price_raw)
+        except (TypeError, ValueError):
+            return json_response(
+                {"result": "", "error": "The limit price must be a number."}, 400
+            )
+    try:
+        ordersize_value = float(ordersize)
+    except (TypeError, ValueError):
+        return json_response(
+            {"result": "", "error": "The order size must be a number."}, 400
+        )
     mutation = await order_lifecycle.receive_buy_signal_result(
         symbol,
-        ordersize,
+        ordersize_value,
         config,
         operation_id=operation_id,
+        order_type=order_type,
+        limit_price=limit_price,
     )
     return {
         "result": "new_so" if mutation.applied else "",
         "mutation": mutation.to_dict(),
     }
+
+
+@post(path="/orders/manual-limit/{symbol:str}/cancel", status_code=200)
+async def cancel_manual_limit_order(
+    symbol: FromPath[str],
+    request: Request[Any, Any, Any],
+) -> Any:
+    """Cancel the armed operator manual limit buy for a symbol.
+
+    Cancellation is always explicit; the armed order reserves its quote
+    capital until it fills or is cancelled.
+
+    Args:
+        symbol: Trading pair symbol.
+        request: HTTP request carrying an optional durable operation ID.
+
+    Returns:
+        The typed mutation result for the cancellation.
+    """
+    config = await Config.instance()
+    try:
+        operation_id = _operation_id_from_request(request)
+    except ValueError as exc:
+        return json_response({"result": "", "error": str(exc)}, 400)
+    mutation = await order_lifecycle.cancel_manual_limit_order(
+        symbol,
+        config,
+        operation_id=operation_id,
+    )
+    return {
+        "result": "cancel" if mutation.applied else "",
+        "mutation": mutation.to_dict(),
+    }
+
+
+@get(path="/orders/manual-limit/{symbol:str}/status", status_code=200)
+async def manual_limit_status(symbol: FromPath[str]) -> Any:
+    """Return the derived armed-manual-limit state for a symbol.
+
+    Derived from persisted state, so the dashboard can render the armed
+    indicator and receipt context after reload or restart.
+    """
+    config = await Config.instance()
+    return await order_lifecycle.manual_limit_status(symbol, config)
 
 
 @post(path="/orders/stop/{symbol:str}", status_code=200)
@@ -275,6 +340,8 @@ route_handlers = [
     sell_order,
     buy_order,
     stop_order,
+    cancel_manual_limit_order,
+    manual_limit_status,
     add_manual_buy,
     list_placement_recovery,
     repair_placement_intent,
