@@ -224,15 +224,32 @@ exactly the four known orjson advisory IDs (comment in the audit step);
 every other vulnerability still fails the gate. The pinned orjson binary is
 unreachable at runtime while the hook is installed.
 
+**Watch (2026-12-12): ccxt is removing orjson upstream.** ccxt issue
+#31567 ("urgent(security): remove orjson as dependency") was fixed by PR
+#31570 ("fix(python): make orjson optional dependency"), merged to ccxt
+master on 2026-12-11 (commit 88567ed): orjson moved out of ccxt's base
+dependencies into an opt-in `ccxt[orjson]` extra, dropped from its `dev`
+extra, and the REST/WS JSON paths keep their stdlib-`json` fallback. A
+follow-up (#31576) adds a vulnerability warning to ccxt's AI docs. This
+fix is **not in any PyPI release yet** — the newest release is 4.5.97
+(2026-12-09, two days before the merge) and still hard-requires orjson,
+so the pinned lock is unchanged and the mitigation above stays in force.
+When the next ccxt release ships the fix: research/verify that release per
+the dependency policy, upgrade ccxt, then **remove** `meteorjson[orjson]`,
+`meteorjson-orjson`, and the four `--ignore-vuln` flags from `scripts/ci.sh`
+in one dedicated changeset, and re-run `cd scripts && ./ci.sh`. That is the
+clean end state (no orjson in the lock at all).
+
 **Review triggers (any of):** upstream orjson ships fixes; ccxt drops orjson
-(or makes it optional); the fork's maintenance window closes (2027-05-31 —
-Trail of Bits guarantees no handoff); OSV publishes additional orjson
-advisory IDs (extend the ignore list only after re-verifying the runtime
-mitigation covers them). On any trigger, migrate to stdlib `json`, `jiter`,
-or another reviewed serializer per the disclosure's guidance.
+(or makes it optional) — see Watch above, already merged to master, awaiting
+a release; the fork's maintenance window closes (2027-05-31 — Trail of Bits
+guarantees no handoff); OSV publishes additional orjson advisory IDs (extend
+the ignore list only after re-verifying the runtime mitigation covers them).
+On any trigger, migrate to stdlib `json`, `jiter`, or another reviewed
+serializer per the disclosure's guidance.
 
 **Priority:** P2 (gate is green with the exemption; the migration deadline
-is the hard edge)
+is the hard edge; the ccxt release watch may retire the fork sooner)
 
 ## Completed
 

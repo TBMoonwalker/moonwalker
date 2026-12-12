@@ -14,9 +14,12 @@ ccxt==4.5.96
 # poisoning PoC is fixed, OSV lists no advisories for either package, and
 # ccxt's json_dumps/loads path runs on meteorjson. The pip-audit gate in
 # scripts/ci.sh carries the matching time-boxed exemption. Review triggers:
-# upstream orjson ships fixes, ccxt drops orjson, or the fork's maintenance
-# window closes (2027-05-31) — then migrate to stdlib json or another
-# reviewed serializer. See TODOS.md "orjson 3.13.0" for the full record.
+# upstream orjson ships fixes, ccxt drops orjson (merged to ccxt master
+# 2026-12-11 via PR #31570 — orjson is now an opt-in extra — but not yet in
+# a PyPI release; on the next release, upgrade ccxt and drop this fork), or
+# the fork's maintenance window closes (2027-05-31) — then migrate to
+# stdlib json or another reviewed serializer. See TODOS.md "orjson 3.13.0"
+# for the full record.
 meteorjson[orjson]==3.13.0
 pandas==3.1.2
 # Reviewed timezone engine for pandas, including post-2038 TZif support.
