@@ -10,6 +10,12 @@
       "finding": "env.kv",
       "paths": ["backend/tests/test_msv_preflight.py"],
       "reason": "test fixture: AppConfig key/value row for trade_lifecycle_mode in the MSV preflight tests; enum value, no credential"
+    },
+    {
+      "finding": "env.kv",
+      "paths": ["frontend/src/composables/useOpenTradeColumns.ts"],
+      "pattern": "manual-(order|limit-cancel)'",
+      "reason": "false positive: Naive UI NDropdown option keys 'manual-order' and 'manual-limit-cancel' (menu identifiers for the Manual buy / Cancel remainder rows, matched in onSelect) — required option API, not credentials; the value-literal env.kv heuristic flagged them 2026-12-12. Pattern is scoped to those two exact literals; any other env.kv hit in the file still fails."
     }
   ],
   "dependencies": {
