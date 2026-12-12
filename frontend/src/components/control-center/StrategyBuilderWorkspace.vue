@@ -279,7 +279,7 @@ const {
 
 .strategy-builder
     :deep(.n-button.n-button--primary-type:not(.n-button--disabled) .n-button__content) {
-    color: #f7f8f6;
+    color: var(--mw-color-surface-panel);
 }
 
 .strategy-builder

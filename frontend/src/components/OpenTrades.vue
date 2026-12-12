@@ -367,7 +367,7 @@ onMounted(async () => {
 }
 
 :deep(.green .profit) {
-    color: #2E7D5B !important;
+    color: var(--mw-color-success) !important;
 }
 
 :deep(.trade-row-clickable) {
