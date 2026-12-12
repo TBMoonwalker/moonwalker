@@ -166,9 +166,9 @@ def _lifecycle(
     trades: _FakeManualTrades,
 ) -> tuple[DcaOrderLifecycle, _FakeManualExchange]:
     exchange = _FakeManualExchange()
-    lifecycle = DcaOrderLifecycle(trades=trades)  # type: ignore[arg-type]
-    lifecycle.exchange = exchange  # type: ignore[assignment]
-    lifecycle.delisting_protection = _AllowedDelisting()  # type: ignore[assignment]
+    lifecycle = DcaOrderLifecycle(trades=trades)
+    lifecycle.exchange = exchange
+    lifecycle.delisting_protection = _AllowedDelisting()
     return lifecycle, exchange
 
 
@@ -435,8 +435,8 @@ async def test_monitored_manual_limit_does_not_halt_the_startup_gate(
             _classic_route,
         )
         reconciler = PlacementReconciler(
-            _LookupExchange(),  # type: ignore[arg-type]
-            resume_placement=None,  # type: ignore[arg-type]
+            _LookupExchange(),
+            resume_placement=None,
             intents=intents,
         )
 
@@ -516,9 +516,9 @@ async def test_same_operation_id_retry_never_duplicates_a_manual_buy(
         )
 
         trades = _FakeManualTrades()
-        lifecycle = DcaOrderLifecycle(trades=trades)  # type: ignore[arg-type]
-        lifecycle.exchange = _FakeManualExchange()  # type: ignore[assignment]
-        lifecycle.delisting_protection = _AllowedDelisting()  # type: ignore[assignment]
+        lifecycle = DcaOrderLifecycle(trades=trades)
+        lifecycle.exchange = _FakeManualExchange()
+        lifecycle.delisting_protection = _AllowedDelisting()
         lifecycle.placement_intents = intents
         lifecycle.routing.placement_intents = intents
 

@@ -73,7 +73,7 @@ async def test_manual_limit_arm_requires_an_open_trade() -> None:
         async def get_open_trades_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
             return []
 
-    lifecycle, exchange = _lifecycle(_NoTrades())  # type: ignore[arg-type]
+    lifecycle, exchange = _lifecycle(_NoTrades())
 
     armed = await lifecycle.receive_manual_limit_order(_limit_order(), {})
 
@@ -91,7 +91,7 @@ async def test_manual_limit_arm_honors_the_mission_pause_gate() -> None:
                 "automation_paused": True,
             }
 
-    lifecycle, exchange = _lifecycle(_PausedTrades())  # type: ignore[arg-type]
+    lifecycle, exchange = _lifecycle(_PausedTrades())
 
     armed = await lifecycle.receive_manual_limit_order(_limit_order(), {})
 
@@ -104,7 +104,7 @@ async def test_manual_limit_arm_honors_the_mission_pause_gate() -> None:
 async def test_manual_limit_arm_passes_the_delisting_gate() -> None:
     trades = _FakeManualTrades()
     lifecycle, exchange = _lifecycle(trades)
-    lifecycle.delisting_protection = _BlockedDelisting()  # type: ignore[assignment]
+    lifecycle.delisting_protection = _BlockedDelisting()
 
     armed = await lifecycle.receive_manual_limit_order(_limit_order(), {})
 
@@ -167,7 +167,7 @@ async def test_manual_limit_arm_surfaces_indeterminate_submission(monkeypatch) -
             action="limit_buy", symbol="ETH/USDC", client_order_id=None
         )
 
-    exchange.place_spot_limit_buy = _indeterminate  # type: ignore[method-assign]
+    exchange.place_spot_limit_buy = _indeterminate
 
     armed = await lifecycle.receive_manual_limit_order(_limit_order(), {})
 
@@ -184,7 +184,7 @@ async def test_manual_limit_arm_rejects_a_proven_rejection() -> None:
     async def _rejected(_order: dict[str, Any], _config: dict[str, Any]):
         return None
 
-    exchange.place_spot_limit_buy = _rejected  # type: ignore[method-assign]
+    exchange.place_spot_limit_buy = _rejected
 
     armed = await lifecycle.receive_manual_limit_order(_limit_order(), {})
 
@@ -206,7 +206,7 @@ async def test_manual_limit_arm_compensates_when_the_slot_cannot_persist() -> No
         ) -> bool:
             return False
 
-    lifecycle, exchange = _lifecycle(_UnpersistableTrades())  # type: ignore[arg-type]
+    lifecycle, exchange = _lifecycle(_UnpersistableTrades())
 
     armed = await lifecycle.receive_manual_limit_order(_limit_order(), {})
 
@@ -298,7 +298,7 @@ async def test_manual_limit_cancel_reports_indeterminate_when_unconfirmed() -> N
             self.cancellations.append((symbol, order_id))
             return None
 
-    lifecycle.exchange = _UnclearingExchange()  # type: ignore[assignment]
+    lifecycle.exchange = _UnclearingExchange()
 
     result = await lifecycle.cancel_manual_limit_order("ETH/USDC", {})
 
@@ -439,9 +439,7 @@ async def test_manual_limit_reconcile_keeps_the_slot_when_booking_fails(
         )
         lifecycle.placement_intents = intents
         lifecycle.routing.placement_intents = intents
-        lifecycle.reconciler_factory = lambda: _FakeReconciler(  # type: ignore[assignment]
-            "quarantined"
-        )
+        lifecycle.reconciler_factory = lambda: _FakeReconciler("quarantined")
 
         reconciled = await lifecycle.reconcile_manual_limit_order(
             await trades.get_trades_for_orders("ETH/USDC"), config
@@ -488,7 +486,7 @@ async def test_find_manual_limit_intent_distinguishes_resting_states(
         operation_id = str(prepared.operation_id)
 
         trades = _FakeManualTrades(armed=True)
-        lifecycle = DcaOrderLifecycle(trades=trades)  # type: ignore[arg-type]
+        lifecycle = DcaOrderLifecycle(trades=trades)
         lifecycle.placement_intents = intents
         lifecycle.placement_workflow.intents = intents
 
@@ -562,11 +560,11 @@ async def test_resolve_manual_limit_terminal_books_and_rejects(
             return resolved
 
         trades = _FakeManualTrades(armed=True)
-        lifecycle = DcaOrderLifecycle(trades=trades)  # type: ignore[arg-type]
+        lifecycle = DcaOrderLifecycle(trades=trades)
         lifecycle.placement_intents = intents
         lifecycle.placement_workflow.intents = intents
         reconciler = _FakeReconciler("completed")
-        lifecycle.reconciler_factory = lambda: reconciler  # type: ignore[assignment]
+        lifecycle.reconciler_factory = lambda: reconciler
 
         await _create_accepted("manual_buy-resolve-1")
         resolved = await lifecycle._resolve_manual_limit_terminal(
@@ -622,7 +620,7 @@ async def test_engine_cancel_helper_treats_unarmed_deals_as_clear() -> None:
         async def get_open_trades_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
             return []
 
-    lifecycle.trades = _NoRowTrades()  # type: ignore[assignment]
+    lifecycle.trades = _NoRowTrades()
     assert await lifecycle._cancel_manual_limit_for_sell("ETH/USDC", {}) is True
 
 
