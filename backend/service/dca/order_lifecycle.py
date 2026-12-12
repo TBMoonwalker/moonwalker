@@ -2560,6 +2560,17 @@ class DcaOrderLifecycle:
             reason_code = "mutation_applied"
             message = "The trade was stopped."
         else:
+            # The under-lock close-while-armed guard in _receive_stop_signal
+            # refuses a stop that raced with a manual limit arming; report
+            # the typed rejection so the operator gets the unblock action
+            # (cancel the armed limit first) instead of a generic refusal.
+            armed_block = await self._operator_armed_manual_limit_rejection(
+                normalized_symbol,
+                action="manual_stop",
+                operation_id=operation_id,
+            )
+            if armed_block is not None:
+                return armed_block
             current_trade = await self.routing.load_fresh_trade(normalized_symbol)
             is_stale = current_trade is not None and not snapshots_match(
                 snapshot,
@@ -2596,6 +2607,25 @@ class DcaOrderLifecycle:
         if await self.routing.reject_legacy_lifecycle(symbol, "manual_stop"):
             return False
         try:
+            # Close-while-armed guard (authoritative, under the mutation
+            # lock): closing removes the open-trade row that owns the armed
+            # manual-limit slot, so proceeding while armed would orphan the
+            # resting order — unreachable by cancel/status, which read the
+            # slot. The entry rejection in receive_stop_signal_result is
+            # not atomic with the close (a manual limit can arm in
+            # between), so the guard is re-checked here. Operator stop is
+            # refused while armed (explicit cancel first); engine sells
+            # cancel the armed limit before selling and are unaffected.
+            open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
+            if (
+                open_trade_rows
+                and str(open_trade_rows[0].get("manual_limit_order_id") or "").strip()
+            ):
+                logging.warning(
+                    "Refusing stop for %s: a manual limit is armed; cancel it first.",
+                    symbol,
+                )
+                return False
             canceled = await self._cancel_tp_limit_order_locked(
                 symbol,
                 config or {},

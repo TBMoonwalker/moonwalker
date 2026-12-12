@@ -652,3 +652,48 @@ async def test_reconcile_manual_limit_ignores_a_missing_exchange_order() -> None
 
     assert reconciled is False
     assert trades.clear_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("classic_lifecycle_route")
+async def test_locked_stop_is_refused_while_a_manual_limit_is_armed() -> None:
+    # Race proof: the entry rejection in receive_stop_signal_result is not
+    # atomic with the close. A manual limit armed after the entry check but
+    # before the mutation lock must make the locked stop refuse, so closing
+    # can never delete the open-trade row that owns the armed slot and
+    # orphan the resting order (no fill may land after close).
+    trades = _FakeManualTrades(armed=True)
+    lifecycle, exchange = _lifecycle(trades)
+
+    stopped = await lifecycle.receive_stop_signal("ETH/USDC", {})
+
+    assert stopped is False
+    assert exchange.cancellations == []
+    assert trades.clear_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("classic_lifecycle_route")
+async def test_stop_reports_typed_rejection_when_the_lock_guard_refuses(
+    monkeypatch,
+) -> None:
+    # Result-mapping proof: when the under-lock guard refuses a stop that
+    # raced with arming, the operator result must carry the typed
+    # manual_limit_armed rejection (unblock action), not a generic refusal.
+    trades = _FakeManualTrades()
+    lifecycle, _exchange = _lifecycle(trades)
+
+    async def _racing_stop(*_args: Any, **_kwargs: Any) -> bool:
+        # The concurrent arm lands after the entry check, before the lock;
+        # the under-lock guard then refuses the close.
+        await trades.set_manual_limit_order(
+            "ETH/USDC", order_id="manual-limit-1", price=80.0, amount=2.0
+        )
+        return False
+
+    monkeypatch.setattr(lifecycle, "receive_stop_signal", _racing_stop)
+
+    result = await lifecycle.receive_stop_signal_result("ETH/USDC", {})
+
+    assert result.status.value == "rejected"
+    assert result.reason_code == "manual_limit_armed"
