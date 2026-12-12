@@ -59,9 +59,10 @@ All notable changes to Moonwalker are documented in this file.
   "interpreter not found or not executable" (including bare command names
   resolved through PATH) from "environment is missing the dev tools", so
   the suggested remedy matches the actual failure.
-- **The AI Trust Cockpit reads as one panel.** Local Calibration is now a
-  divider-delimited sub-section instead of a card nested inside the cockpit
-  card.
+- **Merged work no longer cuts a release by itself.** Everyday pull
+  requests now keep the version number where it is; the version moves when
+  a release is deliberately cut, and that release's notes gather
+  everything merged since the previous one.
 
 ### Removed
 
