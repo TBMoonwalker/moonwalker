@@ -1545,6 +1545,28 @@ class Dca:
                     self.config or {},
                 )
 
+                # Monitor the deal's armed manual limit buy BEFORE the
+                # mission-pause return: monitoring is not stopped by the
+                # pause, so a resting order's fill is booked even while the
+                # mission is paused. The TP-limit behavior below is unchanged.
+                if trades.get("manual_limit_order_id"):
+                    manual_limit_reconciled = (
+                        await self.order_lifecycle.reconcile_manual_limit_order(
+                            trades,
+                            self.config or {},
+                        )
+                    )
+                    if manual_limit_reconciled:
+                        reloaded = await self.trades.get_trades_for_orders(symbol)
+                        if reloaded:
+                            reloaded["_lifecycle_snapshot"] = (
+                                LifecycleSnapshotIdentity.from_trade(
+                                    reloaded,
+                                    self.config or {},
+                                )
+                            )
+                            trades = reloaded
+
                 if is_mission_automation_paused(trades):
                     logging.debug(
                         "Skipping automated DCA/TP for %s because mission automation is paused.",

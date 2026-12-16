@@ -934,6 +934,20 @@ class Trades:
                 "tp_limit_order_armed_at": (
                     open_trade.get("tp_limit_order_armed_at") if open_trade else None
                 ),
+                "manual_limit_order_id": (
+                    open_trade.get("manual_limit_order_id") if open_trade else None
+                ),
+                "manual_limit_order_price": (
+                    open_trade.get("manual_limit_order_price") if open_trade else None
+                ),
+                "manual_limit_order_amount": (
+                    open_trade.get("manual_limit_order_amount") if open_trade else None
+                ),
+                "manual_limit_order_armed_at": (
+                    open_trade.get("manual_limit_order_armed_at")
+                    if open_trade
+                    else None
+                ),
                 "dca_sizing_mode": (
                     str(open_trade.get("dca_sizing_mode") or "legacy_factors")
                     if open_trade

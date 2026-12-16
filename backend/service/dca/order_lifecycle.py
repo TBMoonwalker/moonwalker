@@ -12,9 +12,11 @@ import math
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Any
 
 import helper
+import model
 from service.ai_trust import evaluate_entry_enforcement
 from service.capital_budget import CapitalBudgetService
 from service.dca.exchange import DcaExchange
@@ -39,6 +41,7 @@ from service.delisting_protection import DelistingProtectionService
 from service.exchange_capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,
+    UnsupportedExchangeCapability,
 )
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.lifecycle_snapshot import (
@@ -46,6 +49,7 @@ from service.lifecycle_snapshot import (
     snapshots_match,
 )
 from service.manual_orders import (
+    MANUAL_ORDER_TYPE_LIMIT,
     MANUAL_ORDER_TYPE_MARKET,
     assemble_manual_buy_receipt,
     manual_buy_admission_blocked,
@@ -65,12 +69,17 @@ from service.order_payloads import (
     build_manual_buy_trade_payload,
 )
 from service.order_persistence import persist_closed_trade, persist_manual_buy_add
-from service.order_requests import normalize_order_symbol, parse_manual_buy_add_request
+from service.order_requests import (
+    normalize_order_symbol,
+    parse_manual_buy_add_request,
+    parse_positive_float,
+)
 from service.order_routing import OrderLifecycleRouting
 from service.placement_intents import (
     PlacementAction,
     PlacementIntentState,
     build_derived_operation_id,
+    deserialize_placement_payload,
     ensure_operation_id,
     is_exchange_placement_enabled,
     is_terminal_placement_state,
@@ -87,6 +96,25 @@ from service.trading_controls import evaluate_buy_like_gate
 from tortoise.exceptions import BaseORMException, ConfigurationError
 
 logging = helper.LoggerFactory.get_logger("logs/dca.log", "dca")
+
+# The operator mutation action for real manual limit buys (typed contract).
+MANUAL_LIMIT_ACTION = "manual_limit_buy"
+
+
+def _evidence_number(value: Any) -> float:
+    """Return a finite non-negative number from one order evidence field."""
+    try:
+        parsed = float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(parsed) or parsed < 0:
+        return 0.0
+    return parsed
+
+
+def _evidence_filled_quantity(evidence: dict[str, Any]) -> float:
+    """Return the proven filled quantity from one order evidence payload."""
+    return _evidence_number(evidence.get("filled"))
 
 
 @dataclass(frozen=True)
@@ -2080,3 +2108,1033 @@ class DcaOrderLifecycle:
         if intent is None:
             return None
         return assemble_manual_buy_receipt(intent)
+
+    # -- Manual limit buy: arming, TP-cancel-at-arm, evidence reconcile ----
+
+    @staticmethod
+    def _manual_limit_rejection(
+        *,
+        operation_id: Any,
+        symbol: str,
+        reason_code: str,
+        user_message: str,
+    ) -> OrderMutationResult:
+        """Build one typed rejection for a manual limit buy request."""
+        return OrderMutationResult(
+            operation_id=str(operation_id or ""),
+            symbol=symbol,
+            action=MANUAL_LIMIT_ACTION,
+            status=OrderMutationStatus.REJECTED,
+            reason_code=reason_code,
+            user_message=user_message,
+        )
+
+    async def _manual_limit_indeterminate_result(
+        self,
+        operation_id: str | None,
+        symbol: str,
+    ) -> OrderMutationResult:
+        """Report an unknown exchange outcome for a manual limit submission."""
+        intent = await self.routing.get_placement_intent(str(operation_id or ""))
+        if intent is not None:
+            return self.routing.operator_result_from_intent(
+                intent=intent,
+                operation_id=str(operation_id or ""),
+                symbol=symbol,
+                action=MANUAL_LIMIT_ACTION,
+                applied=False,
+                preexisting_operation=False,
+            )
+        return OrderMutationResult(
+            operation_id=str(operation_id or ""),
+            symbol=symbol,
+            action=MANUAL_LIMIT_ACTION,
+            status=OrderMutationStatus.INDETERMINATE,
+            reason_code="placement_indeterminate",
+            user_message=(
+                "The exchange outcome is not yet known. Reconciliation is required."
+            ),
+        )
+
+    async def receive_manual_limit_buy_result(
+        self,
+        symbol: str,
+        ordersize: Any,
+        config: dict[str, Any],
+        *,
+        price_raw: Any,
+        operation_id: str | None = None,
+    ) -> OrderMutationResult:
+        """Arm one operator manual limit buy and report its durable outcome.
+
+        The request carries the limit price (query or body). A missing or
+        exchange-precision-failing price is a typed rejection with zero
+        exchange effects. A valid request passes the same gate set as the
+        market manual buy (fresh under-lock denylist read, venue binding,
+        global/mission pause, delisting), submits a resting LIMIT order
+        through the placement workflow, and arms the deal's manual_limit_*
+        single slot. Exactly one manual limit may be armed per deal; a
+        second submission while armed is refused with reason
+        ``manual_limit_armed``.
+        """
+        try:
+            normalized_symbol = normalize_order_symbol(symbol)
+        except ValueError:
+            return self._manual_limit_rejection(
+                operation_id=operation_id,
+                symbol=str(symbol or ""),
+                reason_code="invalid_symbol",
+                user_message="The symbol is invalid.",
+            )
+        if price_raw is None or not str(price_raw).strip():
+            return self._manual_limit_rejection(
+                operation_id=operation_id,
+                symbol=normalized_symbol,
+                reason_code="limit_price_required",
+                user_message=("A limit price is required for a manual limit buy."),
+            )
+        try:
+            price = parse_positive_float(price_raw, "limit price")
+        except ValueError:
+            return self._manual_limit_rejection(
+                operation_id=operation_id,
+                symbol=normalized_symbol,
+                reason_code="limit_price_invalid",
+                user_message="The limit price is not a valid positive number.",
+            )
+        try:
+            requested_ordersize = parse_positive_float(ordersize, "order size")
+        except ValueError:
+            return self._manual_limit_rejection(
+                operation_id=operation_id,
+                symbol=normalized_symbol,
+                reason_code="invalid_order_size",
+                user_message="The order size is not a valid positive number.",
+            )
+        rejection = await self.routing.reject_legacy_lifecycle(
+            normalized_symbol, MANUAL_LIMIT_ACTION, operation_id
+        )
+        if rejection is not None:
+            return rejection
+        try:
+            trade = await self.routing.load_authoritative_trade(normalized_symbol)
+        except TradeStateUnavailableError:
+            return self.routing.trade_state_unavailable_result(
+                operation_id=operation_id,
+                symbol=normalized_symbol,
+                action=MANUAL_LIMIT_ACTION,
+            )
+        if not trade:
+            return self._manual_limit_rejection(
+                operation_id=operation_id,
+                symbol=normalized_symbol,
+                reason_code="trade_not_found",
+                user_message="No active trade was found.",
+            )
+        if operation_id:
+            existing = await self.routing.get_placement_intent(operation_id)
+            if existing is not None:
+                replay = False
+                if retry_request_matches_intent(
+                    intent=existing,
+                    symbol=normalized_symbol,
+                    ordersize=requested_ordersize,
+                ):
+                    # One operation id never places a second order; a
+                    # different limit price under the same id is a payload
+                    # mismatch, never a silent dedup success.
+                    recorded = deserialize_placement_payload(existing.request_json)
+                    recorded_price = recorded.get("limit_price")
+                    replay = recorded_price is None
+                    if not replay:
+                        try:
+                            replay = math.isclose(
+                                float(recorded_price),
+                                price,
+                                rel_tol=1e-12,
+                                abs_tol=1e-12,
+                            )
+                        except (TypeError, ValueError):
+                            replay = False
+                if replay:
+                    return self.routing.operator_result_from_intent(
+                        intent=existing,
+                        operation_id=operation_id,
+                        symbol=normalized_symbol,
+                        action=MANUAL_LIMIT_ACTION,
+                        applied=False,
+                        preexisting_operation=True,
+                    )
+                return OrderMutationResult(
+                    operation_id=operation_id,
+                    symbol=normalized_symbol,
+                    action=MANUAL_LIMIT_ACTION,
+                    status=OrderMutationStatus.REJECTED,
+                    reason_code="operation_payload_mismatch",
+                    user_message=(
+                        "This operation id was already used with a "
+                        "different order; no duplicate order was sent."
+                    ),
+                    exchange_order_id=(str(existing.exchange_order_id or "") or None),
+                    client_order_id=(str(existing.client_order_id or "") or None),
+                )
+        snapshot = LifecycleSnapshotIdentity.from_trade(trade, config)
+        order: dict[str, Any] = {
+            "ordersize": float(requested_ordersize),
+            "symbol": normalized_symbol,
+            "direction": str(trade.get("direction") or "long"),
+            "botname": str(trade.get("bot") or ""),
+            "baseorder": False,
+            "safetyorder": True,
+            "order_count": int(trade.get("safetyorders_count") or 0) + 1,
+            "ordertype": "limit",
+            "so_percentage": float(self.utils.calculate_actual_pnl(trade)),
+            "side": "buy",
+            "manual_order_type": MANUAL_ORDER_TYPE_LIMIT,
+            "limit_price": float(price),
+            "deal_id": trade.get("deal_id"),
+            "lifecycle_snapshot": snapshot.to_dict(),
+        }
+        if operation_id:
+            order["operation_id"] = str(operation_id)
+        else:
+            ensure_operation_id(order, MANUAL_LIMIT_ACTION)
+        async with lifecycle_mutation_coordinator.mutation(
+            normalized_symbol
+        ) as admitted:
+            if not admitted:
+                logging.info(
+                    "Refusing manual limit buy for %s during maintenance.",
+                    normalized_symbol,
+                )
+                return self._manual_limit_rejection(
+                    operation_id=order.get("operation_id"),
+                    symbol=normalized_symbol,
+                    reason_code="trading_maintenance",
+                    user_message=(
+                        "Trading maintenance is in progress; no order was sent."
+                    ),
+                )
+            if not await self.routing.order_snapshot_is_current(order, config):
+                return OrderMutationResult(
+                    operation_id=str(order.get("operation_id") or ""),
+                    symbol=normalized_symbol,
+                    action=MANUAL_LIMIT_ACTION,
+                    status=OrderMutationStatus.STALE,
+                    reason_code="stale_snapshot",
+                    user_message=(
+                        "Trade state changed before execution. Refresh and try again."
+                    ),
+                )
+            return await self._receive_manual_limit_buy(order, config, price=price)
+
+    async def _receive_manual_limit_buy(
+        self,
+        order: dict[str, Any],
+        config: dict[str, Any],
+        *,
+        price: float,
+    ) -> OrderMutationResult:
+        """Execute one manual limit buy arming with the symbol prelocked."""
+        symbol = str(order["symbol"])
+        lifecycle_mutation_coordinator.assert_prelocked(symbol)
+        blocked_reason = await manual_buy_admission_blocked(
+            symbol=symbol,
+            receipt_config=config,
+        )
+        if blocked_reason is not None:
+            logging.warning(
+                "Refusing manual limit buy for %s: %s.", symbol, blocked_reason
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code=blocked_reason,
+                user_message=("The manual limit buy was refused before submission."),
+            )
+        trade_data = await self.trades.get_trades_for_orders(symbol)
+        gate = evaluate_buy_like_gate(
+            symbol=symbol,
+            config=config,
+            trade_data=trade_data,
+        )
+        if not gate.allowed:
+            logging.warning(
+                "Refusing manual limit buy for %s: %s (%s).",
+                symbol,
+                gate.reason_code,
+                gate.message,
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code=str(gate.reason_code or "buy_gate_blocked"),
+                user_message=str(gate.message or "The manual limit buy is blocked."),
+            )
+        delisting_decision = await self.delisting_protection.evaluate_buy(
+            symbol,
+            config,
+        )
+        if not delisting_decision.allowed:
+            logging.warning(
+                "Refusing manual limit buy for %s: %s (%s).",
+                symbol,
+                delisting_decision.reason_code,
+                delisting_decision.message,
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code=str(delisting_decision.reason_code or "blocked_delisting"),
+                user_message=str(
+                    delisting_decision.message
+                    or "The manual limit buy is blocked by delisting protection."
+                ),
+            )
+        ai_gate = await evaluate_entry_enforcement(symbol, order, config)
+        if not ai_gate.allowed:
+            logging.warning(
+                "Refusing manual limit buy for %s: AI trust entry enforcement "
+                "blocked the entry.",
+                symbol,
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code=str(ai_gate.reason_code or "ai_trust_entry_blocked"),
+                user_message=(
+                    "The manual limit buy was blocked by AI trust entry enforcement."
+                ),
+            )
+        open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
+        open_trade = open_trade_rows[0] if open_trade_rows else None
+        if open_trade is None:
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code="trade_not_found",
+                user_message="No active trade was found.",
+            )
+        # One armed manual limit per deal: the single slot never holds two
+        # orders, so a second submission is refused before any exchange
+        # effect (typed reason pinned by the frozen contract).
+        if str(open_trade.get("manual_limit_order_id") or "").strip():
+            logging.warning(
+                "Refusing manual limit buy for %s: a manual limit is already armed.",
+                symbol,
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code="manual_limit_armed",
+                user_message=(
+                    "A manual limit order is already armed for this deal; "
+                    "only one armed manual limit is allowed."
+                ),
+            )
+        # Price validation is a read-only exchange check that must precede
+        # every exchange mutation (including the TP-cancel-at-arm step).
+        try:
+            conforming_price = await self.exchange.validate_spot_limit_buy_price(
+                symbol,
+                price,
+                config,
+            )
+        except UnsupportedExchangeCapability as exc:
+            logging.error("%s", exc)
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code="unsupported_exchange_reconciliation",
+                user_message=(
+                    "The configured exchange cannot reconcile limit orders safely."
+                ),
+            )
+        if conforming_price is None:
+            logging.warning(
+                "Refusing manual limit buy for %s: price %s fails exchange "
+                "price precision.",
+                symbol,
+                price,
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code="limit_price_precision",
+                user_message=(
+                    "The limit price does not conform to the exchange's price "
+                    "precision."
+                ),
+            )
+        # An armed manual limit requires no conflicting armed TP limit: the
+        # TP limit is cancelled through the confirmed-cancel path first, and
+        # arming is refused if that cancel fails (mirrors the TP-limit stop
+        # rule).
+        canceled = await self._cancel_tp_limit_for_manual_arm_locked(
+            symbol,
+            config,
+            open_trade,
+        )
+        if not canceled:
+            logging.warning(
+                "Refusing manual limit buy for %s: an armed proactive TP "
+                "limit order could not be canceled first.",
+                symbol,
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code="tp_limit_cancel_unconfirmed",
+                user_message=(
+                    "The manual limit buy was refused: an armed TP limit "
+                    "order could not be canceled and confirmed."
+                ),
+            )
+        budget_lease, budget_check = await self.capital_budget.acquire_order_lease(
+            order,
+            config,
+        )
+        if not budget_check.ok:
+            precheck = budget_check.to_precheck_result()
+            logging.warning(
+                "Refusing manual limit buy for %s: capital budget check "
+                "failed (%s). required=%s available=%s",
+                symbol,
+                precheck.get("reason", "unknown"),
+                precheck.get("required_quote"),
+                precheck.get("available_quote"),
+            )
+            return self._manual_limit_rejection(
+                operation_id=order.get("operation_id"),
+                symbol=symbol,
+                reason_code=str(precheck.get("reason") or "capital_budget"),
+                user_message=(
+                    "The manual limit buy was refused by the capital budget."
+                ),
+            )
+        try:
+            placement = await self.placement_workflow.begin(
+                order,
+                config,
+                action=PlacementAction.BUY,
+                side="buy",
+                order_type="limit",
+                requested_quote=float(budget_check.order_quote or 0.0),
+                reserved_quote=float(budget_check.required_quote or 0.0),
+            )
+            await budget_lease.bind_operation(placement.operation_id)
+            if placement.completed:
+                intent = await self.routing.get_placement_intent(
+                    str(placement.operation_id or "")
+                )
+                if intent is not None:
+                    return self.routing.operator_result_from_intent(
+                        intent=intent,
+                        operation_id=str(placement.operation_id or ""),
+                        symbol=symbol,
+                        action=MANUAL_LIMIT_ACTION,
+                        applied=True,
+                        preexisting_operation=True,
+                    )
+                return self._manual_limit_rejection(
+                    operation_id=placement.operation_id,
+                    symbol=symbol,
+                    reason_code="placement_completed",
+                    user_message=(
+                        "This operation was already completed; no duplicate "
+                        "order was sent."
+                    ),
+                )
+            if not placement.claimed:
+                logging.warning(
+                    "Refusing manual limit buy for %s: placement not claimed "
+                    "(operation=%s state=%s).",
+                    symbol,
+                    placement.operation_id,
+                    placement.state,
+                )
+                intent = await self.routing.get_placement_intent(
+                    str(placement.operation_id or "")
+                )
+                if intent is not None:
+                    return self.routing.operator_result_from_intent(
+                        intent=intent,
+                        operation_id=str(placement.operation_id or ""),
+                        symbol=symbol,
+                        action=MANUAL_LIMIT_ACTION,
+                        applied=False,
+                        preexisting_operation=True,
+                    )
+                return self._manual_limit_rejection(
+                    operation_id=placement.operation_id,
+                    symbol=symbol,
+                    reason_code=f"placement_{placement.state or 'blocked'}",
+                    user_message=(
+                        "The manual limit buy was refused before submission."
+                    ),
+                )
+            try:
+                order_status = await self.placement_workflow.submit(
+                    placement.operation_id,
+                    symbol=symbol,
+                    side="buy",
+                    submit=lambda: self.exchange.place_spot_limit_buy(order, config),
+                )
+            except (ExchangePostSubmissionFailure, ExchangeSubmissionIndeterminate):
+                return await self._manual_limit_indeterminate_result(
+                    placement.operation_id,
+                    symbol,
+                )
+            if not order_status:
+                precheck = self.exchange.get_last_buy_precheck_result()
+                reason_code = str(
+                    (precheck or {}).get("reason") or "limit_order_not_placed"
+                )
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.REJECTED,
+                    reason_code=reason_code,
+                )
+                return self._manual_limit_rejection(
+                    operation_id=placement.operation_id,
+                    symbol=symbol,
+                    reason_code=reason_code,
+                    user_message=(
+                        "The manual limit order was not placed by the exchange."
+                    ),
+                )
+            order_id = str(order_status.get("id") or "").strip()
+            if not order_id:
+                # A non-empty acknowledgement without an identity may mean a
+                # live order on the venue: fail closed as indeterminate.
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.INDETERMINATE,
+                    reason_code="ack_missing_identity",
+                )
+                return await self._manual_limit_indeterminate_result(
+                    placement.operation_id,
+                    symbol,
+                )
+            armed_price = _evidence_number(order_status.get("price")) or float(price)
+            armed_amount = _evidence_number(order_status.get("amount"))
+            if armed_amount <= 0:
+                armed_amount = float(order.get("ordersize") or 0.0) / max(
+                    armed_price, 1e-12
+                )
+            await self.trades.update_open_trades(
+                {
+                    "manual_limit_order_id": order_id,
+                    "manual_limit_order_price": float(armed_price),
+                    "manual_limit_order_amount": float(armed_amount),
+                    "manual_limit_order_armed_at": datetime.now(
+                        timezone.utc
+                    ).isoformat(),
+                },
+                symbol,
+            )
+            logging.info(
+                "Armed manual limit buy for %s: id=%s price=%s amount=%s.",
+                symbol,
+                order_id,
+                armed_price,
+                armed_amount,
+            )
+            # The order was placed and is monitored, but the fill outcome is
+            # not yet known: the journal stays non-terminal (ACCEPTED) and
+            # the per-ticker reconcile owns the outcome.
+            return OrderMutationResult(
+                operation_id=str(placement.operation_id or ""),
+                symbol=symbol,
+                action=MANUAL_LIMIT_ACTION,
+                status=OrderMutationStatus.INDETERMINATE,
+                reason_code="manual_limit_arming_pending",
+                user_message=(
+                    "The manual limit order was placed and is monitored; the "
+                    "fill outcome is not yet known."
+                ),
+                exchange_order_id=order_id,
+                client_order_id=str(order.get("client_order_id") or "") or None,
+            )
+        finally:
+            await budget_lease.release()
+            await self.exchange.close()
+
+    async def _cancel_tp_limit_for_manual_arm_locked(
+        self,
+        symbol: str,
+        config: dict[str, Any],
+        open_trade: dict[str, Any],
+    ) -> bool:
+        """Cancel a deal's armed TP limit before a manual limit arms.
+
+        Mirrors the proactive TP cancellation's confirmed-cancel contract
+        (cancel + re-fetch confirmation, journal-recorded, TP slot cleared
+        only on confirmation) without the client-teardown step, because the
+        arming flow keeps using the same client for the limit submission
+        that follows. An unconfirmable cancel leaves the TP slot intact and
+        refuses the arming.
+        """
+        order_id = str(open_trade.get("tp_limit_order_id") or "").strip()
+        if not order_id:
+            return True
+        cancel_order = {
+            "symbol": symbol,
+            "side": "sell",
+            "ordertype": "limit",
+            "deal_id": open_trade.get("deal_id"),
+            "operation_id": build_derived_operation_id(
+                PlacementAction.CANCEL,
+                config.get("exchange"),
+                symbol,
+                order_id,
+            ),
+        }
+        placement = await self.placement_workflow.begin(
+            cancel_order,
+            config,
+            action=PlacementAction.CANCEL,
+            side="sell",
+            order_type="limit",
+            exchange_order_id=order_id,
+            requested_amount=float(open_trade.get("tp_limit_order_amount") or 0.0),
+        )
+        if placement.completed:
+            return True
+        if not placement.claimed:
+            logging.warning(
+                "Skipping manual limit arm for %s: a TP cancel is already in "
+                "progress (operation=%s state=%s).",
+                symbol,
+                placement.operation_id,
+                placement.state,
+            )
+            return False
+        try:
+            exchange_status = await self.exchange.cancel_spot_order(
+                symbol,
+                order_id,
+                config,
+            )
+        except ExchangeSubmissionIndeterminate as exc:
+            await self.placement_intents.transition(
+                placement.operation_id,
+                PlacementIntentState.INDETERMINATE,
+                reason_code="cancel_response_lost",
+                error_message=str(exc),
+            )
+            return False
+        if exchange_status is None:
+            await self.placement_intents.transition(
+                placement.operation_id,
+                PlacementIntentState.INDETERMINATE,
+                reason_code="cancel_not_confirmed",
+            )
+            return False
+        if is_exchange_order_filled(exchange_status):
+            # The TP limit filled before the cancel took effect; the sell
+            # machinery owns the fill, and arming must not proceed against a
+            # deal that is closing.
+            await self.placement_intents.transition(
+                placement.operation_id,
+                PlacementIntentState.REJECTED,
+                exchange_order_id=order_id,
+                result=dict(exchange_status),
+                reason_code="order_filled_before_cancel",
+            )
+            return False
+        if is_exchange_order_inactive(exchange_status):
+            await self.placement_intents.transition(
+                placement.operation_id,
+                PlacementIntentState.ACCEPTED,
+                exchange_order_id=order_id,
+                result=dict(exchange_status),
+            )
+            await self.trades.clear_tp_limit_order(
+                symbol,
+                placement_operation_id=placement.operation_id,
+                exchange_status=exchange_status,
+            )
+            await self.placement_intents.transition(
+                placement.operation_id,
+                PlacementIntentState.COMPLETED,
+            )
+            logging.info(
+                "Canceled proactive TP limit order %s for %s before manual "
+                "limit arming.",
+                order_id,
+                symbol,
+            )
+            return True
+        logging.warning(
+            "Could not confirm TP limit order %s for %s was canceled before "
+            "manual limit arming. Keeping the TP limit untouched.",
+            order_id,
+            symbol,
+        )
+        await self.placement_intents.transition(
+            placement.operation_id,
+            PlacementIntentState.INDETERMINATE,
+            reason_code="cancel_status_still_open",
+            result=dict(exchange_status),
+        )
+        return False
+
+    async def reconcile_manual_limit_order(
+        self,
+        trades: dict[str, Any],
+        config: dict[str, Any],
+    ) -> bool:
+        """Reconcile the deal's armed manual limit from fetch-order evidence.
+
+        Per-ticker monitoring entry: it decides only from exchange evidence.
+        A proven fill is booked exactly once with the deal's actual SO math;
+        a resting or partially filled order stays armed (there is no timeout
+        expiry); terminal evidence without a fill quarantines with a reason
+        code (never silently dropped); inactive evidence clears the slot.
+        Returns True when terminal evidence was consumed (the caller may
+        reload the trade state). It never closes the exchange client: the
+        ticker loop owns the client lifecycle.
+        """
+        symbol = str((trades or {}).get("symbol") or "")
+        if not symbol:
+            return False
+        async with lifecycle_mutation_coordinator.mutation(symbol) as admitted:
+            if not admitted:
+                logging.info("Skipping manual limit reconciliation during maintenance.")
+                return False
+            return await self._reconcile_manual_limit_order(symbol, config)
+
+    async def _reconcile_manual_limit_order(
+        self,
+        symbol: str,
+        config: dict[str, Any],
+    ) -> bool:
+        """Consume one armed manual limit's evidence with the symbol prelocked."""
+        open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
+        open_trade = open_trade_rows[0] if open_trade_rows else None
+        order_id = str((open_trade or {}).get("manual_limit_order_id") or "").strip()
+        if not order_id:
+            return False
+        evidence = await self.exchange.fetch_spot_order(symbol, order_id, config)
+        if not evidence:
+            # A failed read never drops, books, or mutates a resting order;
+            # the next tick consumes fresh evidence.
+            return False
+        filled_qty = _evidence_filled_quantity(evidence)
+        if filled_qty > 0 and (
+            is_exchange_order_filled(evidence) or is_exchange_order_inactive(evidence)
+        ):
+            return await self._book_manual_limit_fill(
+                symbol,
+                order_id,
+                evidence,
+                config,
+            )
+        if is_exchange_order_inactive(evidence):
+            # Inactive/canceled with no fill: clear the slot and release the
+            # reserved quote through the journal.
+            await self._retire_manual_limit_intent(symbol, order_id)
+            await self._clear_manual_limit_slot(symbol)
+            logging.info(
+                "Cleared inactive manual limit order %s for %s.",
+                order_id,
+                symbol,
+            )
+            return True
+        if is_exchange_order_filled(evidence):
+            # Terminal evidence that proves no fill quantity: quarantine it
+            # with the owner-pinned reason (never silently dropped) and
+            # release the slot; the journal row stays for operator review.
+            await self._quarantine_manual_limit_intent(
+                symbol,
+                order_id,
+                reason_code="buy_fill_evidence_missing",
+            )
+            await self._clear_manual_limit_slot(symbol)
+            logging.error(
+                "Quarantined manual limit order %s for %s: terminal evidence "
+                "without a proven fill.",
+                order_id,
+                symbol,
+            )
+            return True
+        # Resting or partially filled: the order stays armed with its
+        # reserved quote; arming metadata is untouched while it rests (a
+        # resting manual limit never times out).
+        return False
+
+    async def _latest_manual_limit_intent(
+        self,
+        symbol: str,
+        order_id: str,
+    ) -> tuple[Any | None, bool]:
+        """Return (newest bound buy intent, journal readable) for one order."""
+        try:
+            rows = await model.PlacementIntent.filter(
+                symbol=symbol,
+                action=PlacementAction.BUY.value,
+                side="buy",
+                exchange_order_id=order_id,
+            ).order_by("-created_at")
+        except (BaseORMException, RuntimeError, ConfigurationError):
+            logging.error(
+                "Manual limit reconciliation could not read the placement "
+                "journal for %s order %s.",
+                symbol,
+                order_id,
+                exc_info=True,
+            )
+            return None, False
+        return (rows[0] if rows else None), True
+
+    async def _book_manual_limit_fill(
+        self,
+        symbol: str,
+        order_id: str,
+        evidence: dict[str, Any],
+        config: dict[str, Any],
+    ) -> bool:
+        """Book one proven manual limit fill exactly once, then clear the slot.
+
+        The fill is recorded with the deal's actual SO math (the position's
+        real PnL at booking, never requested-amount figures) and the frozen
+        manual_order_type=limit marking. The bound journal row advances
+        ACCEPTED/RECONCILING/INDETERMINATE -> FILLED -> PERSISTED (inside the
+        booking transaction) -> COMPLETED, so the reserved quote is released
+        and a replayed tick can never book the fill twice.
+        """
+        intent, journal_readable = await self._latest_manual_limit_intent(
+            symbol,
+            order_id,
+        )
+        if not journal_readable:
+            # Fail closed: keep the order armed and retry on the next tick.
+            return False
+        state = str(intent.state) if intent is not None else None
+        if state in {
+            PlacementIntentState.COMPLETED.value,
+            PlacementIntentState.PERSISTED.value,
+        }:
+            # The fill is already booked (crash-window replay): complete the
+            # journal and release the slot without booking a second time.
+            if state == PlacementIntentState.PERSISTED.value:
+                await self.placement_intents.transition(
+                    intent.operation_id,
+                    PlacementIntentState.COMPLETED,
+                )
+            await self._clear_manual_limit_slot(symbol)
+            return True
+        if state in {
+            PlacementIntentState.REJECTED.value,
+            PlacementIntentState.QUARANTINED.value,
+            PlacementIntentState.RESTORED_QUARANTINED.value,
+        }:
+            # A terminal disposition contradicts the fill evidence; the
+            # journal row stays untouched for operator review, and the slot
+            # is released so the deal is not blocked by a dead order.
+            logging.error(
+                "Manual limit order %s for %s shows fill evidence but its "
+                "placement is %s; the journal disposition is left untouched.",
+                order_id,
+                symbol,
+                state,
+            )
+            await self._clear_manual_limit_slot(symbol)
+            return True
+        operation_id = str(intent.operation_id) if intent is not None else None
+        if state == PlacementIntentState.PREPARED.value:
+            await self.placement_intents.transition(
+                operation_id,
+                PlacementIntentState.SUBMITTING,
+            )
+            state = PlacementIntentState.SUBMITTING.value
+        if state == PlacementIntentState.INDETERMINATE.value:
+            await self.placement_intents.mark_reconciling(operation_id)
+            state = PlacementIntentState.RECONCILING.value
+        if state in {
+            PlacementIntentState.ACCEPTED.value,
+            PlacementIntentState.RECONCILING.value,
+            PlacementIntentState.SUBMITTING.value,
+        }:
+            await self.placement_intents.transition(
+                operation_id,
+                PlacementIntentState.FILLED,
+                exchange_order_id=order_id,
+                result=dict(evidence),
+            )
+        # A FILLED row (or a slot without a journal row) proceeds to the
+        # booking finalization.
+        trade_data = await self.trades.get_trades_for_orders_fresh(symbol)
+        if not trade_data:
+            logging.error(
+                "Cannot book manual limit fill %s for %s: the trade ledger "
+                "could not be loaded.",
+                order_id,
+                symbol,
+            )
+            return False
+        try:
+            actual_pnl = self.utils.calculate_actual_pnl(trade_data)
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            logging.error(
+                "Cannot compute the actual SO math for manual limit fill %s "
+                "on %s; keeping the order armed for review.",
+                order_id,
+                symbol,
+            )
+            return False
+        request = deserialize_placement_payload(
+            intent.request_json if intent is not None else None
+        )
+        recorded_ordersize = request.get("ordersize")
+        if recorded_ordersize is None and intent is not None:
+            recorded_ordersize = intent.requested_quote
+        ordersize = _evidence_number(recorded_ordersize)
+        if ordersize <= 0:
+            ordersize = _evidence_number(evidence.get("cost"))
+        try:
+            order_count = int(request.get("order_count"))
+        except (TypeError, ValueError):
+            order_count = int(trade_data.get("safetyorders_count") or 0) + 1
+        filled_qty = _evidence_filled_quantity(evidence)
+        fill_price = _evidence_number(evidence.get("average")) or _evidence_number(
+            evidence.get("price")
+        )
+        timestamp_raw = evidence.get("timestamp")
+        try:
+            timestamp = str(int(timestamp_raw)) if timestamp_raw is not None else None
+        except (TypeError, ValueError):
+            timestamp = None
+        if timestamp is None:
+            timestamp = str(int(datetime.now(timezone.utc).timestamp() * 1000))
+        try:
+            precision = int(evidence.get("precision") or 8)
+        except (TypeError, ValueError):
+            precision = 8
+        order_status: dict[str, Any] = {
+            "timestamp": timestamp,
+            "ordersize": ordersize,
+            "fees": _evidence_number(evidence.get("fees")),
+            "precision": precision,
+            "amount_fee": _evidence_number(evidence.get("amount_fee")),
+            "amount": filled_qty,
+            "price": fill_price,
+            "symbol": symbol,
+            "orderid": order_id,
+            "botname": str(trade_data.get("bot") or ""),
+            "ordertype": "limit",
+            "baseorder": False,
+            "safetyorder": True,
+            "order_count": order_count,
+            "so_percentage": float(actual_pnl),
+            "direction": str(trade_data.get("direction") or "long"),
+            "side": "buy",
+            "manual_order_type": MANUAL_ORDER_TYPE_LIMIT,
+        }
+        finalized = await finalize_buy_order(
+            order_status,
+            config,
+            original_order=order_status,
+            placement_operation_id=operation_id,
+            dependencies=self.finalization,
+        )
+        if not finalized:
+            logging.error(
+                "Manual limit fill %s for %s could not be finalized; the "
+                "journal row stays for the next reconcile attempt.",
+                order_id,
+                symbol,
+            )
+            return False
+        if operation_id:
+            await self.placement_intents.transition(
+                operation_id,
+                PlacementIntentState.COMPLETED,
+            )
+        await self.trades.invalidate_trade_caches()
+        await self._clear_manual_limit_slot(symbol)
+        logging.info(
+            "Booked manual limit fill %s for %s: amount=%s price=%s.",
+            order_id,
+            symbol,
+            filled_qty,
+            fill_price,
+        )
+        return True
+
+    async def _retire_manual_limit_intent(
+        self,
+        symbol: str,
+        order_id: str,
+    ) -> None:
+        """Move the bound journal row to a terminal rejection, releasing quote."""
+        intent, journal_readable = await self._latest_manual_limit_intent(
+            symbol,
+            order_id,
+        )
+        if not journal_readable or intent is None:
+            return
+        state = str(intent.state)
+        if is_terminal_placement_state(state):
+            return
+        if state in {
+            PlacementIntentState.ACCEPTED.value,
+            PlacementIntentState.INDETERMINATE.value,
+        }:
+            # The state machine routes through reconciliation before a
+            # rejection disposition.
+            await self.placement_intents.mark_reconciling(intent.operation_id)
+            state = PlacementIntentState.RECONCILING.value
+        if state == PlacementIntentState.FILLED.value:
+            # A filled order cannot be rejected; quarantine it for review.
+            await self.placement_intents.transition(
+                intent.operation_id,
+                PlacementIntentState.QUARANTINED,
+                reason_code="buy_fill_evidence_missing",
+            )
+            return
+        await self.placement_intents.transition(
+            intent.operation_id,
+            PlacementIntentState.REJECTED,
+            reason_code="manual_limit_canceled",
+        )
+
+    async def _quarantine_manual_limit_intent(
+        self,
+        symbol: str,
+        order_id: str,
+        *,
+        reason_code: str,
+    ) -> None:
+        """Quarantine the bound journal row for terminal unproven evidence."""
+        intent, journal_readable = await self._latest_manual_limit_intent(
+            symbol, order_id
+        )
+        if not journal_readable or intent is None:
+            return
+        state = str(intent.state)
+        if state in {
+            PlacementIntentState.QUARANTINED.value,
+            PlacementIntentState.RESTORED_QUARANTINED.value,
+        }:
+            return
+        if is_terminal_placement_state(state):
+            return
+        await self.placement_intents.transition(
+            intent.operation_id,
+            PlacementIntentState.QUARANTINED,
+            reason_code=reason_code,
+        )
+
+    async def _clear_manual_limit_slot(self, symbol: str) -> None:
+        """Release the deal's armed manual-limit single slot."""
+        await self.trades.update_open_trades(
+            {
+                "manual_limit_order_id": None,
+                "manual_limit_order_price": None,
+                "manual_limit_order_amount": None,
+                "manual_limit_order_armed_at": None,
+            },
+            symbol,
+        )

@@ -40,8 +40,8 @@ async def _requested_manual_order_type(
 ) -> str | None:
     """Read the optional manual order type from query parameters or body.
 
-    An absent type keeps the historical market behavior. Limit orders are a
-    later task; the shared manual-order service validates the value.
+    An absent type keeps the historical market behavior. The shared
+    manual-order service validates the value.
     """
     raw_type = request.query_params.get("type")
     if raw_type is not None:
@@ -54,6 +54,28 @@ async def _requested_manual_order_type(
         raw_type = payload.get("type")
         if raw_type is not None:
             return str(raw_type)
+    return None
+
+
+async def _requested_manual_limit_price(
+    request: Request[Any, Any, Any],
+) -> Any | None:
+    """Read the manual limit price from query parameters or body.
+
+    The raw value is passed to the lifecycle untouched; a manual limit buy
+    without a price is a typed rejection there, never a silent fallback.
+    """
+    raw_price = request.query_params.get("price")
+    if raw_price is not None:
+        return raw_price
+    try:
+        payload = await request.json()
+    except SerializationException:
+        return None
+    if isinstance(payload, dict):
+        raw_price = payload.get("price")
+        if raw_price is not None:
+            return raw_price
     return None
 
 
@@ -99,16 +121,16 @@ async def buy_order(
     """Create a buy order for the specified symbol and size.
 
     The optional ``type`` selects the manual order type: an absent type or
-    ``market`` places the market buy; ``limit`` is refused until the limit
-    task lands. The lifecycle receives a plain config snapshot, so the
-    capital-admission contract sees a mapping rather than the Config
-    singleton.
+    ``market`` places the market buy; ``limit`` arms a resting manual limit
+    buy whose ``price`` (query or body) must conform to exchange precision.
+    The lifecycle receives a plain config snapshot, so the capital-admission
+    contract sees a mapping rather than the Config singleton.
 
     Args:
         symbol: Trading pair symbol (e.g., "BTCUSDT").
         ordersize: Order size in quote currency.
-        request: HTTP request carrying an optional durable operation ID and
-            an optional manual order type.
+        request: HTTP request carrying an optional durable operation ID,
+            optional manual order type, and the limit price for type=limit.
 
     Returns:
         Legacy result status plus the typed mutation result.
@@ -122,17 +144,28 @@ async def buy_order(
     except ValueError as exc:
         return json_response({"result": "", "error": str(exc)}, 400)
     requested_type = await _requested_manual_order_type(request)
-    if manual_orders.resolve_manual_order_type(requested_type) is None:
+    order_type = manual_orders.resolve_manual_order_type(requested_type)
+    if order_type is None:
         return json_response(
             {"result": "", "error": f"Unsupported manual order type: {requested_type}"},
             400,
         )
-    mutation = await order_lifecycle.receive_buy_signal_result(
-        symbol,
-        ordersize,
-        config_service.snapshot(),
-        operation_id=operation_id,
-    )
+    if order_type == manual_orders.MANUAL_ORDER_TYPE_LIMIT:
+        price_raw = await _requested_manual_limit_price(request)
+        mutation = await order_lifecycle.receive_manual_limit_buy_result(
+            symbol,
+            ordersize,
+            config_service.snapshot(),
+            price_raw=price_raw,
+            operation_id=operation_id,
+        )
+    else:
+        mutation = await order_lifecycle.receive_buy_signal_result(
+            symbol,
+            ordersize,
+            config_service.snapshot(),
+            operation_id=operation_id,
+        )
     return {
         "result": "new_so" if mutation.applied else "",
         "mutation": mutation.to_dict(),

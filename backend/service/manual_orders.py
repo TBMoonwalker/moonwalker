@@ -22,9 +22,9 @@ from service.placement_intents import deserialize_placement_payload
 logging = helper.LoggerFactory.get_logger("logs/orders.log", "orders")
 
 # The frozen t2 marking contract: a real manual buy payload carries the
-# top-level ``manual_order_type`` marker. Limit orders are a later task;
-# market is the only executable manual order type today.
+# top-level ``manual_order_type`` marker with the exchange order type.
 MANUAL_ORDER_TYPE_MARKET = "market"
+MANUAL_ORDER_TYPE_LIMIT = "limit"
 
 _shared_filter = Filter()
 
@@ -32,8 +32,9 @@ _shared_filter = Filter()
 def resolve_manual_order_type(raw_type: Any) -> str | None:
     """Return the normalized manual order type, or None when unsupported.
 
-    An absent type keeps the historical market behavior; ``market`` is the
-    only executable manual order type until the limit task lands.
+    An absent type keeps the historical market behavior. ``market`` places
+    the market buy; ``limit`` arms a resting manual limit buy whose price
+    must conform to exchange precision before submission.
 
     Args:
         raw_type: Raw order-type value from a request (query parameter or body).
@@ -44,6 +45,8 @@ def resolve_manual_order_type(raw_type: Any) -> str | None:
     normalized = str(raw_type or "").strip().lower()
     if not normalized or normalized == MANUAL_ORDER_TYPE_MARKET:
         return MANUAL_ORDER_TYPE_MARKET
+    if normalized == MANUAL_ORDER_TYPE_LIMIT:
+        return MANUAL_ORDER_TYPE_LIMIT
     return None
 
 
