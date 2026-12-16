@@ -1,0 +1,1002 @@
+// Frozen contract: t6-buy-dialog (manual buy menu row + confirm dialog shell).
+//
+// Criterion map (see the run brief t6-buy-dialog-spec.md):
+//   1 menu structure -> frontend/tests/tradeActionSemantics.regression-1.test.cjs
+//   2 blank start + persistent label + Available to trade (funds_tradable)
+//       -> 'opens blank under a persistent label ...' + 'shows an explicit unknown state ...'
+//   3 three-state badge + amber consequence line + Market default toggle
+//       -> 'renders the three-state environment badge ...' + 'switching to Limit ...'
+//   4 amount-bearing confirm + disabled-with-reason + precision
+//       -> 'makes the confirm amount-bearing ...' + evaluate/precision tests
+//   5 deviation guard both boundaries
+//       -> evaluate tests + 'requires an acknowledgment step beyond 20% ...'
+//   6 environment change while open -> 'resets confirm and re-renders the badge ...'
+//   7 typed rejections inline with unblock actions -> 'renders typed rejections ...'
+//   8 mid-flight disable + close allowed + operation-id block
+//       -> 'disables controls mid-flight ...' + 'reuses the persisted operation id ...'
+//   9 freshness fingerprints order-relevant fields only
+//       -> 'keeps the dialog valid when routine price/P&L feeds move ...'
+//
+// Frozen surface (deliberate contract choices, see FIDELITY):
+//   - useOpenTradeActions exposes handleManualOrderBuy(row).
+//   - The dialog opens through the injected dialog provider; its options
+//     bundle carries content (a VNode factory) and positiveText as a
+//     function evaluated at render time (the amount-bearing confirm).
+//   - The environment (dry_run/sandbox -> DEMO/SANDBOX/LIVE) and the
+//     exchange name derive from the shared config snapshot store.
+//   - The spendable figure arrives as the tradableFunds option sourced
+//     from funds_tradable (null = feed missing -> explicit unknown state).
+//   - evaluateManualOrderConfirm + MANUAL_LIMIT_DEVIATION_GUARD_PERCENT
+//     are the pure confirm-gating evaluation shared by dialog and tests.
+import { flushPromises } from '@vue/test-utils'
+import { ref } from 'vue'
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { MOONWALKER_OPERATION_HEADER } from '../src/api/client'
+import {
+    MANUAL_LIMIT_DEVIATION_GUARD_PERCENT,
+    evaluateManualOrderConfirm,
+    useOpenTradeActions,
+} from '../src/composables/useOpenTradeActions'
+import type { OpenTradeRow } from '../src/helpers/openTrades'
+import type { OrderMutationStatus } from '../src/helpers/orderMutations'
+
+const fetchJsonMock = vi.hoisted(() => vi.fn())
+const configState = vi.hoisted(() => ({
+    snapshot: null as { value: Record<string, unknown> } | null,
+}))
+
+vi.mock('../src/api/client', () => ({
+    fetchJson: fetchJsonMock,
+    MOONWALKER_OPERATION_HEADER: 'X-Moonwalker-Operation-Id',
+}))
+
+vi.mock('../src/control-center/configSnapshotStore', async () => {
+    const { ref: vueRef } = await import('vue')
+    const snapshot = vueRef<Record<string, unknown>>({
+        dry_run: true,
+        sandbox: false,
+        exchange: 'binance',
+    })
+    configState.snapshot = snapshot
+    return {
+        useSharedConfigSnapshot: () => ({
+            snapshot,
+            refresh: vi.fn(),
+            emitLocalInvalidation: vi.fn(),
+        }),
+    }
+})
+
+const DEMO_SNAPSHOT: Record<string, unknown> = {
+    dry_run: true,
+    sandbox: false,
+    exchange: 'binance',
+}
+
+function trade(overrides: Partial<OpenTradeRow> = {}): OpenTradeRow {
+    return {
+        id: 1,
+        symbol: 'BTC/USDC',
+        deal_id: 'deal-1',
+        amount: 1,
+        cost: 100,
+        profit: 0,
+        profit_percent: 0,
+        current_price: 100,
+        tp_price: 101,
+        avg_price: 100,
+        so_count: 0,
+        open_date: '2026-08-02T00:00:00Z',
+        baseorder: {
+            id: 1,
+            timestamp: '2026-08-02T00:00:00Z',
+            ordersize: 100,
+            amount: 1,
+            symbol: 'BTC/USDC',
+            price: 100,
+        },
+        safetyorder: [],
+        precision: 8,
+        ...overrides,
+    }
+}
+
+// Mirrors the backend typed mutation shape (OrderMutationResult.to_dict).
+function mutation(
+    status: OrderMutationStatus,
+    reasonCode: string = status,
+    userMessage = `Buy outcome: ${status}`,
+) {
+    return {
+        result: '',
+        mutation: {
+            operation_id: 'server-operation',
+            symbol: 'BTC/USDC',
+            action: 'manual_buy',
+            status,
+            reason_code: reasonCode,
+            user_message: userMessage,
+            exchange_order_id: null,
+            client_order_id: null,
+            persisted_execution_id: null,
+        },
+    }
+}
+
+type VNodeLike = {
+    type?: unknown
+    props?: Record<string, any>
+    children?: unknown
+}
+
+function isVNodeLike(node: unknown): node is VNodeLike {
+    return (
+        typeof node === 'object' &&
+        node !== null &&
+        'type' in (node as Record<string, unknown>) &&
+        'children' in (node as Record<string, unknown>)
+    )
+}
+
+function walkVNodes(
+    node: unknown,
+    visit: (vnode: VNodeLike) => void,
+    depth = 0,
+): void {
+    if (node == null || depth > 60) return
+    if (Array.isArray(node)) {
+        for (const child of node) walkVNodes(child, visit, depth + 1)
+        return
+    }
+    if (!isVNodeLike(node)) return
+    visit(node)
+    const children = node.children
+    if (children == null || typeof children !== 'object') return
+    for (const value of Object.values(children as Record<string, unknown>)) {
+        if (typeof value === 'function') {
+            // Slot factories: invoke so slot-rendered content is visible.
+            try {
+                walkVNodes((value as () => unknown)(), visit, depth + 1)
+            } catch {
+                // Slots that need component context stay opaque.
+            }
+        } else {
+            walkVNodes(value, visit, depth + 1)
+        }
+    }
+}
+
+function collectText(node: unknown, acc: string[] = []): string[] {
+    if (node == null) return acc
+    if (typeof node === 'string') {
+        acc.push(node)
+        return acc
+    }
+    if (typeof node === 'number') {
+        acc.push(String(node))
+        return acc
+    }
+    if (Array.isArray(node)) {
+        for (const child of node) collectText(child, acc)
+        return acc
+    }
+    if (isVNodeLike(node)) collectText(node.children, acc)
+    return acc
+}
+
+const dialogs: Array<Record<string, any>> = []
+const dialogHandles: Array<{ loading: boolean }> = []
+const message = { error: vi.fn(), success: vi.fn() }
+const dialog = {
+    info: vi.fn((options: Record<string, any>) => {
+        dialogs.push(options)
+        const handle = { loading: false }
+        dialogHandles.push(handle)
+        return handle
+    }),
+    warning: vi.fn((options: Record<string, any>) => {
+        dialogs.push(options)
+        const handle = { loading: false }
+        dialogHandles.push(handle)
+        return handle
+    }),
+}
+
+const generation = ref(1)
+let currentRow: OpenTradeRow | undefined
+
+function setupActions(overrides: Record<string, unknown> = {}) {
+    const availableFunds = ref(1000)
+    const tradableFunds = ref<number | null>(400)
+    const actions = useOpenTradeActions({
+        availableFunds,
+        tradableFunds,
+        dialog: dialog as never,
+        message: message as never,
+        isFresh: () => true,
+        generation: () => generation.value,
+        currentTrade: () => currentRow,
+        ...overrides,
+    } as never)
+    return { actions, availableFunds, tradableFunds }
+}
+
+function latestDialog(): Record<string, any> {
+    expect(
+        dialogs.length,
+        'the manual buy action must open exactly one dialog',
+    ).toBeGreaterThan(0)
+    return dialogs[dialogs.length - 1]
+}
+
+function contentOf(index = dialogs.length - 1): unknown {
+    const content = dialogs[index].content
+    expect(
+        typeof content,
+        'the dialog must expose its body as a content VNode factory',
+    ).toBe('function')
+    return (content as () => unknown)()
+}
+
+function dialogText(index = dialogs.length - 1): string {
+    return collectText(contentOf(index)).join(' ')
+}
+
+function findComponents(name: string, index = dialogs.length - 1): VNodeLike[] {
+    const found: VNodeLike[] = []
+    walkVNodes(contentOf(index), (vnode) => {
+        const type = vnode.type as { name?: string } | null | undefined
+        if (type && typeof type === 'object' && type.name === name) {
+            found.push(vnode)
+        }
+    })
+    return found
+}
+
+function findLabels(index = dialogs.length - 1): VNodeLike[] {
+    const labels: VNodeLike[] = []
+    walkVNodes(contentOf(index), (vnode) => {
+        if (vnode.type === 'label') labels.push(vnode)
+    })
+    return labels
+}
+
+function findNumberInputs(index = dialogs.length - 1): VNodeLike[] {
+    return findComponents('InputNumber', index)
+}
+
+function findNumberInput(
+    pattern: RegExp,
+    index = dialogs.length - 1,
+): VNodeLike | undefined {
+    return findNumberInputs(index).find((vnode) => {
+        const props = vnode.props ?? {}
+        const inputProps = (props.inputProps ?? {}) as Record<string, unknown>
+        const names = [
+            props.placeholder,
+            props['aria-label'],
+            props.id,
+            inputProps['aria-label'],
+            inputProps.id,
+            inputProps.placeholder,
+        ]
+        return names.some(
+            (candidate) =>
+                typeof candidate === 'string' && pattern.test(candidate),
+        )
+    })
+}
+
+function spendInput(index = dialogs.length - 1): VNodeLike {
+    const input = findNumberInput(/spend/i, index)
+    expect(
+        input,
+        'the dialog must expose the spend input under a Spend naming',
+    ).toBeTruthy()
+    return input as VNodeLike
+}
+
+function limitPriceInput(index = dialogs.length - 1): VNodeLike {
+    const input = findNumberInput(/limit/i, index)
+    expect(
+        input,
+        'limit mode must expose the limit price input',
+    ).toBeTruthy()
+    return input as VNodeLike
+}
+
+function setNumberInput(vnode: VNodeLike, value: number | null): void {
+    const update = vnode.props?.['onUpdate:value']
+    expect(
+        typeof update,
+        'the number input must expose an update handler',
+    ).toBe('function')
+    ;(update as (value: number | null) => void)(value)
+}
+
+function orderTypeGroup(): VNodeLike {
+    const groups = findComponents('RadioGroup')
+    expect(
+        groups.length,
+        'the Market|Limit toggle must be a keyboard-selectable radio group',
+    ).toBeGreaterThan(0)
+    return groups[0]
+}
+
+function switchOrderType(value: 'market' | 'limit'): void {
+    const group = orderTypeGroup()
+    const update = group.props?.['onUpdate:value']
+    expect(typeof update, 'the toggle must expose an update handler').toBe(
+        'function',
+    )
+    ;(update as (value: 'market' | 'limit') => void)(value)
+}
+
+function acknowledgmentCheckbox(): VNodeLike {
+    const boxes = findComponents('Checkbox')
+    expect(
+        boxes.length,
+        'the deviation guard must expose an acknowledgment checkbox',
+    ).toBeGreaterThan(0)
+    return boxes[0]
+}
+
+// The confirm label is frozen as a function-valued positiveText so the
+// amount-bearing state is evaluated at render time (naive-ui renders
+// function positiveText through render()).
+function confirmLabel(index = dialogs.length - 1): string {
+    const positiveText = dialogs[index].positiveText
+    expect(
+        typeof positiveText,
+        'the confirm label must be a function evaluated at render time',
+    ).toBe('function')
+    return String((positiveText as () => unknown)())
+}
+
+const AMOUNT_BEARING_CONFIRM = /Place\s+[\d.,]+\s+USDC\s+(market|limit)\s+buy/
+
+function formControlVNodes(index = dialogs.length - 1): VNodeLike[] {
+    const names = ['InputNumber', 'RadioGroup', 'Radio', 'RadioButton', 'Checkbox']
+    return names.flatMap((name) => findComponents(name, index))
+}
+
+function posts(): Array<[string, Record<string, any>]> {
+    return fetchJsonMock.mock.calls.filter(
+        ([, init]) => init?.method === 'POST',
+    ) as Array<[string, Record<string, any>]>
+}
+
+beforeEach(() => {
+    dialogs.length = 0
+    dialogHandles.length = 0
+    fetchJsonMock.mockReset()
+    message.error.mockReset()
+    message.success.mockReset()
+    dialog.info.mockClear()
+    dialog.warning.mockClear()
+    generation.value = 1
+    currentRow = undefined
+    if (configState.snapshot) {
+        configState.snapshot.value = { ...DEMO_SNAPSHOT }
+    }
+})
+
+describe('manual order confirm evaluation (pure gating)', () => {
+    const base = {
+        orderType: 'market' as const,
+        spend: 50 as number | null,
+        limitPrice: null as number | null,
+        deviationAcknowledged: false,
+        markPrice: 100,
+        maxAmount: 100,
+        quote: 'USDC',
+    }
+
+    // Criterion 4: missing or invalid amount/price keeps the confirm
+    // ungated-with-reason; a valid amount gates open.
+    it('gates a blank or invalid spend with a reason', () => {
+        const blank = evaluateManualOrderConfirm({ ...base, spend: null })
+        expect(blank.valid).toBe(false)
+        expect(blank.error).toMatch(/spend/i)
+
+        expect(evaluateManualOrderConfirm({ ...base, spend: 0 }).valid).toBe(
+            false,
+        )
+        expect(
+            evaluateManualOrderConfirm({ ...base, spend: -5 }).valid,
+        ).toBe(false)
+        expect(
+            evaluateManualOrderConfirm({ ...base, spend: 101 }).valid,
+            'a spend above the available bound must not gate open',
+        ).toBe(false)
+
+        expect(
+            evaluateManualOrderConfirm({ ...base, orderType: 'limit', limitPrice: null })
+                .valid,
+            'limit mode without a price must not gate open',
+        ).toBe(false)
+        const missingPrice = evaluateManualOrderConfirm({
+            ...base,
+            orderType: 'limit',
+            limitPrice: null,
+        })
+        expect(missingPrice.error).toMatch(/limit price/i)
+    })
+
+    it('accepts a valid market order within the available bound', () => {
+        const evaluation = evaluateManualOrderConfirm(base)
+        expect(evaluation.valid).toBe(true)
+        expect(evaluation.error).toBeNull()
+    })
+
+    // Criterion 5: the deviation guard activates strictly beyond 20% and
+    // requires the acknowledgment; both exact-20% boundaries stay open.
+    it('requires the deviation acknowledgment beyond the 20% guard', () => {
+        expect(MANUAL_LIMIT_DEVIATION_GUARD_PERCENT).toBe(20)
+
+        const deviated = evaluateManualOrderConfirm({
+            ...base,
+            orderType: 'limit',
+            limitPrice: 60,
+        })
+        expect(deviated.deviationGuardActive).toBe(true)
+        expect(deviated.deviationPercent).toBeCloseTo(40)
+        expect(deviated.valid).toBe(false)
+        expect(deviated.error).toMatch(/acknowledge/i)
+
+        const acknowledged = evaluateManualOrderConfirm({
+            orderType: 'limit',
+            spend: base.spend,
+            limitPrice: 60,
+            deviationAcknowledged: true,
+            markPrice: base.markPrice,
+            maxAmount: base.maxAmount,
+            quote: base.quote,
+        })
+        expect(acknowledged.valid).toBe(true)
+
+        const above = evaluateManualOrderConfirm({
+            ...base,
+            orderType: 'limit',
+            limitPrice: 130,
+        })
+        expect(above.deviationGuardActive).toBe(true)
+        expect(above.deviationPercent).toBeCloseTo(30)
+
+        // Both exact-20% boundaries: within the guard, no acknowledgment.
+        const belowBoundary = evaluateManualOrderConfirm({
+            ...base,
+            orderType: 'limit',
+            limitPrice: 80,
+        })
+        expect(
+            belowBoundary.deviationGuardActive,
+            'exactly 20% below the mark must not activate the guard',
+        ).toBe(false)
+        expect(belowBoundary.valid).toBe(true)
+
+        const aboveBoundary = evaluateManualOrderConfirm({
+            ...base,
+            orderType: 'limit',
+            limitPrice: 120,
+        })
+        expect(
+            aboveBoundary.deviationGuardActive,
+            'exactly 20% above the mark must not activate the guard',
+        ).toBe(false)
+        expect(aboveBoundary.valid).toBe(true)
+    })
+})
+
+describe('manual buy dialog shell', () => {
+    // Criterion 2: blank start under a visible persistent label; the
+    // Available-to-trade figure sources funds_tradable, not funds_available.
+    it('opens blank under a persistent label and shows Available to trade from funds_tradable', () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+
+        actions.handleManualOrderBuy(row)
+        expect(dialogs.length).toBe(1)
+
+        // Blank start: never prefilled from the balance.
+        const spend = spendInput()
+        expect(
+            spend.props?.value ?? null,
+            'the spend field must open blank (never prefilled from the balance)',
+        ).toBe(null)
+
+        // Visible persistent label: a real label element, not placeholder-only.
+        const labelText = findLabels()
+            .map((label) => collectText(label).join(' '))
+            .join(' ')
+        expect(labelText).toMatch(/Spend \(USDC\)/)
+
+        // Available to trade sources funds_tradable (400), not funds_available (1000).
+        const text = dialogText()
+        expect(text).toMatch(/Available to trade/i)
+        expect(text).toContain('400.00')
+        expect(
+            text,
+            'the dialog must not present funds_available as spendable',
+        ).not.toContain('1000.00')
+    })
+
+    it('shows an explicit unknown state when the funds_tradable feed is missing', () => {
+        const row = trade()
+        currentRow = row
+        const { actions, tradableFunds } = setupActions()
+        tradableFunds.value = null
+
+        actions.handleManualOrderBuy(row)
+        const text = dialogText()
+        expect(text).toMatch(/Available to trade/i)
+        expect(
+            text,
+            'a missing funds feed must render an explicit unknown state',
+        ).toMatch(/unknown/i)
+        expect(
+            text,
+            'the unknown state must never invent a numeric figure',
+        ).not.toMatch(/Available to trade:?\s*[\d]/)
+    })
+
+    // Criterion 3: three-state badge, amber consequence line, Market default.
+    it('renders the three-state environment badge, the consequence line, and a Market-default toggle', () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+
+        actions.handleManualOrderBuy(row)
+
+        // dry_run -> DEMO (backend enableDemoTrading semantics).
+        expect(dialogText()).toContain('DEMO')
+        // Amber consequence line names the exchange and the order type.
+        const text = dialogText()
+        expect(text).toContain('This places a real market order on')
+        expect(text).toMatch(/binance/i)
+
+        // The toggle defaults to Market and offers both types as radios
+        // (native radio inputs are keyboard-selectable).
+        expect(orderTypeGroup().props?.value).toBe('market')
+        const radioValues = [
+            ...findComponents('Radio'),
+            ...findComponents('RadioButton'),
+        ]
+            .map((radio) => String(radio.props?.value ?? ''))
+            .sort()
+        expect(radioValues).toEqual(['limit', 'market'])
+
+        // The badge re-renders from the config snapshot: sandbox -> SANDBOX.
+        configState.snapshot!.value = {
+            dry_run: false,
+            sandbox: true,
+            exchange: 'binance',
+        }
+        expect(dialogText()).toContain('SANDBOX')
+        expect(dialogText()).not.toContain('DEMO')
+
+        // Neither dry_run nor sandbox -> LIVE.
+        configState.snapshot!.value = {
+            dry_run: false,
+            sandbox: false,
+            exchange: 'binance',
+        }
+        expect(dialogText()).toContain('LIVE')
+
+        // The dry_run === 'false' string convention (config serialization)
+        // resolves to LIVE, matching the header indicator.
+        configState.snapshot!.value = {
+            dry_run: 'false',
+            sandbox: false,
+            exchange: 'binance',
+        }
+        expect(dialogText()).toContain('LIVE')
+    })
+
+    it('switching to Limit rewrites the consequence line and adds the monitored price field', () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+
+        actions.handleManualOrderBuy(row)
+        switchOrderType('limit')
+
+        expect(dialogText()).toContain('This places a real limit order on')
+        expect(limitPriceInput()).toBeTruthy()
+        // The monitoring note: Moonwalker watches the order to fill/cancel.
+        expect(dialogText()).toMatch(/monitor/i)
+    })
+
+    // Criterion 4: amount-bearing confirm + disabled-with-reason + precision.
+    it('makes the confirm amount-bearing once valid and gates invalid states with a reason', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+
+        actions.handleManualOrderBuy(row)
+
+        // Blank: the confirm is generic, refuses submission, and the
+        // reason renders in the dialog beside the field contract.
+        expect(confirmLabel()).not.toMatch(AMOUNT_BEARING_CONFIRM)
+        const blankReason = evaluateManualOrderConfirm({
+            orderType: 'market',
+            spend: null,
+            limitPrice: null,
+            deviationAcknowledged: false,
+            markPrice: row.current_price,
+            maxAmount: 400,
+            quote: 'USDC',
+        }).error
+        expect(blankReason).toBeTruthy()
+        expect(
+            dialogText(),
+            'the disabled confirm must show its reason in the dialog',
+        ).toContain(blankReason as string)
+        expect(await (latestDialog().onPositiveClick as () => Promise<unknown>)()).toBe(
+            false,
+        )
+        expect(posts()).toHaveLength(0)
+
+        // Valid amount: the confirm restates the intent.
+        setNumberInput(spendInput(), 500)
+        expect(confirmLabel()).toBe('Place 500.00 USDC market buy')
+
+        // The submission reuses the real-order endpoint with the operation id.
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).not.toBe(false)
+        const [path, init] = posts()[0]
+        expect(init.method).toBe('POST')
+        expect(path).toMatch(/\/orders\/buy\/btc-usdc\//i)
+        expect(path).toContain('500.00')
+        expect(init.headers[MOONWALKER_OPERATION_HEADER]).toBeTruthy()
+    })
+
+    it('validates the limit price against exchange precision before arming', async () => {
+        // Mark close to the test price so only precision can invalidate.
+        const row = trade({ current_price: 1.12 })
+        currentRow = row
+        const { actions } = setupActions()
+
+        actions.handleManualOrderBuy(row)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        // 9 decimal places against the row's exchange precision of 8.
+        setNumberInput(limitPriceInput(), 1.123456789)
+
+        expect(confirmLabel()).not.toMatch(AMOUNT_BEARING_CONFIRM)
+        expect(dialogText()).toMatch(/precision|decimal/i)
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+        expect(posts()).toHaveLength(0)
+
+        // A precision-valid price gates open and carries type + price.
+        setNumberInput(limitPriceInput(), 1.12)
+        expect(confirmLabel()).toBe('Place 500.00 USDC limit buy')
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).not.toBe(false)
+        const [path, init] = posts()[0]
+        const request = `${path}${init?.body ?? ''}`
+        expect(request).toMatch(/limit/)
+        expect(request).toMatch(/1\.12/)
+    })
+
+    // Criterion 5: dialog-level deviation guard with exact copy + checkbox.
+    it('requires an acknowledgment step beyond 20% deviation and none within it', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+
+        actions.handleManualOrderBuy(row)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        // 40% below the 100 mark.
+        setNumberInput(limitPriceInput(), 60)
+
+        expect(dialogText()).toContain(
+            'This limit is 40% below the current mark. Capital stays reserved until you cancel or it fills.',
+        )
+        // The acknowledgment checkbox exists and gates the confirm.
+        const checkbox = acknowledgmentCheckbox()
+        expect(checkbox.props?.checked ?? false).toBeFalsy()
+        expect(confirmLabel()).not.toMatch(AMOUNT_BEARING_CONFIRM)
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+        expect(posts()).toHaveLength(0)
+
+        // Acknowledging enables the amount-bearing confirm.
+        const acknowledge = checkbox.props?.['onUpdate:checked']
+        expect(typeof acknowledge).toBe('function')
+        ;(acknowledge as (value: boolean) => void)(true)
+        expect(acknowledgmentCheckbox().props?.checked).toBe(true)
+        expect(confirmLabel()).toBe('Place 500.00 USDC limit buy')
+
+        // Exactly 20% below the mark: no acknowledgment step, confirm valid.
+        const withinRow = trade()
+        currentRow = withinRow
+        const second = setupActions()
+        second.actions.handleManualOrderBuy(withinRow)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 80)
+        expect(dialogText()).not.toContain(
+            'Capital stays reserved until you cancel or it fills.',
+        )
+        expect(confirmLabel()).toBe('Place 500.00 USDC limit buy')
+
+        // Exactly 20% above the mark: no acknowledgment step either.
+        const third = setupActions()
+        third.actions.handleManualOrderBuy(withinRow)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 120)
+        expect(dialogText()).not.toContain(
+            'Capital stays reserved until you cancel or it fills.',
+        )
+        expect(confirmLabel()).toBe('Place 500.00 USDC limit buy')
+
+        // 30% above the mark: the acknowledgment names the direction.
+        const fourth = setupActions()
+        fourth.actions.handleManualOrderBuy(withinRow)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 130)
+        expect(dialogText()).toContain(
+            'This limit is 30% above the current mark. Capital stays reserved until you cancel or it fills.',
+        )
+    })
+
+    // Criterion 6: environment change while open resets confirm + re-renders badge.
+    it('resets confirm and re-renders the badge when the environment changes while open', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        expect(confirmLabel()).toBe('Place 500.00 USDC market buy')
+        expect(dialogText()).toContain('DEMO')
+
+        // The venue flips while the dialog is open.
+        configState.snapshot!.value = {
+            dry_run: false,
+            sandbox: false,
+            exchange: 'binance',
+        }
+        await flushPromises()
+
+        // The badge re-renders to the new environment before submission.
+        expect(dialogText()).toContain('LIVE')
+        expect(dialogText()).not.toContain('DEMO')
+        // The confirm resets: the pre-change entry no longer arms it and a
+        // submission is refused until the operator re-confirms.
+        expect(confirmLabel()).not.toMatch(AMOUNT_BEARING_CONFIRM)
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+        expect(posts()).toHaveLength(0)
+    })
+
+    // Criterion 7: typed backend rejections render as inline blocking lines.
+    it('renders typed rejections inline with an unblock action', async () => {
+        // Armed case: inline line + jump-to-cancel through the cancel endpoint.
+        const row = trade()
+        currentRow = row
+        const armed = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'rejected',
+                'manual_limit_armed',
+                'A manual limit is already armed for this deal. Cancel it first.',
+            ),
+        )
+
+        armed.actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        // The rejection keeps the dialog open (inline, not a silent close).
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+        const armedText = dialogText()
+        expect(armedText).toMatch(/already armed/i)
+
+        // The unblock action: a cancel control inside the dialog.
+        let cancelAction: VNodeLike | undefined
+        walkVNodes(contentOf(), (vnode) => {
+            if (cancelAction) return
+            const type = vnode.type
+            const isButton =
+                (typeof type === 'object' &&
+                    type !== null &&
+                    (type as { name?: string }).name === 'Button') ||
+                type === 'button' ||
+                type === 'a'
+            if (!isButton) return
+            if (!/cancel/i.test(collectText(vnode).join(' '))) return
+            if (typeof vnode.props?.onClick === 'function') {
+                cancelAction = vnode
+            }
+        })
+        expect(
+            cancelAction,
+            'the armed rejection must render an unblock cancel action',
+        ).toBeTruthy()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation('applied', 'mutation_applied', 'The cancel was applied.'),
+        )
+        ;(cancelAction as VNodeLike).props?.onClick()
+        await flushPromises()
+        await flushPromises()
+        const cancelCall = fetchJsonMock.mock.calls.find(([path]) =>
+            String(path).includes('/orders/cancel-manual-limit/'),
+        )
+        expect(
+            cancelCall,
+            'the unblock action must cancel through the manual-limit cancel endpoint',
+        ).toBeTruthy()
+
+        // Trading paused: the inline line names the condition.
+        const pausedRow = trade()
+        currentRow = pausedRow
+        const paused = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'rejected',
+                'blocked_global_pause',
+                'Moonwalker is paused for new exposure. Buy-like actions for BTCUSDC are blocked until you resume.',
+            ),
+        )
+        paused.actions.handleManualOrderBuy(pausedRow)
+        setNumberInput(spendInput(), 500)
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+        expect(dialogText()).toMatch(/paused/i)
+
+        // Denylisted: the inline line names the condition.
+        const deniedRow = trade()
+        currentRow = deniedRow
+        const denied = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'rejected',
+                'pair_denylisted',
+                'The pair is denylisted for new entries.',
+            ),
+        )
+        denied.actions.handleManualOrderBuy(deniedRow)
+        setNumberInput(spendInput(), 500)
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+        expect(dialogText()).toMatch(/denylist/i)
+    })
+
+    // Criterion 8: mid-flight disable + close allowed + operation-id block.
+    it('disables controls mid-flight, allows closing, and blocks a second submission', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        let resolveFlight: ((value: unknown) => void) | undefined
+        fetchJsonMock.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveFlight = resolve
+                }),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        const flight = latestDialog().onPositiveClick() as Promise<unknown>
+        await flushPromises()
+        await flushPromises()
+
+        // In-flight text names the exchange.
+        const text = dialogText()
+        expect(text).toMatch(/Placing order on/)
+        expect(text).toMatch(/binance/i)
+        // The dialog handle enters loading (confirm buttons disable).
+        expect(dialogHandles[0].loading).toBe(true)
+        // Every dialog form control disables while the order is in flight.
+        const controls = formControlVNodes()
+        expect(controls.length).toBeGreaterThan(0)
+        for (const control of controls) {
+            expect(
+                control.props?.disabled,
+                'every dialog control must disable mid-flight',
+            ).toBe(true)
+        }
+        // The operator may close mid-flight.
+        expect(
+            latestDialog().closable,
+            'the dialog must remain closable mid-flight',
+        ).not.toBe(false)
+
+        // A second submission while in flight fires no parallel request.
+        const secondPress = latestDialog().onPositiveClick() as Promise<unknown>
+        await flushPromises()
+        await flushPromises()
+        expect(
+            posts(),
+            'a second submission mid-flight must not fire a parallel request',
+        ).toHaveLength(1)
+
+        resolveFlight?.(mutation('applied'))
+        await Promise.allSettled([flight, secondPress])
+        // Any follow-up for the same intent reuses the persisted operation id.
+        const operationIds = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(new Set(operationIds).size).toBe(1)
+    })
+
+    it('reuses the persisted operation id when a second submission follows an indeterminate outcome', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(mutation('indeterminate'))
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        // Reopen and retry the same intent.
+        actions.handleManualOrderBuy(row)
+        expect(dialogs.length).toBe(2)
+        setNumberInput(spendInput(), 500)
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const operationIds = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(operationIds).toHaveLength(2)
+        expect(
+            operationIds[1],
+            'the retry must reuse the persisted operation id (registry reuse)',
+        ).toBe(operationIds[0])
+    })
+
+    // Criterion 9: routine price/P&L feed updates must not invalidate the
+    // open dialog; order-relevant changes still do.
+    it('keeps the dialog valid when routine price/P&L feeds move', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions, availableFunds } = setupActions()
+        fetchJsonMock.mockResolvedValue(mutation('applied'))
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 10)
+
+        // A routine feed tick: mark and P&L move, generation bumps.
+        currentRow = {
+            ...row,
+            current_price: 123.45,
+            profit: -12.34,
+            profit_percent: -7.5,
+        }
+        generation.value = 2
+        // Funds re-evaluate separately: the spend stays within the new bound.
+        availableFunds.value = 20
+
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+            'routine price/P&L movement must not force the operator to reopen and re-enter',
+        ).not.toBe(false)
+        expect(posts()).toHaveLength(1)
+
+        // An order-relevant change (the trade disappears) still invalidates.
+        currentRow = undefined
+        expect(
+            await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+    })
+})

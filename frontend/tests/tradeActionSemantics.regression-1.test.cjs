@@ -194,3 +194,78 @@ test('record buy ledger dialog and expanded-row entry button use additions-only 
         'the ledger confirm button must not interpolate amounts into its label',
     )
 })
+
+test('the overflow menu carries the Manual buy real-order row directly above Record buy', () => {
+    // The real-order row exists with its real-order hint; the ledger row
+    // keeps its ledger-only hint (t1 vocabulary contract).
+    assert.ok(
+        /['"`]Manual buy['"`]/.test(columnsSource),
+        'the overflow menu must carry a Manual buy row for real orders',
+    )
+    assert.ok(
+        columnsSource.includes('places a real order'),
+        'the Manual buy row must hint that it places a real order',
+    )
+    assert.ok(
+        columnsSource.includes('ledger only, no order'),
+        'the Record buy row must keep its ledger-only hint',
+    )
+
+    // Structure: Manual buy renders directly above Record buy in the
+    // overflow options, and the two rows are adjacent entries.
+    const manualBuyLabel = columnsSource.match(/['"`]Manual buy['"`]/)
+    const recordBuyLabel = columnsSource.match(/['"`]Record buy['"`]/)
+    assert.ok(
+        manualBuyLabel && recordBuyLabel,
+        'both menu rows must render their labels',
+    )
+    const manualBuyIndex = manualBuyLabel.index
+    const recordBuyIndex = recordBuyLabel.index
+    assert.ok(
+        manualBuyIndex < recordBuyIndex,
+        'Manual buy must render directly above Record buy in the overflow menu',
+    )
+    const betweenLabels = columnsSource.slice(manualBuyIndex, recordBuyIndex)
+    assert.equal(
+        (betweenLabels.match(/key:/g) ?? []).length,
+        1,
+        'Manual buy and Record buy must be adjacent overflow entries (only the Record buy key may sit between their labels)',
+    )
+
+    // The Manual buy hint respects the >=12px type floor and the row
+    // carries no environment pill (the header indicator covers the venue).
+    assert.match(
+        betweenLabels,
+        /font-size:\s*(1[2-9]|[2-9]\d|\d{3,})px/,
+        'the Manual buy hint must respect the >=12px type floor',
+    )
+    assert.ok(
+        !betweenLabels.includes('NTag'),
+        'the Manual buy row must not carry an environment pill',
+    )
+
+    // Wiring: the real-order row dispatches to the manual-order handler,
+    // the ledger row keeps the ledger handler, and OpenTrades.vue wires
+    // both into the actions composable. The dialog's "Available to trade"
+    // line sources funds_tradable (spendable after reservations).
+    assert.ok(
+        columnsSource.includes('options.onManualOrderBuy(rowData)'),
+        'the Manual buy row must dispatch to the real-order handler',
+    )
+    assert.ok(
+        columnsSource.includes('options.onAddManualBuy(rowData)'),
+        'the Record buy row must keep dispatching to the ledger handler',
+    )
+    assert.ok(
+        openTradesSource.includes('onManualOrderBuy'),
+        'OpenTrades must wire the Manual buy row to the real-order handler',
+    )
+    assert.ok(
+        openTradeActionsSource.includes('handleManualOrderBuy'),
+        'the actions composable must expose the real-order manual buy handler',
+    )
+    assert.ok(
+        openTradesSource.includes('funds_tradable'),
+        'the manual buy dialog must source Available to trade from funds_tradable',
+    )
+})
