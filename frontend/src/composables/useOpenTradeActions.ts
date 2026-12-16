@@ -1,11 +1,14 @@
-import { computed, h, ref, type Ref } from 'vue'
+import { computed, h, ref, type Ref, type VNode } from 'vue'
+import { NCheckbox } from 'naive-ui/es/checkbox'
 import { NDatePicker } from 'naive-ui/es/date-picker'
 import { NInputNumber } from 'naive-ui/es/input-number'
+import { NRadio, NRadioGroup } from 'naive-ui/es/radio'
 import { NSlider } from 'naive-ui/es/slider'
 import { useDialog } from 'naive-ui/es/dialog'
 import { useMessage } from 'naive-ui/es/message'
 
 import { fetchJson, MOONWALKER_OPERATION_HEADER } from '../api/client'
+import { useSharedConfigSnapshot } from '../control-center/configSnapshotStore'
 import { extractApiErrorMessage } from '../helpers/apiErrors'
 import {
     calculateSoPercentage,
@@ -30,6 +33,7 @@ import {
 
 interface UseOpenTradeActionsOptions {
     availableFunds: Ref<number>
+    tradableFunds?: Ref<number | null>
     dialog: ReturnType<typeof useDialog>
     message: ReturnType<typeof useMessage>
     onAfterDeny?: () => void | Promise<void>
@@ -38,8 +42,197 @@ interface UseOpenTradeActionsOptions {
     currentTrade?: (symbol: string) => OpenTradeRow | undefined
 }
 
+// Manual buy (real-order) confirm dialog support ---------------------------
+
+export const MANUAL_LIMIT_DEVIATION_GUARD_PERCENT = 20
+
+export interface ManualOrderConfirmInput {
+    orderType: 'market' | 'limit'
+    spend: number | null
+    limitPrice: number | null
+    deviationAcknowledged: boolean
+    markPrice: number
+    maxAmount: number
+    quote: string
+    precision?: number
+}
+
+export interface ManualOrderConfirmEvaluation {
+    valid: boolean
+    error: string | null
+    deviationGuardActive: boolean
+    deviationPercent: number | null
+}
+
+export type ManualOrderEnvironment = 'DEMO' | 'SANDBOX' | 'LIVE' | 'UNKNOWN'
+
+type ManualOrderMutation = NonNullable<OrderMutationResponse['mutation']>
+
+interface ManualOrderRejection {
+    line: string
+    cancelable: boolean
+}
+
+// The freshness fingerprint covers order-relevant fields only: routine
+// current_price/profit/generation moves keep an open dialog valid, while an
+// order-relevant change (the trade disappearing, a lifecycle switch) still
+// rejects. Funds re-evaluate separately at submission time.
+function manualOrderFingerprint(row: OpenTradeRow): string {
+    return JSON.stringify([
+        row.id,
+        row.deal_id ?? null,
+        row.symbol,
+        row.amount,
+        row.cost,
+        row.precision ?? null,
+        row.lifecycle_mode ?? null,
+        row.exposure_state ?? null,
+        row.automation_paused ?? false,
+    ])
+}
+
+function resolveManualOrderEnvironment(
+    snapshot: Record<string, unknown> | null,
+): ManualOrderEnvironment {
+    if (!snapshot) return 'UNKNOWN'
+    // dry_run serializes as the string 'false' once live trading is enabled
+    // (the config serialization convention the header indicator reads).
+    const liveTrading =
+        snapshot.dry_run === false || snapshot.dry_run === 'false'
+    if (!liveTrading) return 'DEMO'
+    const sandbox = snapshot.sandbox === true || snapshot.sandbox === 'true'
+    return sandbox ? 'SANDBOX' : 'LIVE'
+}
+
+function manualOrderEnvironmentFingerprint(
+    snapshot: Record<string, unknown> | null,
+): string {
+    return JSON.stringify([
+        resolveManualOrderEnvironment(snapshot),
+        String(snapshot?.exchange ?? ''),
+    ])
+}
+
+function countManualOrderPriceDecimals(value: number): number {
+    const text = String(value)
+    if (text.includes('e') || text.includes('E')) {
+        return Number.POSITIVE_INFINITY
+    }
+    const dot = text.indexOf('.')
+    return dot === -1 ? 0 : text.length - dot - 1
+}
+
+// The pure confirm gate shared by the dialog and the contract tests: a
+// missing or invalid spend/price never gates open, a limit price deviating
+// from the mark by more than MANUAL_LIMIT_DEVIATION_GUARD_PERCENT requires
+// the explicit acknowledgment, and both exact-20% boundaries stay open.
+export function evaluateManualOrderConfirm(
+    input: ManualOrderConfirmInput,
+): ManualOrderConfirmEvaluation {
+    const spend =
+        typeof input.spend === 'number' && Number.isFinite(input.spend)
+            ? input.spend
+            : null
+    const limitPrice =
+        typeof input.limitPrice === 'number' &&
+        Number.isFinite(input.limitPrice)
+            ? input.limitPrice
+            : null
+    const deviationPercent =
+        input.orderType === 'limit' &&
+        limitPrice !== null &&
+        Number.isFinite(input.markPrice) &&
+        input.markPrice > 0
+            ? (Math.abs(limitPrice - input.markPrice) / input.markPrice) * 100
+            : null
+    const deviationGuardActive =
+        deviationPercent !== null &&
+        deviationPercent > MANUAL_LIMIT_DEVIATION_GUARD_PERCENT
+    const deviationState = { deviationGuardActive, deviationPercent }
+
+    if (spend === null || spend <= 0) {
+        return {
+            ...deviationState,
+            valid: false,
+            error: 'Enter a spend amount greater than zero.',
+        }
+    }
+    if (spend > input.maxAmount) {
+        return {
+            ...deviationState,
+            valid: false,
+            error: `Spend must not exceed the available ${input.quote} balance.`,
+        }
+    }
+    if (input.orderType === 'limit') {
+        if (limitPrice === null || limitPrice <= 0) {
+            return {
+                ...deviationState,
+                valid: false,
+                error: 'Enter the limit price for this order.',
+            }
+        }
+        const precision = input.precision
+        if (
+            typeof precision === 'number' &&
+            Number.isFinite(precision) &&
+            precision >= 0 &&
+            countManualOrderPriceDecimals(limitPrice) > precision
+        ) {
+            return {
+                ...deviationState,
+                valid: false,
+                error: `The limit price must use at most ${precision} decimal places (exchange precision).`,
+            }
+        }
+        if (deviationGuardActive && !input.deviationAcknowledged) {
+            return {
+                ...deviationState,
+                valid: false,
+                error:
+                    'Acknowledge the deviation before placing this limit order.',
+            }
+        }
+    }
+    return { ...deviationState, valid: true, error: null }
+}
+
+// Typed backend rejections render as inline blocking lines naming the
+// condition; the armed case carries the in-dialog unblock action.
+function describeManualOrderRejection(
+    mutation: ManualOrderMutation,
+): ManualOrderRejection {
+    const reasonCode = String(mutation.reason_code ?? '')
+    const userMessage = String(mutation.user_message ?? '').trim()
+    if (reasonCode === 'manual_limit_armed') {
+        return {
+            line: 'A manual limit is already armed - cancel it first.',
+            cancelable: true,
+        }
+    }
+    if (reasonCode.startsWith('blocked_')) {
+        return {
+            line: userMessage || 'Trading is paused for new exposure.',
+            cancelable: false,
+        }
+    }
+    if (reasonCode === 'pair_denylisted') {
+        return {
+            line: userMessage || 'The pair is denylisted for new entries.',
+            cancelable: false,
+        }
+    }
+    return {
+        line:
+            userMessage ||
+            `The manual buy was rejected (${reasonCode || 'unknown reason'}).`,
+        cancelable: false,
+    }
+}
+
 export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
     const operationRegistry = createOrderOperationRegistry()
+    const configSnapshot = useSharedConfigSnapshot()
 
     function checkFresh(data: OpenTradeRow, generation: number, fingerprint: string, operationKey?: string): boolean {
         if (operationKey && operationRegistry.get(operationKey)) return true
@@ -277,6 +470,490 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
             },
             onNegativeClick: () => {
                 options.message.error('Cancelled')
+            },
+        })
+    }
+
+    // handleManualOrderBuy: the real-order manual buy confirm dialog. The
+    // dialog starts blank under a persistent label, shows the spendable
+    // funds_tradable figure (explicit unknown state when the feed is
+    // missing), the three-state environment badge, the amber consequence
+    // line, and the keyboard-selectable Market|Limit toggle. The confirm
+    // label is a render-time function so the amount-bearing state
+    // re-evaluates on every render; a venue change while open resets the
+    // confirm; typed rejections render inline with an unblock action.
+    function handleManualOrderBuy(data: OpenTradeRow): void {
+        const operationKey = `manual_buy:${data.deal_id || data.symbol}`
+        const cancelOperationKey = `cancel_manual_limit:${data.deal_id || data.symbol}`
+        const capturedFingerprint = manualOrderFingerprint(data)
+        const environmentFingerprintAtOpen =
+            manualOrderEnvironmentFingerprint(configSnapshot.snapshot.value)
+        const [symbol, currency] = splitTradeSymbol(data.symbol.toLowerCase())
+        const quote = currency.toUpperCase()
+
+        const spend = ref<number | null>(null)
+        const orderType = ref<'market' | 'limit'>('market')
+        const limitPrice = ref<number | null>(null)
+        const deviationAcknowledged = ref(false)
+        const inFlight = ref(false)
+        const rejection = ref<ManualOrderRejection | null>(null)
+        const cancelOutcome = ref<'idle' | 'cancelling' | 'cancelled' | 'failed'>(
+            'idle',
+        )
+
+        function exchangeName(): string {
+            const raw = configSnapshot.snapshot.value?.exchange
+            const text = raw === undefined || raw === null ? '' : String(raw).trim()
+            return text || 'the configured exchange'
+        }
+
+        function environmentChanged(): boolean {
+            return (
+                manualOrderEnvironmentFingerprint(configSnapshot.snapshot.value) !==
+                environmentFingerprintAtOpen
+            )
+        }
+
+        function currentMaxAmount(): number {
+            return floorToDecimals(
+                toFiniteNonNegative(options.availableFunds.value),
+                2,
+            )
+        }
+
+        function currentEvaluation(): ManualOrderConfirmEvaluation {
+            const precision = Number(data.precision)
+            return evaluateManualOrderConfirm({
+                orderType: orderType.value,
+                spend: spend.value,
+                limitPrice: limitPrice.value,
+                deviationAcknowledged: deviationAcknowledged.value,
+                markPrice: Number(data.current_price) || 0,
+                maxAmount: currentMaxAmount(),
+                quote,
+                precision:
+                    Number.isFinite(precision) && precision >= 0
+                        ? precision
+                        : undefined,
+            })
+        }
+
+        function checkManualOrderFresh(): boolean {
+            // A persisted operation (uncertain previous attempt) stays
+            // retryable even while the feed refreshes.
+            if (operationRegistry.get(operationKey)) return true
+            if (options.isFresh && !options.isFresh()) {
+                options.message.error(
+                    'Live trade data is refreshing. Try again when it is current.',
+                )
+                return false
+            }
+            if (options.currentTrade) {
+                const current = options.currentTrade(data.symbol)
+                if (
+                    !current ||
+                    manualOrderFingerprint(current) !== capturedFingerprint
+                ) {
+                    options.message.error(
+                        'Trade data changed. Close this dialog and review the action again.',
+                    )
+                    return false
+                }
+            }
+            return true
+        }
+
+        function tradableFigureText(): string {
+            const tradable = options.tradableFunds?.value
+            if (
+                typeof tradable !== 'number' ||
+                !Number.isFinite(tradable) ||
+                tradable < 0
+            ) {
+                return 'unknown'
+            }
+            return formatOrderAmount(tradable)
+        }
+
+        // The confirm label is evaluated at render time (naive-ui renders a
+        // function positiveText through render()): amount-bearing only while
+        // the form is valid and the venue has not changed underneath it.
+        function manualOrderConfirmLabel(): string {
+            if (environmentChanged()) return 'Place order'
+            const evaluation = currentEvaluation()
+            if (!evaluation.valid) return 'Place order'
+            const orderAmount = formatOrderAmount(
+                roundToDecimals(toFiniteNonNegative(spend.value), 2),
+            )
+            return `Place ${orderAmount} ${quote} ${orderType.value} buy`
+        }
+
+        async function cancelArmedManualLimit(): Promise<void> {
+            if (cancelOutcome.value === 'cancelling') return
+            cancelOutcome.value = 'cancelling'
+            const cancelOperationId = operationRegistry.acquire(
+                cancelOperationKey,
+                'cancel_manual_limit',
+            )
+            try {
+                const result = await fetchJson<OrderMutationResponse>(
+                    `/orders/cancel-manual-limit/${symbol}-${currency}`,
+                    {
+                        method: 'POST',
+                        headers: {
+                            [MOONWALKER_OPERATION_HEADER]: cancelOperationId,
+                        },
+                    },
+                )
+                if (orderMutationApplied(result, 'cancel')) {
+                    operationRegistry.release(cancelOperationKey)
+                    cancelOutcome.value = 'cancelled'
+                    rejection.value = null
+                    options.message.success(
+                        `Cancelled the armed manual limit for ${data.symbol}`,
+                    )
+                } else {
+                    const requiresReconciliation =
+                        orderMutationRequiresReconciliation(result)
+                    if (!requiresReconciliation) {
+                        operationRegistry.release(cancelOperationKey)
+                    }
+                    cancelOutcome.value = 'failed'
+                    options.message.error(
+                        orderMutationFailureMessage(
+                            result,
+                            `Failed to cancel the armed manual limit for ${data.symbol}`,
+                        ),
+                        requiresReconciliation
+                            ? { duration: 0, closable: true }
+                            : undefined,
+                    )
+                }
+            } catch (error) {
+                cancelOutcome.value = 'failed'
+                options.message.error(
+                    extractApiErrorMessage(
+                        error,
+                        `The cancel request did not return a result for ${data.symbol}.`,
+                    ),
+                    { duration: 0, closable: true },
+                )
+            }
+        }
+
+        function renderManualOrderDialogContent() {
+            const environment = resolveManualOrderEnvironment(
+                configSnapshot.snapshot.value,
+            )
+            const exchange = exchangeName()
+            const evaluation = currentEvaluation()
+            const disabled = inFlight.value
+            const badgeColor =
+                environment === 'LIVE'
+                    ? '#2E7D5B'
+                    : environment === 'SANDBOX'
+                      ? '#995d14'
+                      : '#356d86'
+            const children: Array<VNode | null> = [
+                h(
+                    'div',
+                    { style: 'display:flex; align-items:center; gap:8px;' },
+                    [
+                        h(
+                            'span',
+                            {
+                                style: `font-family:'IBM Plex Mono', monospace; font-weight:500; font-size:12px; padding:2px 8px; border-radius:9999px; border:1px solid ${badgeColor}; color:${badgeColor};`,
+                            },
+                            environment,
+                        ),
+                        h(
+                            'span',
+                            { style: 'font-size:12px; opacity:0.75;' },
+                            `on ${exchange}`,
+                        ),
+                    ],
+                ),
+                h(
+                    'div',
+                    {
+                        style:
+                            'font-size:12px; color:#995d14; background:#fff2dd; border-radius:6px; padding:8px 10px;',
+                    },
+                    `This places a real ${orderType.value} order on ${exchange}.`,
+                ),
+                h(
+                    NRadioGroup,
+                    {
+                        value: orderType.value,
+                        disabled,
+                        'onUpdate:value': (value: 'market' | 'limit') => {
+                            orderType.value = value
+                            deviationAcknowledged.value = false
+                        },
+                    },
+                    {
+                        default: () => [
+                            h(NRadio, { value: 'market', disabled }, () => 'Market'),
+                            h(NRadio, { value: 'limit', disabled }, () => 'Limit'),
+                        ],
+                    },
+                ),
+                h(
+                    'label',
+                    {
+                        for: 'manual-buy-spend',
+                        style: 'font-size:12px; font-weight:600;',
+                    },
+                    `Spend (${quote})`,
+                ),
+                h('div', { style: 'font-size:12px; opacity:0.75;' }, [
+                    'Available to trade: ',
+                    h(
+                        'span',
+                        {
+                            style:
+                                "font-family:'IBM Plex Mono', monospace; font-weight:500;",
+                        },
+                        tradableFigureText(),
+                    ),
+                ]),
+                h(NInputNumber, {
+                    id: 'manual-buy-spend',
+                    value: spend.value,
+                    min: 0,
+                    precision: 2,
+                    placeholder: `Spend in ${quote}`,
+                    disabled,
+                    'onUpdate:value': (value: number | null) => {
+                        spend.value = value
+                    },
+                }),
+            ]
+            if (orderType.value === 'limit') {
+                const markPrice = Number(data.current_price) || 0
+                children.push(
+                    h(
+                        'label',
+                        {
+                            for: 'manual-buy-limit-price',
+                            style: 'font-size:12px; font-weight:600;',
+                        },
+                        `Limit price (${quote})`,
+                    ),
+                    h(NInputNumber, {
+                        id: 'manual-buy-limit-price',
+                        value: limitPrice.value,
+                        min: 0,
+                        placeholder: `Limit price in ${quote}`,
+                        disabled,
+                        'onUpdate:value': (value: number | null) => {
+                            limitPrice.value = value
+                            deviationAcknowledged.value = false
+                        },
+                    }),
+                    h(
+                        'div',
+                        { style: 'font-size:12px; opacity:0.75;' },
+                        'Moonwalker monitors the limit order until it fills or you cancel it.',
+                    ),
+                )
+                if (
+                    evaluation.deviationGuardActive &&
+                    evaluation.deviationPercent !== null
+                ) {
+                    const direction =
+                        (limitPrice.value ?? 0) < markPrice ? 'below' : 'above'
+                    children.push(
+                        h(
+                            'div',
+                            {
+                                style:
+                                    'font-size:12px; color:#995d14; background:#fff2dd; border-radius:6px; padding:8px 10px;',
+                            },
+                            `This limit is ${Math.round(evaluation.deviationPercent)}% ${direction} the current mark. Capital stays reserved until you cancel or it fills.`,
+                        ),
+                        h(
+                            NCheckbox,
+                            {
+                                checked: deviationAcknowledged.value,
+                                disabled,
+                                'onUpdate:checked': (value: boolean) => {
+                                    deviationAcknowledged.value = value
+                                },
+                            },
+                            { default: () => 'Acknowledge the deviation' },
+                        ),
+                    )
+                }
+            }
+            if (rejection.value) {
+                children.push(
+                    h('div', { style: 'font-size:12px; color:#b4443f;' }, [
+                        h('div', {}, rejection.value.line),
+                        rejection.value.cancelable &&
+                        cancelOutcome.value !== 'cancelled'
+                            ? h(
+                                  'button',
+                                  {
+                                      type: 'button',
+                                      disabled:
+                                          cancelOutcome.value === 'cancelling',
+                                      style:
+                                          'align-self:flex-start; font-size:12px; color:#b4443f; background:transparent; border:1px solid #b4443f; border-radius:6px; padding:4px 10px; cursor:pointer;',
+                                      onClick: () => {
+                                          void cancelArmedManualLimit()
+                                      },
+                                  },
+                                  cancelOutcome.value === 'cancelling'
+                                      ? 'Cancelling armed limit...'
+                                      : 'Cancel armed limit',
+                              )
+                            : null,
+                    ]),
+                )
+            }
+            if (cancelOutcome.value === 'cancelled') {
+                children.push(
+                    h(
+                        'div',
+                        { style: 'font-size:12px; opacity:0.75;' },
+                        'The armed manual limit was cancelled. Retry the buy to place a new order.',
+                    ),
+                )
+            }
+            if (inFlight.value) {
+                children.push(
+                    h(
+                        'div',
+                        { style: 'font-size:12px;' },
+                        `Placing order on ${exchange}...`,
+                    ),
+                )
+            }
+            if (!evaluation.valid) {
+                children.push(
+                    h(
+                        'div',
+                        { style: 'font-size:12px; color:#b4443f;' },
+                        evaluation.error ?? '',
+                    ),
+                )
+            }
+            return h(
+                'div',
+                {
+                    style:
+                        'display:flex; flex-direction:column; gap:10px; min-width:300px;',
+                },
+                children,
+            )
+        }
+
+        const d = options.dialog.info({
+            title: `Manual buy for ${data.symbol}`,
+            content: () => renderManualOrderDialogContent(),
+            // naive-ui renders positiveText through render(), which
+            // evaluates a function at render time (Dialog.mjs
+            // `default: () => render(this.positiveText)`); the prop's
+            // declared string type is narrower than the runtime contract
+            // the amount-bearing confirm relies on.
+            positiveText: (() => manualOrderConfirmLabel()) as unknown as string,
+            negativeText: 'Cancel',
+            onPositiveClick: async () => {
+                // Mid-flight: no parallel second request for the same intent.
+                if (inFlight.value) return false
+                // The venue changed while the dialog was open: reset the
+                // confirm so the operator re-confirms against the new venue.
+                if (environmentChanged()) {
+                    spend.value = null
+                    limitPrice.value = null
+                    deviationAcknowledged.value = false
+                    return false
+                }
+                if (!checkManualOrderFresh()) return false
+                const evaluation = currentEvaluation()
+                if (!evaluation.valid) return false
+                inFlight.value = true
+                d.loading = true
+                rejection.value = null
+                const orderAmount = formatOrderAmount(
+                    roundToDecimals(toFiniteNonNegative(spend.value), 2),
+                )
+                // The registry persists the operation id: an uncertain
+                // outcome retries under the same id instead of minting a
+                // parallel order.
+                const operationId = operationRegistry.acquire(
+                    operationKey,
+                    'manual_buy',
+                )
+                const body: Record<string, unknown> =
+                    orderType.value === 'limit'
+                        ? { type: 'limit', price: limitPrice.value }
+                        : { type: 'market' }
+                try {
+                    const result = await fetchJson<OrderMutationResponse>(
+                        `/orders/buy/${symbol}-${currency}/${orderAmount}`,
+                        {
+                            method: 'POST',
+                            headers: {
+                                [MOONWALKER_OPERATION_HEADER]: operationId,
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify(body),
+                        },
+                    )
+                    inFlight.value = false
+                    d.loading = false
+                    const requiresReconciliation =
+                        orderMutationRequiresReconciliation(result)
+                    if (orderMutationApplied(result, 'new_so')) {
+                        operationRegistry.release(operationKey)
+                        options.message.success(
+                            `Placed ${orderAmount} ${quote} manual ${orderType.value} buy for ${data.symbol}`,
+                        )
+                        return true
+                    }
+                    const mutation = result.mutation
+                    if (mutation?.status === 'rejected') {
+                        // Typed rejections render as inline blocking lines;
+                        // the dialog stays open.
+                        if (!requiresReconciliation) {
+                            operationRegistry.release(operationKey)
+                        }
+                        rejection.value = describeManualOrderRejection(mutation)
+                        return false
+                    }
+                    if (!requiresReconciliation) {
+                        operationRegistry.release(operationKey)
+                    }
+                    rejection.value = requiresReconciliation
+                        ? {
+                              line: orderMutationFailureMessage(
+                                  result,
+                                  `The manual buy for ${data.symbol} needs reconciliation.`,
+                              ),
+                              cancelable: false,
+                          }
+                        : null
+                    options.message.error(
+                        orderMutationFailureMessage(
+                            result,
+                            `Failed to place the manual buy for ${data.symbol}`,
+                        ),
+                        requiresReconciliation
+                            ? { duration: 0, closable: true }
+                            : undefined,
+                    )
+                    return !requiresReconciliation
+                } catch (error) {
+                    inFlight.value = false
+                    d.loading = false
+                    options.message.error(
+                        `${extractApiErrorMessage(error, 'The manual buy request did not return a result.')} Do not submit a new order. Retry this action to reuse operation ID: ${operationId}`,
+                        { duration: 0, closable: true },
+                    )
+                    return false
+                }
             },
         })
     }
@@ -530,6 +1207,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
             !!operationRegistry.get(`${action}:${data.deal_id || data.symbol}`),
         handleAddManualBuy,
         handleDealBuy,
+        handleManualOrderBuy,
         handleDealSell,
         handleDealStop,
         handleDealDeny,

@@ -45,6 +45,7 @@ interface UseOpenTradeColumnsOptions {
     isTablet: Ref<boolean>
     missionActionErrors: Record<string, string | null>
     onAddManualBuy: (rowData: OpenTradeRow) => void
+    onManualOrderBuy: (rowData: OpenTradeRow) => void
     onDealSell: (rowData: OpenTradeRow) => void
     onDealStop: (rowData: OpenTradeRow) => void
     onDealDeny: (rowData: OpenTradeRow) => void
@@ -120,6 +121,19 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                 ) || options.dcaDataFresh?.value === false,
             },
              {
+                key: 'manual-order-buy',
+                label: () =>
+                    h('div', [
+                        h('span', {}, 'Manual buy'),
+                        h(
+                            'div',
+                            { style: 'font-size:12px; opacity:0.7;' },
+                            'places a real order',
+                        ),
+                    ]),
+                disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
+              },
+             {
                 key: 'manual-buy',
                 label: () =>
                     h('div', [
@@ -165,6 +179,10 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                     }
                     if (key === 'pause') {
                         void options.onPauseMission(rowData)
+                        return
+                    }
+                    if (key === 'manual-order-buy') {
+                        options.onManualOrderBuy(rowData)
                         return
                     }
                     if (key === 'manual-buy') {

@@ -172,6 +172,25 @@ const availableFunds = computed(() => {
     const payload = statistics_data.data.value as Record<string, unknown> | null
     return toFiniteNonNegative(payload?.funds_available)
 })
+// The manual buy dialog sources its spendable figure from funds_tradable
+// (spendable after reservations); a missing feed stays null so the dialog
+// renders an explicit unknown state instead of inventing a figure.
+const tradableFunds = computed<number | null>(() => {
+    const payload = statistics_data.data.value as Record<string, unknown> | null
+    if (
+        !payload ||
+        payload.funds_tradable === undefined ||
+        payload.funds_tradable === null
+    ) {
+        return null
+    }
+    const reported = Number(payload.funds_tradable)
+    if (!Number.isFinite(reported) || reported < 0) {
+        return null
+    }
+    const available = toFiniteNonNegative(payload.funds_available)
+    return Math.min(Math.max(0, available), reported)
+})
 const dcaDataFresh = computed(() => openTradeSocket.fresh && statistics_store.fresh)
 const maxSafetyOrders = computed(() =>
     Math.trunc(toFiniteNonNegative(configSnapshotStore.snapshot.value?.mstc)),
@@ -186,9 +205,11 @@ const {
     handleDealSell,
     handleDealStop,
     handleDealDeny,
+    handleManualOrderBuy,
     canRetry,
 } = useOpenTradeActions({
     availableFunds,
+    tradableFunds,
     dialog,
     message,
     isFresh: () => dcaDataFresh.value,
@@ -228,6 +249,7 @@ const {
         if (!isOpenTradeRowExpanded(rowData)) toggleOpenTradeRow(rowData, true)
     },
     onAddManualBuy: handleAddManualBuy,
+    onManualOrderBuy: handleManualOrderBuy,
     onDealSell: handleDealSell,
     onDealStop: handleDealStop,
     onDealDeny: handleDealDeny,
