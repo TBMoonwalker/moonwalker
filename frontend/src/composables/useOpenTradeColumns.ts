@@ -121,7 +121,15 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
             },
              {
                 key: 'manual-buy',
-                label: 'Add manual buy',
+                label: () =>
+                    h('div', [
+                        h('span', {}, 'Record buy'),
+                        h(
+                            'div',
+                            { style: 'font-size:12px; opacity:0.7;' },
+                            'ledger only, no order',
+                        ),
+                    ]),
                 disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
               },
               {

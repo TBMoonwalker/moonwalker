@@ -305,7 +305,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
         )
 
         const d = options.dialog.info({
-            title: `Add order manually for ${symbol}`,
+            title: `Record buy for ${symbol}`,
             content: () =>
                 h(
                     'div',
@@ -313,6 +313,11 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         style: 'display:flex; flex-direction:column; gap:10px; min-width:300px;',
                     },
                     [
+                        h(
+                            'div',
+                            { style: 'font-size:12px;' },
+                            'No order is placed. This records an outside purchase against this deal.',
+                        ),
                         h(
                             'div',
                             { style: 'font-size:12px; opacity:0.75;' },
@@ -356,7 +361,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         ),
                     ],
                 ),
-            positiveText: 'Add order manually',
+            positiveText: 'Record buy',
             negativeText: 'Cancel',
             onPositiveClick: async () => {
                 if (!checkFresh(data, captured.generation, captured.fingerprint)) return false
@@ -398,11 +403,11 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                             result.data?.so_percentage ?? soPercentage.value,
                         )
                         options.message.success(
-                            `Added manual order for ${symbol} (${formatPrice(finalAmount)} at ${formatPrice(finalPrice)}, SO ${effectiveSo.toFixed(2)}%)`,
+                            `Recorded buy for ${symbol} (${formatPrice(finalAmount)} at ${formatPrice(finalPrice)}, SO ${effectiveSo.toFixed(2)}%)`,
                         )
                     } else {
                         options.message.error(
-                            `Failed to add manual order for ${symbol}`,
+                            `Failed to record buy for ${symbol}`,
                         )
                     }
                 } catch (error) {

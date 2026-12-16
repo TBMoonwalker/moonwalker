@@ -378,7 +378,7 @@ function getBuyTitle(
     baseOrderIndex: number,
 ): string {
     if (execution.role === 'manual_buy') {
-        return 'Manual buy'
+        return 'Recorded buy'
     }
     if (execution.role === 'base_order') {
         if (baseOrderIndex <= 1) {

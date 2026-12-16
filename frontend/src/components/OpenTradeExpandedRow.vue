@@ -30,7 +30,7 @@
                     :disabled="manualActionDisabled"
                     @click="emitAddOrderManually"
                 >
-                    Add order manually
+                    Record buy
                 </n-button>
             </div>
         </n-card>
@@ -380,7 +380,7 @@ function getBuyTitle(
         return buyIndex === 1 ? 'Initial buy' : `Accumulation buy ${buyIndex - 1}`
     }
     if (execution.role === 'manual_buy') {
-        return 'Manual buy'
+        return 'Recorded buy'
     }
     if (execution.role === 'base_order') {
         return baseOrderIndex <= 1
