@@ -84,6 +84,7 @@ from service.placement_intents import (
     is_exchange_placement_enabled,
     is_terminal_placement_state,
     placement_scope_matches,
+    serialize_placement_payload,
 )
 from service.placement_reconciliation import PlacementReconciler
 from service.placement_recovery import PlacementRecoveryHandler
@@ -93,7 +94,11 @@ from service.trade_math import calculate_order_size, calculate_so_percentage
 from service.trades import Trades, TradeStateUnavailableError
 from service.trading_contracts import BuyIntent, SellIntent
 from service.trading_controls import evaluate_buy_like_gate
-from tortoise.exceptions import BaseORMException, ConfigurationError
+from tortoise.exceptions import (
+    BaseORMException,
+    ConfigurationError,
+    IntegrityError,
+)
 
 logging = helper.LoggerFactory.get_logger("logs/dca.log", "dca")
 
@@ -3536,7 +3541,10 @@ class DcaOrderLifecycle:
         operation id and the confirmed-cancel exchange path. A confirmed
         cancel clears the armed slot and releases the reserved quote; an
         uncertain outcome stays indeterminate or quarantined (fail-closed)
-        and never silently clears the slot.
+        and never silently clears the slot. A request operation id honors
+        the buy path's replay contract: a same-payload replay deduplicates,
+        a different payload under one id is a typed mismatch, and neither
+        produces a second cancel effect.
         """
         try:
             normalized_symbol = normalize_order_symbol(symbol)
@@ -3554,6 +3562,12 @@ class DcaOrderLifecycle:
         )
         if rejection is not None:
             return rejection
+        if operation_id:
+            replay = await self._manual_limit_cancel_replay_result(
+                normalized_symbol, str(operation_id)
+            )
+            if replay is not None:
+                return replay
         async with lifecycle_mutation_coordinator.mutation(
             normalized_symbol
         ) as admitted:
@@ -3568,11 +3582,126 @@ class DcaOrderLifecycle:
                         "Trading maintenance is in progress; no order was sent."
                     ),
                 )
-            return await self._cancel_manual_limit_order_locked(
+            result = await self._cancel_manual_limit_order_locked(
                 normalized_symbol,
                 config,
                 canceled_by="operator",
                 request_operation_id=operation_id,
+            )
+            if operation_id and result.status is OrderMutationStatus.APPLIED:
+                await self._record_manual_limit_cancel_operation(
+                    normalized_symbol,
+                    str(operation_id),
+                    result,
+                    config,
+                )
+            return result
+
+    async def _manual_limit_cancel_replay_result(
+        self,
+        symbol: str,
+        operation_id: str,
+    ) -> OrderMutationResult | None:
+        """Resolve an operator cancel replay against its recorded operation.
+
+        Mirrors the buy path's operation-id guard: one operation id never
+        produces a second cancel effect. A recorded manual-limit cancel
+        whose payload matches the retry replays its durable outcome (a
+        confirmed cancel reads as deduplicated); a different payload under
+        the same id is a typed mismatch, never a silent dedup success.
+        Returns None when the operation id has no recorded cancel, so the
+        request proceeds as a fresh attempt.
+        """
+        existing = await self.routing.get_placement_intent(operation_id)
+        if existing is None:
+            return None
+        recorded = deserialize_placement_payload(
+            getattr(existing, "request_json", None)
+        )
+        recorded_symbol = str(recorded.get("symbol") or "").strip()
+        is_cancel_record = (
+            str(getattr(existing, "action", "") or "") == PlacementAction.CANCEL.value
+            and recorded.get("manual_limit_cancel") is True
+        )
+        try:
+            symbol_matches = (
+                bool(recorded_symbol)
+                and normalize_order_symbol(recorded_symbol) == symbol
+            )
+        except ValueError:
+            symbol_matches = False
+        if not (is_cancel_record and symbol_matches):
+            return OrderMutationResult(
+                operation_id=operation_id,
+                symbol=symbol,
+                action=MANUAL_LIMIT_CANCEL_ACTION,
+                status=OrderMutationStatus.REJECTED,
+                reason_code="operation_payload_mismatch",
+                user_message=(
+                    "This operation id was already used with a different "
+                    "cancel request; no duplicate cancel was sent."
+                ),
+                exchange_order_id=str(existing.exchange_order_id or "") or None,
+                client_order_id=str(existing.client_order_id or "") or None,
+            )
+        return self.routing.operator_result_from_intent(
+            intent=existing,
+            operation_id=operation_id,
+            symbol=symbol,
+            action=MANUAL_LIMIT_CANCEL_ACTION,
+            applied=False,
+            preexisting_operation=True,
+        )
+
+    async def _record_manual_limit_cancel_operation(
+        self,
+        symbol: str,
+        operation_id: str,
+        result: OrderMutationResult,
+        config: dict[str, Any],
+    ) -> None:
+        """Bind a confirmed operator cancel to its request operation id.
+
+        The derived CANCEL journal row owns the exchange effect; this
+        durable record gives the operator's operation id a stable completed
+        outcome, so a replay deduplicates instead of producing a second
+        cancel effect (the buy path's one-operation-id invariant).
+        Uncertain outcomes stay owned by the nonterminal derived row
+        (fail-closed reconciliation) and are never recorded here, and
+        pre-journal rejections stay traceless.
+        """
+        exchange_name = str(config.get("exchange") or "").strip().lower()
+        if not exchange_name or not result.exchange_order_id:
+            return
+        try:
+            await model.PlacementIntent.create(
+                operation_id=operation_id,
+                exchange_name=exchange_name,
+                symbol=symbol,
+                action=PlacementAction.CANCEL.value,
+                side="buy",
+                order_type="limit",
+                state=PlacementIntentState.COMPLETED.value,
+                exchange_order_id=result.exchange_order_id,
+                reason_code=result.reason_code,
+                request_json=serialize_placement_payload(
+                    {
+                        "symbol": symbol,
+                        "side": "buy",
+                        "ordertype": "limit",
+                        "manual_limit_cancel": True,
+                    }
+                ),
+                completed_at=datetime.now(timezone.utc),
+            )
+        except IntegrityError:
+            # A concurrent request already recorded this operation id: the
+            # first writer's durable record stands, and the derived CANCEL
+            # row remains the exchange-effect journal of record.
+            logging.warning(
+                "Manual limit cancel operation %s was already recorded; the "
+                "replay record was not duplicated.",
+                operation_id,
             )
 
     async def cancel_manual_limit_for_engine_sell(

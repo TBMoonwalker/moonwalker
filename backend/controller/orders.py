@@ -193,6 +193,45 @@ async def stop_order(symbol: FromPath[str]) -> dict[str, Any]:
     }
 
 
+@post(path="/orders/cancel-manual-limit/{symbol:str}", status_code=200)
+async def cancel_manual_limit_order(
+    symbol: FromPath[str],
+    request: Request[Any, Any, Any],
+) -> Any:
+    """Cancel the deal's armed manual limit buy (explicit operator command).
+
+    The cancel runs through the lifecycle's confirmed-cancel path: a
+    confirmed cancel clears the armed slot and releases the reserved quote;
+    an uncertain outcome stays indeterminate or quarantined (fail-closed).
+    The optional durable operation id deduplicates replays of the same
+    cancel request; a different payload under one id is a typed mismatch.
+
+    Args:
+        symbol: Trading pair symbol (e.g., "BTCUSDT").
+        request: HTTP request carrying an optional durable operation ID.
+
+    Returns:
+        Legacy result status plus the typed mutation result.
+
+    Example:
+        {"result": "cancel", "mutation": {"status": "applied", ...}}
+    """
+    config_service = await Config.instance()
+    try:
+        operation_id = _operation_id_from_request(request)
+    except ValueError as exc:
+        return json_response({"result": "", "error": str(exc)}, 400)
+    mutation = await order_lifecycle.cancel_manual_limit_order(
+        symbol,
+        config_service.snapshot(),
+        operation_id=operation_id,
+    )
+    return {
+        "result": "cancel" if mutation.applied else "",
+        "mutation": mutation.to_dict(),
+    }
+
+
 @post(path="/orders/buy/manual")
 async def add_manual_buy(request: Request[Any, Any, Any]) -> Any:
     """Append a manual buy row without placing an exchange order."""
@@ -344,6 +383,7 @@ route_handlers = [
     sell_order,
     buy_order,
     stop_order,
+    cancel_manual_limit_order,
     add_manual_buy,
     list_placement_recovery,
     repair_placement_intent,
