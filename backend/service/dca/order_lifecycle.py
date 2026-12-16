@@ -100,6 +100,25 @@ logging = helper.LoggerFactory.get_logger("logs/dca.log", "dca")
 # The operator mutation action for real manual limit buys (typed contract).
 MANUAL_LIMIT_ACTION = "manual_limit_buy"
 
+# The operator mutation action for canceling an armed manual limit buy.
+MANUAL_LIMIT_CANCEL_ACTION = "manual_limit_cancel"
+
+# Journal dispositions that keep a manual limit potentially live (or
+# quarantined) for the close-while-armed guard: neither a confirmed cancel
+# nor a proven fill has resolved them. FILLED/PERSISTED rows are proven
+# fills owned by the deal bookkeeping and never block a close.
+_MANUAL_LIMIT_CLOSE_BLOCKING_STATES = frozenset(
+    {
+        PlacementIntentState.PREPARED.value,
+        PlacementIntentState.SUBMITTING.value,
+        PlacementIntentState.ACCEPTED.value,
+        PlacementIntentState.INDETERMINATE.value,
+        PlacementIntentState.RECONCILING.value,
+        PlacementIntentState.QUARANTINED.value,
+        PlacementIntentState.RESTORED_QUARANTINED.value,
+    }
+)
+
 
 def _evidence_number(value: Any) -> float:
     """Return a finite non-negative number from one order evidence field."""
@@ -907,6 +926,7 @@ class DcaOrderLifecycle:
     ) -> bool:
         """Create a sell order and persist closed trades."""
         order.pop("_exit_guard_canceled_zero_fill", None)
+        order.pop("_operator_close_block", None)
         async with lifecycle_mutation_coordinator.mutation(
             str(order["symbol"])
         ) as admitted:
@@ -950,6 +970,23 @@ class DcaOrderLifecycle:
                     return False
                 if not await self.routing.order_snapshot_is_current(order, config):
                     return False
+                # Operator exits are refused while a manual limit is armed or
+                # potentially live; the guard re-evaluates under the symbol
+                # lock (arming can land while the request waits). Engine-
+                # driven sells carry no guard marker: they are never blocked
+                # here because the engine cancels the armed limit first.
+                if order.get("_operator_exit_guard"):
+                    close_block = await self._manual_limit_close_block(
+                        str(order["symbol"])
+                    )
+                    if close_block is not None:
+                        order["_operator_close_block"] = close_block
+                        logging.warning(
+                            "Refusing operator sell for %s: %s.",
+                            order["symbol"],
+                            close_block[0],
+                        )
+                        return False
                 await self._bind_order_to_open_deal(order)
                 if not bool(order.get("skip_tp_limit_cancel", False)):
                     canceled = await self._cancel_tp_limit_order_locked(
@@ -963,6 +1000,20 @@ class DcaOrderLifecycle:
                             order["symbol"],
                         )
                         return False
+
+                # Cancel-first rule (mirrors the engine hook): a lifecycle
+                # sell cancels an armed manual limit through the
+                # confirmed-cancel path BEFORE submitting the sell.
+                if not await self._cancel_manual_limit_before_sell_locked(
+                    str(order["symbol"]),
+                    config,
+                ):
+                    logging.warning(
+                        "Skipping sell for %s because an armed manual limit "
+                        "order could not be canceled first.",
+                        order["symbol"],
+                    )
+                    return False
 
                 order["total_amount"] = await self.trades.get_token_amount_from_trades(
                     order["symbol"]
@@ -1702,6 +1753,7 @@ class DcaOrderLifecycle:
         config: dict[str, Any] | None = None,
         *,
         expected_snapshot: LifecycleSnapshotIdentity | None = None,
+        operator_exit_block: dict[str, str] | None = None,
     ) -> bool:
         """Stop trading for a symbol."""
         try:
@@ -1721,7 +1773,11 @@ class DcaOrderLifecycle:
                     config or {},
                 ):
                     return False
-                return await self._receive_stop_signal(normalized_symbol, config)
+                return await self._receive_stop_signal(
+                    normalized_symbol,
+                    config,
+                    operator_exit_block=operator_exit_block,
+                )
         except ValueError:
             logging.warning("Skipping stop order with invalid symbol: %s", symbol)
             return False
@@ -1776,15 +1832,28 @@ class DcaOrderLifecycle:
                 snapshot.execution_count,
             )
         )
+        operator_exit_block: dict[str, str] = {}
         applied = await self.receive_stop_signal(
             normalized_symbol,
             config,
             expected_snapshot=snapshot,
+            operator_exit_block=operator_exit_block,
         )
         if applied:
             status = OrderMutationStatus.APPLIED
             reason_code = "mutation_applied"
             message = "The trade was stopped."
+        elif operator_exit_block:
+            # The close-while-armed guard refused before any close: report the
+            # typed, condition-naming rejection directly.
+            return OrderMutationResult(
+                operation_id=resolved_operation_id,
+                symbol=normalized_symbol,
+                action="manual_stop",
+                status=OrderMutationStatus.REJECTED,
+                reason_code=operator_exit_block["reason_code"],
+                user_message=operator_exit_block["user_message"],
+            )
         else:
             current_trade = await self.routing.load_fresh_trade(normalized_symbol)
             is_stale = current_trade is not None and not snapshots_match(
@@ -1814,12 +1883,29 @@ class DcaOrderLifecycle:
         self,
         symbol: str,
         config: dict[str, Any] | None = None,
+        *,
+        operator_exit_block: dict[str, str] | None = None,
     ) -> bool:
         """Close the ledger at its current market mark without selling inventory."""
         logging.info("Incoming stop order")
         symbol = normalize_order_symbol(symbol)
         lifecycle_mutation_coordinator.assert_prelocked(symbol)
         if await self.routing.reject_legacy_lifecycle(symbol, "manual_stop"):
+            return False
+        # A stop is an operator exit: refuse while a manual limit is armed or
+        # potentially live (the deal's OpenTrades row owns the armed slot, and
+        # a closing deal must never orphan a resting order). The guard
+        # re-evaluates under the symbol lock.
+        close_block = await self._manual_limit_close_block(symbol)
+        if close_block is not None:
+            if operator_exit_block is not None:
+                operator_exit_block["reason_code"] = close_block[0]
+                operator_exit_block["user_message"] = close_block[1]
+            logging.warning(
+                "Refusing stop for %s: %s.",
+                symbol,
+                close_block[0],
+            )
             return False
         try:
             canceled = await self._cancel_tp_limit_order_locked(
@@ -1908,6 +1994,8 @@ class DcaOrderLifecycle:
 
         actual_pnl = self.utils.calculate_actual_pnl(trades)
         order = build_manual_sell_order_intent(trades, actual_pnl)
+        # Operator exits are guarded under the symbol lock (close-while-armed).
+        order["_operator_exit_guard"] = True
         return await self.receive_sell_order(order, config)
 
     async def receive_sell_signal_result(
@@ -1975,12 +2063,26 @@ class DcaOrderLifecycle:
         actual_pnl = self.utils.calculate_actual_pnl(trades)
         order = build_manual_sell_order_intent(trades, actual_pnl)
         order["lifecycle_snapshot"] = snapshot.to_dict()
+        # Operator exits are guarded under the symbol lock (close-while-armed).
+        order["_operator_exit_guard"] = True
         if operation_id:
             order["operation_id"] = str(operation_id)
         else:
             ensure_operation_id(order, "manual_sell")
         preexisting = await self.routing.get_placement_intent(order["operation_id"])
         applied = await self.receive_sell_order(order, config)
+        close_block = order.get("_operator_close_block")
+        if close_block is not None:
+            # The close-while-armed guard refused before any exchange effect:
+            # report the typed, condition-naming rejection directly.
+            return OrderMutationResult(
+                operation_id=str(order.get("operation_id") or ""),
+                symbol=symbol,
+                action="manual_sell",
+                status=OrderMutationStatus.REJECTED,
+                reason_code=close_block[0],
+                user_message=close_block[1],
+            )
         return await self.routing.operator_mutation_result(
             order=order,
             action="manual_sell",
@@ -3137,4 +3239,464 @@ class DcaOrderLifecycle:
                 "manual_limit_order_armed_at": None,
             },
             symbol,
+        )
+
+    # -- Manual limit cancel: operator command, engine cancel-before-sell,
+    #    and the close-while-armed guard -----------------------------------
+
+    @staticmethod
+    def _manual_limit_cancel_result(
+        *,
+        symbol: str,
+        request_operation_id: str | None,
+        order_id: str,
+        status: OrderMutationStatus,
+        reason_code: str,
+        user_message: str,
+    ) -> OrderMutationResult:
+        """Build one typed result for a manual-limit cancel attempt."""
+        return OrderMutationResult(
+            operation_id=str(request_operation_id or ""),
+            symbol=symbol,
+            action=MANUAL_LIMIT_CANCEL_ACTION,
+            status=status,
+            reason_code=reason_code,
+            user_message=user_message,
+            exchange_order_id=order_id,
+        )
+
+    async def _announce_engine_manual_limit_cancel(
+        self,
+        symbol: str,
+        order_id: str,
+        exchange_status: dict[str, Any],
+        config: dict[str, Any],
+    ) -> None:
+        """Announce an engine-triggered manual-limit cancel (never silent).
+
+        The operator's order was canceled by an engine-driven sell; the
+        monitoring message names the manual-limit engine-sell condition. A
+        failed announcement never undoes the confirmed exchange cancel.
+        """
+        try:
+            await self.monitoring.notify_trade(
+                "manual_limit_engine_cancel_before_sell",
+                {
+                    "symbol": symbol,
+                    "exchange_order_id": order_id,
+                    "engine_sell_context": True,
+                    "exchange_status": str(exchange_status.get("status") or ""),
+                },
+                config,
+            )
+        except Exception:  # noqa: BLE001 - the cancel is confirmed; never fail it
+            logging.warning(
+                "Engine manual limit cancel for %s order %s could not be "
+                "announced to monitoring.",
+                symbol,
+                order_id,
+                exc_info=True,
+            )
+
+    async def _cancel_manual_limit_order_locked(
+        self,
+        symbol: str,
+        config: dict[str, Any],
+        *,
+        canceled_by: str,
+        request_operation_id: str | None,
+    ) -> OrderMutationResult:
+        """Cancel one armed manual limit through the confirmed-cancel path.
+
+        The cancel runs through the placement journal with a derived CANCEL
+        operation id and the confirmed-cancel exchange path. A confirmed
+        cancel retires the armed placement (releasing the reserved quote),
+        clears the slot, and durably closes the cancel operation; an
+        uncertain outcome stays fail-closed (the slot and reservation are
+        kept and the journal row records the unresolved outcome). Engine-
+        triggered cancels are always announced, never silent.
+        """
+        lifecycle_mutation_coordinator.assert_prelocked(symbol)
+        open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
+        open_trade = open_trade_rows[0] if open_trade_rows else None
+        order_id = str((open_trade or {}).get("manual_limit_order_id") or "").strip()
+        if not order_id:
+            return self._manual_limit_cancel_result(
+                symbol=symbol,
+                request_operation_id=request_operation_id,
+                order_id="",
+                status=OrderMutationStatus.REJECTED,
+                reason_code="manual_limit_not_armed",
+                user_message="No manual limit order is armed for this deal.",
+            )
+        cancel_order: dict[str, Any] = {
+            "symbol": symbol,
+            "side": "buy",
+            "ordertype": "limit",
+            "deal_id": (open_trade or {}).get("deal_id"),
+            "operation_id": build_derived_operation_id(
+                PlacementAction.CANCEL,
+                config.get("exchange"),
+                symbol,
+                order_id,
+            ),
+            # Durable attribution from the claim: a lost cancel response can
+            # never drop who triggered the cancel (engine vs operator).
+            "metadata_json": json.dumps(
+                {"manual_limit_cancel": True, "canceled_by": canceled_by},
+                sort_keys=True,
+            ),
+        }
+        placement = await self.placement_workflow.begin(
+            cancel_order,
+            config,
+            action=PlacementAction.CANCEL,
+            side="buy",
+            order_type="limit",
+            exchange_order_id=order_id,
+            requested_amount=float(
+                (open_trade or {}).get("manual_limit_order_amount") or 0.0
+            ),
+        )
+        if placement.completed:
+            # A prior confirmed cancel already journaled this cancellation;
+            # make the local bookkeeping idempotent and report it confirmed.
+            await self._retire_manual_limit_intent(symbol, order_id)
+            await self._clear_manual_limit_slot(symbol)
+            return self._manual_limit_cancel_result(
+                symbol=symbol,
+                request_operation_id=request_operation_id,
+                order_id=order_id,
+                status=OrderMutationStatus.APPLIED,
+                reason_code="manual_limit_canceled",
+                user_message=(
+                    "The armed manual limit order was canceled and confirmed."
+                ),
+            )
+        if not placement.claimed:
+            logging.warning(
+                "Manual limit cancel for %s order %s is pending: "
+                "operation=%s state=%s.",
+                symbol,
+                order_id,
+                placement.operation_id,
+                placement.state,
+            )
+            return self._manual_limit_cancel_result(
+                symbol=symbol,
+                request_operation_id=request_operation_id,
+                order_id=order_id,
+                status=OrderMutationStatus.INDETERMINATE,
+                reason_code="cancel_pending",
+                user_message=(
+                    "A manual limit cancel is already unresolved; the armed "
+                    "order is kept. Reconciliation is required."
+                ),
+            )
+        try:
+            try:
+                exchange_status = await self.exchange.cancel_spot_order(
+                    symbol,
+                    order_id,
+                    config,
+                )
+            except ExchangeSubmissionIndeterminate as exc:
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.INDETERMINATE,
+                    reason_code="cancel_response_lost",
+                    error_message=str(exc),
+                )
+                return self._manual_limit_cancel_result(
+                    symbol=symbol,
+                    request_operation_id=request_operation_id,
+                    order_id=order_id,
+                    status=OrderMutationStatus.INDETERMINATE,
+                    reason_code="cancel_response_lost",
+                    user_message=(
+                        "The manual limit cancel response was lost; the armed "
+                        "order is kept. Reconciliation is required."
+                    ),
+                )
+            if exchange_status is None:
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.INDETERMINATE,
+                    reason_code="cancel_not_confirmed",
+                )
+                return self._manual_limit_cancel_result(
+                    symbol=symbol,
+                    request_operation_id=request_operation_id,
+                    order_id=order_id,
+                    status=OrderMutationStatus.INDETERMINATE,
+                    reason_code="cancel_not_confirmed",
+                    user_message=(
+                        "The manual limit cancel could not be confirmed; the "
+                        "armed order is kept. Reconciliation is required."
+                    ),
+                )
+            if is_exchange_order_filled(exchange_status):
+                # The order filled before the cancel took effect: the fill
+                # belongs to the deal and the per-ticker reconcile owns the
+                # booking; the cancel itself stays fail-closed.
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.REJECTED,
+                    exchange_order_id=order_id,
+                    result=dict(exchange_status),
+                    reason_code="order_filled_before_cancel",
+                )
+                return self._manual_limit_cancel_result(
+                    symbol=symbol,
+                    request_operation_id=request_operation_id,
+                    order_id=order_id,
+                    status=OrderMutationStatus.REJECTED,
+                    reason_code="order_filled_before_cancel",
+                    user_message=(
+                        "The manual limit order filled before the cancel took "
+                        "effect; the fill is reconciled into the deal."
+                    ),
+                )
+            if is_exchange_order_inactive(exchange_status):
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.ACCEPTED,
+                    exchange_order_id=order_id,
+                    result=dict(exchange_status),
+                )
+                await self._retire_manual_limit_intent(symbol, order_id)
+                await self._clear_manual_limit_slot(symbol)
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.PERSISTED,
+                )
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.COMPLETED,
+                )
+                logging.info(
+                    "Canceled armed manual limit order %s for %s (by=%s).",
+                    order_id,
+                    symbol,
+                    canceled_by,
+                )
+                if canceled_by == "engine":
+                    await self._announce_engine_manual_limit_cancel(
+                        symbol,
+                        order_id,
+                        exchange_status,
+                        config,
+                    )
+                return self._manual_limit_cancel_result(
+                    symbol=symbol,
+                    request_operation_id=request_operation_id,
+                    order_id=order_id,
+                    status=OrderMutationStatus.APPLIED,
+                    reason_code="manual_limit_canceled",
+                    user_message=(
+                        "The armed manual limit order was canceled and confirmed."
+                    ),
+                )
+            logging.warning(
+                "Could not confirm manual limit order %s for %s was canceled; "
+                "keeping the armed slot (fail-closed).",
+                order_id,
+                symbol,
+            )
+            await self.placement_intents.transition(
+                placement.operation_id,
+                PlacementIntentState.INDETERMINATE,
+                reason_code="cancel_status_still_open",
+                result=dict(exchange_status),
+            )
+            return self._manual_limit_cancel_result(
+                symbol=symbol,
+                request_operation_id=request_operation_id,
+                order_id=order_id,
+                status=OrderMutationStatus.INDETERMINATE,
+                reason_code="cancel_status_still_open",
+                user_message=(
+                    "The exchange has not confirmed the manual limit cancel "
+                    "yet; the armed order is kept. Reconciliation is required."
+                ),
+            )
+        finally:
+            await self.exchange.close()
+
+    async def cancel_manual_limit_order(
+        self,
+        symbol: str,
+        config: dict[str, Any],
+        *,
+        operation_id: str | None = None,
+    ) -> OrderMutationResult:
+        """Cancel the deal's armed manual limit buy (operator command).
+
+        The cancel runs through the placement journal with a derived CANCEL
+        operation id and the confirmed-cancel exchange path. A confirmed
+        cancel clears the armed slot and releases the reserved quote; an
+        uncertain outcome stays indeterminate or quarantined (fail-closed)
+        and never silently clears the slot.
+        """
+        try:
+            normalized_symbol = normalize_order_symbol(symbol)
+        except ValueError:
+            return self._manual_limit_cancel_result(
+                symbol=str(symbol or ""),
+                request_operation_id=operation_id,
+                order_id="",
+                status=OrderMutationStatus.REJECTED,
+                reason_code="invalid_symbol",
+                user_message="The symbol is invalid.",
+            )
+        rejection = await self.routing.reject_legacy_lifecycle(
+            normalized_symbol, MANUAL_LIMIT_CANCEL_ACTION, operation_id
+        )
+        if rejection is not None:
+            return rejection
+        async with lifecycle_mutation_coordinator.mutation(
+            normalized_symbol
+        ) as admitted:
+            if not admitted:
+                return self._manual_limit_cancel_result(
+                    symbol=normalized_symbol,
+                    request_operation_id=operation_id,
+                    order_id="",
+                    status=OrderMutationStatus.REJECTED,
+                    reason_code="trading_maintenance",
+                    user_message=(
+                        "Trading maintenance is in progress; no order was sent."
+                    ),
+                )
+            return await self._cancel_manual_limit_order_locked(
+                normalized_symbol,
+                config,
+                canceled_by="operator",
+                request_operation_id=operation_id,
+            )
+
+    async def cancel_manual_limit_for_engine_sell(
+        self,
+        symbol: str,
+        config: dict[str, Any],
+    ) -> bool:
+        """Cancel an armed manual limit before an engine-driven sell.
+
+        Engine sells are never blocked by an armed manual limit: this entry
+        cancels the armed limit through the confirmed-cancel path and always
+        announces a successful cancel (monitoring message + durable journal
+        attribution). Returns True when the sell may proceed (nothing armed,
+        or the cancel was confirmed); False aborts the sell (fail-closed).
+        """
+        async with lifecycle_mutation_coordinator.mutation(symbol) as admitted:
+            if not admitted:
+                logging.info(
+                    "Skipping manual limit cancel for %s during maintenance.",
+                    symbol,
+                )
+                return False
+            open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
+            order_id = str(
+                (open_trade_rows[0] if open_trade_rows else {}).get(
+                    "manual_limit_order_id"
+                )
+                or ""
+            ).strip()
+            if not order_id:
+                return True
+            result = await self._cancel_manual_limit_order_locked(
+                symbol,
+                config,
+                canceled_by="engine",
+                request_operation_id=None,
+            )
+            return result.applied
+
+    async def _cancel_manual_limit_before_sell_locked(
+        self,
+        symbol: str,
+        config: dict[str, Any],
+    ) -> bool:
+        """Cancel an armed manual limit before a lifecycle sell proceeds.
+
+        The non-engine sell path mirrors the engine cancel-first rule.
+        Returns True when no manual limit is armed or the confirmed cancel
+        completed; False aborts the sell (the fail-closed journal row keeps
+        the unresolved outcome).
+        """
+        open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
+        order_id = str(
+            (open_trade_rows[0] if open_trade_rows else {}).get("manual_limit_order_id")
+            or ""
+        ).strip()
+        if not order_id:
+            return True
+        result = await self._cancel_manual_limit_order_locked(
+            symbol,
+            config,
+            canceled_by="lifecycle_sell",
+            request_operation_id=None,
+        )
+        return result.applied
+
+    async def _manual_limit_close_block(
+        self,
+        symbol: str,
+    ) -> tuple[str, str] | None:
+        """Return a typed close block when a manual limit guards the deal.
+
+        The close-while-armed guard mirrors the manual-limit entry guard and
+        re-evaluates under the symbol lock: the armed slot first, then the
+        placement journal's potentially-live (non-terminal) and quarantined
+        manual-limit placements. A confirmed-cancelled slot no longer
+        blocks. Returns (reason_code, user_message), or None when the
+        operator close may proceed.
+        """
+        try:
+            open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
+        except (BaseORMException, RuntimeError, ConfigurationError):
+            return None
+        armed_order_id = str(
+            (open_trade_rows[0] if open_trade_rows else {}).get("manual_limit_order_id")
+            or ""
+        ).strip()
+        if armed_order_id:
+            return (
+                "manual_limit_armed",
+                "Close blocked: cancel the armed manual limit order first.",
+            )
+        # No slot does not prove no live manual limit: a placement
+        # acknowledgement lost before the slot write leaves a non-terminal
+        # buy placement the slot-based view cannot see while the venue may
+        # still hold a live resting order. The journal protects the deal
+        # until the placement resolves (fail-closed).
+        try:
+            blocking = (
+                await model.PlacementIntent.filter(
+                    symbol=symbol,
+                    action=PlacementAction.BUY.value,
+                    side="buy",
+                    order_type="limit",
+                    state__in=sorted(_MANUAL_LIMIT_CLOSE_BLOCKING_STATES),
+                )
+                .order_by("-created_at")
+                .first()
+            )
+        except (BaseORMException, RuntimeError, ConfigurationError):
+            return None
+        if blocking is None:
+            return None
+        if str(blocking.state) in {
+            PlacementIntentState.QUARANTINED.value,
+            PlacementIntentState.RESTORED_QUARANTINED.value,
+        }:
+            return (
+                "manual_limit_unresolved",
+                "Close blocked: a manual limit order is quarantined with an "
+                "unresolved placement outcome; resolve it before closing.",
+            )
+        return (
+            "manual_limit_unresolved",
+            "Close blocked: a manual limit order has an unresolved placement "
+            "outcome; resolve it before closing.",
         )

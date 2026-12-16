@@ -58,5 +58,9 @@ class SellIntent(TypedDict):
     lifecycle_snapshot: NotRequired[dict[str, Any]]
     skip_tp_limit_cancel: NotRequired[bool]
     _exit_guard_canceled_zero_fill: NotRequired[bool]
+    # Operator-exit close-while-armed guard markers (internal): the entry
+    # requests the under-lock guard, the guard records a typed refusal.
+    _operator_exit_guard: NotRequired[bool]
+    _operator_close_block: NotRequired[tuple[str, str]]
     total_amount: NotRequired[float]
     requested_total_amount: NotRequired[float]

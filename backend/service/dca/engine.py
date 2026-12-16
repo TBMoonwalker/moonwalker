@@ -1127,6 +1127,28 @@ class Dca:
                     if not canceled:
                         return
                     has_tp_limit_order = False
+                # Engine-driven sells are never blocked by an armed manual
+                # limit: cancel it through the confirmed-cancel path BEFORE
+                # submitting the sell. A failed cancel aborts the sell
+                # (tp_cancel_failed pattern, fail-closed journal row); a
+                # successful cancel is announced, never silent. The gate
+                # reads the tick's trade snapshot; the lifecycle sell hook
+                # re-checks the slot fresh under the symbol lock.
+                if trades.get("manual_limit_order_id"):
+                    manual_limit_canceled = (
+                        await self.order_lifecycle.cancel_manual_limit_for_engine_sell(
+                            str(trades["symbol"]),
+                            self.config or {},
+                        )
+                    )
+                    if not manual_limit_canceled:
+                        logging.warning(
+                            "Aborting engine sell for %s: the armed manual "
+                            "limit order could not be canceled and confirmed "
+                            "first (tp_cancel_failed).",
+                            trades["symbol"],
+                        )
+                        return
                 self.__clear_tp_confirmation(
                     trades["symbol"],
                     reason="sell_submitted",
