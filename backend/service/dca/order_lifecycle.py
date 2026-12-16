@@ -11,7 +11,7 @@ import json
 import math
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import helper
@@ -44,6 +44,12 @@ from service.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
     snapshots_match,
+)
+from service.manual_orders import (
+    MANUAL_ORDER_TYPE_MARKET,
+    assemble_manual_buy_receipt,
+    manual_buy_admission_blocked,
+    retry_request_matches_intent,
 )
 from service.monitoring import MonitoringService
 from service.order_intents import (
@@ -1192,6 +1198,23 @@ class DcaOrderLifecycle:
         if await self.routing.reject_legacy_lifecycle(order["symbol"], "buy"):
             return False
 
+        # Manual-order admission (symbol lock held): the deny gate reads the
+        # denylist fresh under the lock, and the venue re-check refuses an
+        # in-place venue flip between request receipt and submission.
+        if order.get("manual_order_type") is not None:
+            blocked_reason = await manual_buy_admission_blocked(
+                symbol=str(order.get("symbol") or ""),
+                receipt_config=config,
+            )
+            if blocked_reason is not None:
+                logging.warning(
+                    "Refusing manual %s buy for %s: %s.",
+                    order.get("manual_order_type"),
+                    order["symbol"],
+                    blocked_reason,
+                )
+                return False
+
         try:
             existing_trade = await self.trades.get_trades_for_orders(order["symbol"])
         except (RuntimeError, ConfigurationError):
@@ -1973,6 +1996,27 @@ class DcaOrderLifecycle:
         if operation_id:
             existing = await self.routing.get_placement_intent(str(operation_id))
             if existing is not None:
+                if not retry_request_matches_intent(
+                    intent=existing,
+                    symbol=symbol,
+                    ordersize=ordersize,
+                ):
+                    # One operation id never places a second order, but a
+                    # different payload under the same id must not read as a
+                    # silent dedup success either.
+                    return OrderMutationResult(
+                        operation_id=str(operation_id),
+                        symbol=symbol,
+                        action="manual_buy",
+                        status=OrderMutationStatus.REJECTED,
+                        reason_code="operation_payload_mismatch",
+                        user_message=(
+                            "This operation id was already used with a "
+                            "different order; no duplicate order was sent."
+                        ),
+                        exchange_order_id=str(existing.exchange_order_id or "") or None,
+                        client_order_id=str(existing.client_order_id or "") or None,
+                    )
                 return self.routing.operator_result_from_intent(
                     intent=existing,
                     operation_id=str(operation_id),
@@ -2004,13 +2048,16 @@ class DcaOrderLifecycle:
         actual_pnl = self.utils.calculate_actual_pnl(trades)
         order = build_manual_buy_order_intent(symbol, ordersize, trades, actual_pnl)
         order["lifecycle_snapshot"] = snapshot.to_dict()
+        # The frozen t2 marking contract: a real manual buy persists with the
+        # manual_order_type marker so the ledger resolves role manual_order.
+        order["manual_order_type"] = MANUAL_ORDER_TYPE_MARKET
         if operation_id:
             order["operation_id"] = str(operation_id)
         else:
             ensure_operation_id(order, "manual_buy")
         preexisting = await self.routing.get_placement_intent(order["operation_id"])
         applied = await self.receive_buy_order(order, config)
-        return await self.routing.operator_mutation_result(
+        result = await self.routing.operator_mutation_result(
             order=order,
             action="manual_buy",
             applied=applied,
@@ -2018,3 +2065,18 @@ class DcaOrderLifecycle:
             expected_snapshot=snapshot,
             config=config,
         )
+        if applied:
+            receipt = await self._manual_buy_receipt(order)
+            if receipt is not None:
+                result = replace(result, receipt=receipt)
+        return result
+
+    async def _manual_buy_receipt(self, order: dict[str, Any]) -> dict[str, Any] | None:
+        """Assemble receipt figures from the durable fill evidence."""
+        operation_id = str(order.get("operation_id") or "")
+        if not operation_id:
+            return None
+        intent = await self.routing.get_placement_intent(operation_id)
+        if intent is None:
+            return None
+        return assemble_manual_buy_receipt(intent)

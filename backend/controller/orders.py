@@ -8,6 +8,7 @@ from litestar.connection import Request
 from litestar.exceptions import SerializationException
 from litestar.handlers import get, post
 from litestar.params import FromPath
+from service import manual_orders
 from service.config import Config
 from service.placement_repair import (
     PlacementRepairConflict,
@@ -32,6 +33,28 @@ def _operation_id_from_request(request: Request[Any, Any, Any]) -> str | None:
             "X-Moonwalker-Operation-Id must be 1-64 letters, numbers, or ._:-"
         )
     return operation_id
+
+
+async def _requested_manual_order_type(
+    request: Request[Any, Any, Any],
+) -> str | None:
+    """Read the optional manual order type from query parameters or body.
+
+    An absent type keeps the historical market behavior. Limit orders are a
+    later task; the shared manual-order service validates the value.
+    """
+    raw_type = request.query_params.get("type")
+    if raw_type is not None:
+        return str(raw_type)
+    try:
+        payload = await request.json()
+    except SerializationException:
+        return None
+    if isinstance(payload, dict):
+        raw_type = payload.get("type")
+        if raw_type is not None:
+            return str(raw_type)
+    return None
 
 
 @post(path="/orders/sell/{symbol:str}", status_code=200)
@@ -75,10 +98,17 @@ async def buy_order(
 ) -> Any:
     """Create a buy order for the specified symbol and size.
 
+    The optional ``type`` selects the manual order type: an absent type or
+    ``market`` places the market buy; ``limit`` is refused until the limit
+    task lands. The lifecycle receives a plain config snapshot, so the
+    capital-admission contract sees a mapping rather than the Config
+    singleton.
+
     Args:
         symbol: Trading pair symbol (e.g., "BTCUSDT").
         ordersize: Order size in quote currency.
-        request: HTTP request carrying an optional durable operation ID.
+        request: HTTP request carrying an optional durable operation ID and
+            an optional manual order type.
 
     Returns:
         Legacy result status plus the typed mutation result.
@@ -86,15 +116,21 @@ async def buy_order(
     Example:
         {"result": "new_so", "mutation": {"status": "applied", ...}}
     """
-    config = await Config.instance()
+    config_service = await Config.instance()
     try:
         operation_id = _operation_id_from_request(request)
     except ValueError as exc:
         return json_response({"result": "", "error": str(exc)}, 400)
+    requested_type = await _requested_manual_order_type(request)
+    if manual_orders.resolve_manual_order_type(requested_type) is None:
+        return json_response(
+            {"result": "", "error": f"Unsupported manual order type: {requested_type}"},
+            400,
+        )
     mutation = await order_lifecycle.receive_buy_signal_result(
         symbol,
         ordersize,
-        config,
+        config_service.snapshot(),
         operation_id=operation_id,
     )
     return {

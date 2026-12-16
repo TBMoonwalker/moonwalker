@@ -31,6 +31,9 @@ class OrderMutationResult:
     exchange_order_id: str | None = None
     client_order_id: str | None = None
     persisted_execution_id: str | None = None
+    # Assembled receipt figures for accepted manual orders, derived from
+    # placement/fill evidence. Absent for every other mutation.
+    receipt: dict[str, Any] | None = None
 
     @property
     def applied(self) -> bool:
@@ -44,4 +47,7 @@ class OrderMutationResult:
         """Return a JSON-compatible API payload."""
         payload = asdict(self)
         payload["status"] = self.status.value
+        if payload.get("receipt") is None:
+            # Keep the pre-receipt payload shape for every other mutation.
+            payload.pop("receipt")
         return payload

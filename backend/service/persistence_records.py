@@ -36,6 +36,9 @@ class TradePersistenceRecord(TypedDict):
     total_amount: NotRequired[float]
     order_id: NotRequired[str | None]
     order_type: NotRequired[str | None]
+    # The frozen t2 marking contract: real manual buys carry the exchange
+    # order type as the top-level marker; strategy/ledger buys omit it.
+    manual_order_type: NotRequired[str | None]
 
 
 class TradeExecutionRecord(TypedDict):

@@ -32,6 +32,9 @@ class BuyIntent(TypedDict):
     operation_id: NotRequired[str]
     client_order_id: NotRequired[str]
     lifecycle_snapshot: NotRequired[dict[str, Any]]
+    # The frozen t2 marking contract: real manual buys carry the exchange
+    # order type as the top-level marker; strategy buys omit it.
+    manual_order_type: NotRequired[str | None]
     _ai_entry_evaluation: NotRequired[Any]
 
 
