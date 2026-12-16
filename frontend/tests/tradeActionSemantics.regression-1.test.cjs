@@ -16,6 +16,18 @@ const helpersSource = fs.readFileSync(
     path.join(rootDir, 'src/helpers/openTrades.ts'),
     'utf8',
 )
+const openTradeExpandedRowSource = fs.readFileSync(
+    path.join(rootDir, 'src/components/OpenTradeExpandedRow.vue'),
+    'utf8',
+)
+const closedTradeExpandedRowSource = fs.readFileSync(
+    path.join(rootDir, 'src/components/ClosedTradeExpandedRow.vue'),
+    'utf8',
+)
+const openTradeActionsSource = fs.readFileSync(
+    path.join(rootDir, 'src/composables/useOpenTradeActions.ts'),
+    'utf8',
+)
 
 test('open trade row actions prioritize sell and avoid duplicate buy controls', () => {
     assert.ok(
@@ -37,9 +49,15 @@ test('open trade row actions prioritize sell and avoid duplicate buy controls', 
 
 test('open trade overflow actions keep secondary actions and move stop on mobile only', () => {
     assert.ok(
-        columnsSource.includes("label: 'Add manual buy'") &&
+        /['"`]Record buy['"`]/.test(columnsSource) &&
+            columnsSource.includes('ledger only, no order') &&
+            columnsSource.includes("key: 'manual-buy'") &&
             columnsSource.includes('disabled: isBuyBlocked(rowData)'),
-        'manual buy should remain in the overflow menu and respect buy blocking',
+        'the record-buy ledger action should remain in the overflow menu with its ledger-only hint and respect buy blocking',
+    )
+    assert.ok(
+        !columnsSource.includes('Add manual buy'),
+        'the Add manual buy label must not remain in the open-trade columns',
     )
     assert.ok(
         columnsSource.includes("'aria-label': `Stop ${rowData.symbol}`") &&
@@ -86,5 +104,93 @@ test('open trade automation controls live in the overflow menu only', () => {
             !columnsSource.includes("{ default: () => 'Pause' }") &&
             !columnsSource.includes("{ default: () => 'Resume' }"),
         'pause and resume should not render as visible row buttons',
+    )
+})
+
+test('open trade expanded history renders the manual_buy ledger role as Recorded buy', () => {
+    const manualBuyTitle = openTradeExpandedRowSource.match(
+        /execution\.role === 'manual_buy'\s*\)\s*\{\s*return\s+'([^']+)'/,
+    )
+    assert.ok(
+        manualBuyTitle,
+        'OpenTradeExpandedRow.vue must keep a dedicated manual_buy timeline title branch',
+    )
+    assert.equal(
+        manualBuyTitle[1],
+        'Recorded buy',
+        'the manual_buy ledger execution role must render as Recorded buy in open-trade history',
+    )
+    assert.ok(
+        !openTradeExpandedRowSource.includes("'Manual buy'"),
+        'the old Manual buy history label must not remain in OpenTradeExpandedRow.vue',
+    )
+})
+
+test('closed trade expanded history renders the manual_buy ledger role as Recorded buy', () => {
+    const manualBuyTitle = closedTradeExpandedRowSource.match(
+        /execution\.role === 'manual_buy'\s*\)\s*\{\s*return\s+'([^']+)'/,
+    )
+    assert.ok(
+        manualBuyTitle,
+        'ClosedTradeExpandedRow.vue must keep a dedicated manual_buy timeline title branch',
+    )
+    assert.equal(
+        manualBuyTitle[1],
+        'Recorded buy',
+        'the manual_buy ledger execution role must render as Recorded buy in closed-trade history',
+    )
+    assert.ok(
+        !closedTradeExpandedRowSource.includes("'Manual buy'"),
+        'the old Manual buy history label must not remain in ClosedTradeExpandedRow.vue',
+    )
+})
+
+test('record buy ledger dialog and expanded-row entry button use additions-only vocabulary', () => {
+    assert.ok(
+        openTradeExpandedRowSource.includes('Record buy'),
+        'the expanded-row ledger entry button must use Record buy vocabulary',
+    )
+    assert.ok(
+        !openTradeExpandedRowSource.includes('Add order manually'),
+        'the expanded-row ledger entry button must not keep the old Add order manually label',
+    )
+
+    assert.ok(
+        openTradeActionsSource.includes('Record buy'),
+        'the ledger dialog must use Record buy vocabulary',
+    )
+    assert.ok(
+        !openTradeActionsSource.includes('Add order manually'),
+        'the ledger dialog must not keep the old Add order manually copy',
+    )
+    assert.ok(
+        openTradeActionsSource.includes(
+            'No order is placed. This records an outside purchase against this deal.',
+        ),
+        'the ledger dialog must state the additions-only consequence',
+    )
+
+    const endpointIndex = openTradeActionsSource.indexOf('/orders/buy/manual')
+    assert.ok(
+        endpointIndex !== -1,
+        'the ledger dialog must keep posting to the manual ledger endpoint',
+    )
+    const confirmLabels = [
+        ...openTradeActionsSource
+            .slice(0, endpointIndex)
+            .matchAll(/positiveText:\s*(['"`])([^'"`]*)\1/g),
+    ].map((match) => match[2])
+    assert.ok(
+        confirmLabels.length > 0,
+        'the ledger dialog must expose a confirm button',
+    )
+    const confirmLabel = confirmLabels[confirmLabels.length - 1]
+    assert.ok(
+        !/order/i.test(confirmLabel) && !/place/i.test(confirmLabel),
+        `the ledger confirm button must not carry order language (found '${confirmLabel}')`,
+    )
+    assert.ok(
+        !confirmLabel.includes('${'),
+        'the ledger confirm button must not interpolate amounts into its label',
     )
 })
