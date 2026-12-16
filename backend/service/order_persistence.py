@@ -98,6 +98,11 @@ TRADE_ROW_KEYS = {
     "side",
 }
 
+# The frozen manual-order marking contract: a real manual buy payload carries
+# the top-level manual_order_type marker with the exchange order type. Ledger
+# Record-buy adds and strategy safety buys never carry it.
+MANUAL_ORDER_TYPES = frozenset({"market", "limit"})
+
 
 def _placement_operation_ids(
     placement_operation_id: str | None,
@@ -168,11 +173,21 @@ def _build_safety_order_dca_updates(
 
 
 def _resolve_buy_execution_role(payload: Mapping[str, Any]) -> str:
-    """Return the ledger role for a persisted buy row."""
+    """Return the ledger role for a persisted buy row.
+
+    Real manual market/limit buys record as safety-order rows but carry the
+    top-level ``manual_order_type`` marking contract (market|limit), so they
+    resolve to the dedicated ``manual_order`` role and the order type rides
+    on the execution row for the history suffix. Ledger Record-buy adds keep
+    the ``manual-add-`` orderid identity and strategy safety buys stay
+    ``safety_order``; neither carries the marker.
+    """
     if bool(payload.get("baseorder")):
         return "base_order"
     if str(payload.get("orderid") or "").startswith("manual-add-"):
         return "manual_buy"
+    if payload.get("manual_order_type") in MANUAL_ORDER_TYPES:
+        return "manual_order"
     if bool(payload.get("safetyorder")):
         return "safety_order"
     return "buy"
@@ -204,6 +219,21 @@ async def _resolve_strategy_identity(
     return strategy_slug, int(definition.active_version)
 
 
+def _resolve_execution_order_type(payload: Mapping[str, Any]) -> str | None:
+    """Return the order type a persisted execution row must carry.
+
+    The exchange order type wins; a real manual buy whose payload lacks it
+    still carries its type through the ``manual_order_type`` marking
+    contract, so the persisted row always holds both role and type.
+    """
+    order_type = payload.get("order_type")
+    ordertype = payload.get("ordertype")
+    manual_order_type = payload.get("manual_order_type")
+    if order_type is None and ordertype is None and manual_order_type is None:
+        return None
+    return str(order_type or ordertype or manual_order_type)
+
+
 async def _build_trade_execution_payload(
     deal_id: str,
     payload: Mapping[str, Any],
@@ -228,12 +258,7 @@ async def _build_trade_execution_payload(
             if payload.get("order_id") is not None or payload.get("orderid") is not None
             else None
         ),
-        "order_type": (
-            str(payload.get("order_type") or payload.get("ordertype"))
-            if payload.get("order_type") is not None
-            or payload.get("ordertype") is not None
-            else None
-        ),
+        "order_type": _resolve_execution_order_type(payload),
         "order_count": payload.get("order_count"),
         "so_percentage": (
             float(payload["so_percentage"])
