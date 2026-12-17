@@ -192,6 +192,47 @@ async def _quarantined_limit_sell(
     )
 
 
+async def _quarantined_manual_limit_buy(
+    *,
+    operation_id: str = "manual_limit_buy-test",
+    reason_code: str = "manual_limit_arming_unconfirmed",
+) -> Any:
+    """Stage one quarantined manual-limit BUY row (the T6 arming-failure shape).
+
+    The exchange acknowledged the order (durable identities present); the
+    armed-slot write failed and the row quarantined for placement recovery.
+    """
+    return await model.PlacementIntent.create(
+        operation_id=operation_id,
+        client_order_id="mw-manual-limit",
+        exchange_order_id="manual-limit-7788",
+        exchange_name="binance",
+        symbol="BTC/USDC",
+        action="buy",
+        side="buy",
+        order_type="limit",
+        state="quarantined",
+        requested_quote=25.0,
+        requested_amount=0.26,
+        maximum_price=95.0,
+        request_json=json.dumps(
+            {
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+                "manual_order_type": "limit",
+                "limit_price": 95.0,
+                "_execution_scope": REPAIR_SCOPE,
+            }
+        ),
+        reason_code=reason_code,
+        error_message=(
+            "The armed manual limit slot could not be persisted after the "
+            "exchange accepted the order."
+        ),
+        completed_at=datetime.now(timezone.utc),
+    )
+
+
 def _service(
     exchange: _FakeExchange,
     intents: PlacementIntentService | None = None,
@@ -1426,6 +1467,76 @@ async def test_repair_identity_not_found_is_rejected_and_clears_gate(
                 "client_order_id": "mw-test-identity",
             }
         ]
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_repair_not_found_keeps_an_acknowledged_manual_limit_quarantined(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-review round-6 P0: a lookup miss must not release an acknowledged order.
+
+    The exchange acknowledged this manual limit during the session; a
+    NOT_FOUND repair lookup contradicts that fresh evidence (the runtime
+    reconciler keeps accepted buys blocking on unresolved lookups). The row
+    stays quarantined — capital reservation and placement guard held —
+    until terminal exchange evidence or an explicit dismissal.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+        await _quarantined_manual_limit_buy()
+
+        result = await _service(exchange).repair("manual_limit_buy-test", REPAIR_CONFIG)
+
+        assert result["status"] == "unchanged"
+        intent = await model.PlacementIntent.get(operation_id="manual_limit_buy-test")
+        assert intent.state == "quarantined"
+        assert intent.reason_code == "manual_limit_arming_unconfirmed", (
+            "a lookup miss must not overwrite the durable quarantine reason"
+        )
+        action_required = await PlacementIntentService.list_action_required()
+        assert [str(row.operation_id) for row in action_required] == [
+            "manual_limit_buy-test"
+        ], "the guard stays action-required until evidence or dismissal"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_repair_terminal_evidence_still_resolves_an_acknowledged_manual_limit(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Terminal exchange evidence resolves the row through the normal path."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.FOUND,
+                order={
+                    "id": "manual-limit-7788",
+                    "status": "canceled",
+                    "filled": 0.0,
+                    "amount": 0.26,
+                },
+            )
+        )
+        await _quarantined_manual_limit_buy()
+
+        result = await _service(exchange).repair("manual_limit_buy-test", REPAIR_CONFIG)
+
+        assert result["status"] == "rejected"
+        intent = await model.PlacementIntent.get(operation_id="manual_limit_buy-test")
+        assert intent.state == "rejected"
+        assert await PlacementIntentService.list_action_required() == []
     finally:
         await Tortoise.close_connections()
 
