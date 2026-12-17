@@ -2205,6 +2205,7 @@ async def test_slot_write_failure_logs_one_error_with_the_incident(
 async def test_quarantine_failure_still_reports_the_unconfirmed_arm(
     env,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A failing quarantine write must not bypass the typed result.
 
@@ -2234,6 +2235,7 @@ async def test_quarantine_failure_still_reports_the_unconfirmed_arm(
         "transition",
         _failing_quarantine_transition,
     )
+    caplog.set_level(logging.ERROR, logger="dca")
     config = env.config_service.snapshot()
 
     result = await env.lifecycle.receive_manual_limit_buy_result(
@@ -2253,6 +2255,23 @@ async def test_quarantine_failure_still_reports_the_unconfirmed_arm(
     assert str(intent.state) == PlacementIntentState.ACCEPTED.value, (
         "the failed quarantine keeps the row in its blocking pre-transition state"
     )
+    # Round-4 P3 (T8 fidelity gap): the quarantine-failure log must name
+    # the journal placement by its operation id — not the exchange order
+    # id under a placement label.
+    quarantine_errors = [
+        record
+        for record in caplog.records
+        if record.name == "dca"
+        and record.levelno >= logging.ERROR
+        and "Could not quarantine journal placement" in record.getMessage()
+    ]
+    assert len(quarantine_errors) == 1
+    message = quarantine_errors[0].getMessage()
+    assert str(result.operation_id) in message, (
+        "the quarantine-failure log must carry the journal placement id"
+    )
+    assert ARMED_ORDER_ID in message and SYMBOL in message
+    assert quarantine_errors[0].exc_info is not None
 
 
 @pytest.mark.asyncio

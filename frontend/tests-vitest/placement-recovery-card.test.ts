@@ -93,7 +93,7 @@ describe('placement recovery card', () => {
       if (attempts === 1) {
         return Promise.reject(axiosError(500, 'boom'))
       }
-      return Promise.resolve({ intents: [intent()] })
+      return Promise.resolve({ intents: [intent()], recovery_mode: 'placement' })
     })
     const wrapper = render()
     await settle()
@@ -113,6 +113,7 @@ describe('placement recovery card', () => {
 
   it('describes every quarantined intent with its exchange details', async () => {
     api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      recovery_mode: 'placement',
       intents: [
         intent(),
         intent({
@@ -166,7 +167,7 @@ describe('placement recovery card', () => {
   })
 
   it('applies a completed repair result and hides the actions for that intent', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent(), intent({ operation_id: 'limit_sell-2nd' })] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent(), intent({ operation_id: 'limit_sell-2nd' })] })
     api.repairPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'completed',
@@ -190,7 +191,7 @@ describe('placement recovery card', () => {
   })
 
   it('keeps the actions after an inconclusive repair', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'unchanged',
@@ -225,7 +226,7 @@ describe('placement recovery card', () => {
   })
 
   it('records a dismissal only with a non-empty note', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.dismissPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'dismissed',
@@ -263,7 +264,7 @@ describe('placement recovery card', () => {
   })
 
   it('follows an inconclusive repair with a dismissal on the same intent', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'unchanged',
@@ -366,6 +367,38 @@ describe('placement recovery card', () => {
       attachTo.remove()
     }
   })
+
+  it('reserves restart guidance for startup recovery mode and renders runtime resolution copy', async () => {
+    // Re-review round-4 P2: a runtime quarantine (the card refreshed in
+    // place after an unconfirmed arm) must not tell the operator to
+    // restart a running instance.
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      intents: [
+        intent({
+          operation_id: 'manual_limit_buy-runtime-quarantine',
+          action: 'buy',
+          side: 'buy',
+          order_type: 'limit',
+          // The card renders error_message || reason_code; clear the
+          // helper's message so the runtime reason code is the rendered
+          // condition.
+          error_message: null,
+          reason_code: 'manual_limit_arming_unconfirmed',
+        }),
+      ],
+      // No recovery_mode: the instance is running, not in placement
+      // recovery mode.
+    })
+    const wrapper = render()
+    await settle()
+
+    expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    expect(wrapper.text()).not.toContain('Startup gate closed')
+    expect(wrapper.text()).not.toContain('blocking startup')
+    expect(wrapper.text()).not.toContain('Restart Moonwalker')
+    expect(wrapper.text()).toContain('No restart is required')
+    expect(wrapper.text()).toContain('awaiting operator resolution')
+  })
 })
 
 describe('placement recovery refresh across clients', () => {
@@ -373,7 +406,7 @@ describe('placement recovery refresh across clients', () => {
   it('refreshes after another client resolves an intent and shows restart guidance', async () => {
     api.fetchPlacementRecoveryIntents
       .mockResolvedValueOnce({ intents: [intent(), intent({ operation_id: 'other', symbol: 'ETH/USDC' })] })
-      .mockResolvedValueOnce({ intents: [intent({ operation_id: 'other', symbol: 'ETH/USDC' })] })
+      .mockResolvedValueOnce({ intents: [intent({ operation_id: 'other', symbol: 'ETH/USDC' })], recovery_mode: 'placement' })
       .mockResolvedValueOnce({ intents: [], recovery_mode: 'placement' })
     const wrapper = render()
     await settle()
@@ -393,7 +426,7 @@ describe('placement recovery refresh across clients', () => {
     api.fetchPlacementRecoveryIntents
       .mockResolvedValueOnce({ intents: [intent()] })
       .mockRejectedValueOnce(new Error('network failure'))
-      .mockResolvedValueOnce({ intents: [intent()] })
+      .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
     const wrapper = render()
     await settle()
     await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click')
@@ -408,7 +441,7 @@ describe('placement recovery refresh across clients', () => {
   })
 
   it('restores actions if the server still reports a locally resolved intent', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
     const wrapper = render()
     await settle()
