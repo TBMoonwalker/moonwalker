@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -196,16 +197,21 @@ async def _quarantined_manual_limit_buy(
     *,
     operation_id: str = "manual_limit_buy-test",
     reason_code: str = "manual_limit_arming_unconfirmed",
+    exchange_order_id: str | None = "manual-limit-7788",
 ) -> Any:
     """Stage one quarantined manual-limit BUY row (the T6 arming-failure shape).
 
     The exchange acknowledged the order (durable identities present); the
     armed-slot write failed and the row quarantined for placement recovery.
+    Re-review round-9 P2: exchange_order_id is parameterizable — the
+    never-acked shape (a startup exchange_lookup_unavailable quarantine
+    before any acknowledgment evidence existed) carries only the client
+    order id.
     """
     return await model.PlacementIntent.create(
         operation_id=operation_id,
         client_order_id="mw-manual-limit",
-        exchange_order_id="manual-limit-7788",
+        exchange_order_id=exchange_order_id,
         exchange_name="binance",
         symbol="BTC/USDC",
         action="buy",
@@ -3516,3 +3522,143 @@ async def test_startup_full_recovery_binds_original_deal(
             assert await model.ClosedTrades.all().count() == 1
     finally:
         await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_repair_not_found_uses_uncertainty_wording_without_acknowledgment_evidence(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-review round-9 P2: the guard's 'acknowledged by the exchange'
+    claim requires evidence. A marked row quarantined with only a client
+    order id (the startup exchange_lookup_unavailable shape — the lookup
+    was unavailable before any acknowledgment existed) keeps the hold,
+    but the guidance must not claim an acknowledgment the journal never
+    recorded; it uses uncertainty wording instead."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+        await _quarantined_manual_limit_buy(
+            reason_code="exchange_lookup_unavailable",
+            exchange_order_id=None,
+        )
+
+        result = await _service(exchange).repair("manual_limit_buy-test", REPAIR_CONFIG)
+
+        assert result["status"] == "unchanged"
+        intent = await model.PlacementIntent.get(operation_id="manual_limit_buy-test")
+        assert intent.state == "quarantined", (
+            "the quarantine hold is preserved — a lookup miss never "
+            "releases a marked row"
+        )
+        message = str(result.get("message") or "")
+        assert "was acknowledged by the exchange" not in message, (
+            "the guidance must not claim an acknowledgment the journal never recorded"
+        )
+        assert "no acknowledgment evidence" in message, (
+            "the never-acked shape gets uncertainty wording naming the missing evidence"
+        )
+    finally:
+        await Tortoise.close_connections()
+
+
+# Re-review round-9 P2 (P-ACK closure): the enumerated-consumer proof
+# over the cumulative tree. The acknowledged-order guard is ONE
+# predicate (manual_limit_guard_evidence); every path that can
+# release/retry/quarantine/settle a marked row consults it — T15/T18/T22's
+# pointwise inline derivations are replaced, not duplicated.
+def test_acknowledged_order_guard_predicate_encodes_marking_and_acknowledgment() -> (
+    None
+):
+    """Predicate unit: the marking (t2 manual-limit marking + the
+    buy/buy/limit shape) and the acknowledgment (the exchange order id
+    recorded) are determined in exactly one place."""
+    from service.placement_intents import manual_limit_guard_evidence
+
+    def row(**overrides: Any) -> Any:
+        base: dict[str, Any] = {
+            "action": "buy",
+            "side": "buy",
+            "order_type": "limit",
+            "exchange_order_id": "manual-limit-7788",
+            "request_json": json.dumps({"manual_order_type": "limit"}),
+        }
+        base.update(overrides)
+        return SimpleNamespace(**base)
+
+    acknowledged = manual_limit_guard_evidence(row())
+    assert (acknowledged.marked, acknowledged.acknowledged) == (True, True)
+
+    never_acked = manual_limit_guard_evidence(row(exchange_order_id=None))
+    assert (never_acked.marked, never_acked.acknowledged) == (True, False)
+
+    unmarked = manual_limit_guard_evidence(
+        row(request_json=json.dumps({"symbol": "BTC/USDC"}))
+    )
+    assert (unmarked.marked, unmarked.acknowledged) == (False, True)
+
+    # The shape is part of the marking: a sell row or a market row is
+    # not a guarded manual-limit placement.
+    assert (
+        manual_limit_guard_evidence(row(action="limit_sell", side="sell")).marked
+        is False
+    )
+    assert manual_limit_guard_evidence(row(order_type="market")).marked is False
+
+
+def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
+    """Completeness: the enumerated consumer set equals the predicate's
+    importer set; the guard marking reads exist only in their documented
+    roles; the conflict guard (in the predicate's own module) consults
+    the predicate. A pointwise re-derivation (a fifth guard) fails this
+    suite until the enumeration is consciously updated."""
+    from service.placement_intents import manual_limit_guard_evidence  # noqa: F401
+
+    service_dir = Path(__file__).resolve().parents[1] / "service"
+    predicate = "manual_limit_guard_evidence"
+
+    # (1) Every consumer module references the predicate.
+    importers: set[str] = set()
+    for path in sorted(service_dir.glob("*.py")):
+        if path.name == "placement_intents.py":
+            continue
+        if predicate in path.read_text(encoding="utf-8"):
+            importers.add(path.name)
+    assert importers == {"placement_repair.py", "placement_reconciliation.py"}, (
+        "the enumerated consumer set must equal the predicate's importer set"
+    )
+
+    # (2) The guard marking reads exist only in their documented roles:
+    # manual_orders.py (the replay order-type comparison — the T2
+    # contract, not a guard), placement_intents.py (the predicate — the
+    # single guard derivation), placement_recovery.py (the recompute's
+    # marking scope — the T19/T25 decision, not a guard), order_payloads.py
+    # and order_persistence.py (the trade-ledger role classification —
+    # persistence, not a guard).
+    documented = {
+        "manual_orders.py",
+        "placement_intents.py",
+        "placement_recovery.py",
+        "order_payloads.py",
+        "order_persistence.py",
+    }
+    readers: set[str] = set()
+    for path in sorted(service_dir.glob("*.py")):
+        if '.get("manual_order_type")' in path.read_text(encoding="utf-8"):
+            readers.add(path.name)
+    assert readers == documented, (
+        "the guard marking reads must stay in their documented roles; "
+        f"a pointwise re-derivation reappeared: {sorted(readers - documented)}"
+    )
+
+    # (3) The conflict guard consults the predicate for the quarantined
+    # candidate's marking check (no inline derivation).
+    intents_source = (service_dir / "placement_intents.py").read_text(encoding="utf-8")
+    assert "manual_limit_guard_evidence(candidate)" in intents_source, (
+        "the conflict guard must consult the predicate, not re-derive the marking"
+    )
