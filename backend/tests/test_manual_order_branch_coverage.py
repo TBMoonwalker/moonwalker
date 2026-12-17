@@ -35,7 +35,10 @@ operator's request shape is unusual:
   a failed armed-slot write fails closed with the unconfirmed arm
   code (the confirmed-arm result is reserved for a verified durable
   write) and quarantines the placement for the repair/notice recovery
-  machinery, logging the incident exactly once with its traceback;
+  machinery, logging the incident exactly once with its traceback; a
+  failing quarantine write still returns the typed unconfirmed result
+  (the row stays blocking), and the zero-row slot failure names the
+  order;
 * TP-cancel-at-arm edges: an already-confirmed journaled cancel, an
   in-progress cancel, an unreadable cancel evidence read, and a TP limit
   that filled before the cancel;
@@ -2185,6 +2188,99 @@ async def test_slot_write_failure_logs_one_error_with_the_incident(
         record.name == "dca" and "could not be persisted" in record.getMessage()
         for record in errors
     ), "the lifecycle handler must not emit a second error entry"
+
+
+@pytest.mark.asyncio
+async def test_quarantine_failure_still_reports_the_unconfirmed_arm(
+    env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing quarantine write must not bypass the typed result.
+
+    Re-review P2: if the database stays unwritable after the armed-slot
+    write failed, the quarantine transition raises before the handler
+    returns — the client would get a server error and the row would stay
+    outside the repair list. The handler must catch that failure, keep
+    the blocking journal row (still ACCEPTED — still conflict-blocking),
+    and return the typed unconfirmed INDETERMINATE result.
+    """
+
+    real_transition = env.lifecycle.placement_intents.transition
+
+    async def _failing_quarantine_transition(*args: Any, **kwargs: Any) -> Any:
+        # Only the QUARANTINED write fails; the flow's own transitions
+        # (the ACCEPTED ack marking) must stay functional.
+        target = str(args[1] if len(args) > 1 else kwargs.get("target") or "")
+        if target == PlacementIntentState.QUARANTINED.value:
+            raise OperationalError("simulated quarantine write failure")
+        return await real_transition(*args, **kwargs)
+
+    monkeypatch.setattr(
+        trades_module, "run_sqlite_write_with_retry", _failing_slot_write
+    )
+    monkeypatch.setattr(
+        env.lifecycle.placement_intents,
+        "transition",
+        _failing_quarantine_transition,
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL, ORDERSIZE, config, price_raw=str(LIMIT_PRICE_FLOAT)
+    )
+
+    assert result.status is OrderMutationStatus.INDETERMINATE
+    assert result.reason_code == "manual_limit_arming_unconfirmed"
+    assert result.exchange_order_id == ARMED_ORDER_ID
+    assert "record the placement for recovery" in str(result.user_message), (
+        "the typed result must indicate the quarantine could not be persisted"
+    )
+    intent = await model.PlacementIntent.get_or_none(
+        operation_id=str(result.operation_id or "")
+    )
+    assert intent is not None
+    assert str(intent.state) == PlacementIntentState.ACCEPTED.value, (
+        "the failed quarantine keeps the row in its blocking pre-transition state"
+    )
+
+
+@pytest.mark.asyncio
+async def test_missing_trade_slot_failure_logs_the_order_id(
+    env,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The zero-rows slot failure names the exchange order.
+
+    Re-review P3: when the slot update affects zero rows (the open trade
+    is missing) the log must carry the exchange order id alongside the
+    symbol so operators can correlate it with the venue and the recovery
+    record.
+    """
+
+    async def _zero_row_slot_write(*_args: Any, **_kwargs: Any) -> int:
+        return 0
+
+    monkeypatch.setattr(
+        trades_module, "run_sqlite_write_with_retry", _zero_row_slot_write
+    )
+    caplog.set_level(logging.ERROR, logger="trades")
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL, ORDERSIZE, config, price_raw=str(LIMIT_PRICE_FLOAT)
+    )
+
+    assert result.reason_code == "manual_limit_arming_unconfirmed"
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "trades" and record.levelno >= logging.ERROR
+    ]
+    assert any(
+        ARMED_ORDER_ID in record.getMessage() and SYMBOL in record.getMessage()
+        for record in records
+    ), "the missing-trade log must name the exchange order id and symbol"
 
 
 # ---------------------------------------------------------------------------
