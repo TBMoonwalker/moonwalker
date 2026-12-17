@@ -362,6 +362,59 @@ body {
   }
 }
 
+/* t8-a11y-mobile (plan DT6): the manual-order surfaces meet the phone
+ * contract at <=520px. The confirm dialog renders as a full-width sheet:
+ * the dialog-API modal puts the `n-modal` class ON the `.n-dialog`
+ * element itself (BodyWrapper merges it), so the compound selector is
+ * what matches, and its 0,3,0 specificity outranks Naive's css-in-js
+ * `.n-dialog.n-modal { max-width: calc(100vw - 32px) }` cap that would
+ * otherwise hold the sheet at viewport-32px. The enumerated controls —
+ * menu rows, the Market|Limit type toggle, the dialog Cancel and the
+ * armed monitor's Cancel remainder — meet the 44px phone touch target
+ * (DESIGN.md "minimum 44px touch targets on mobile"). */
+@media (max-width: 520px) {
+  .n-modal-container .n-dialog.n-modal,
+  .n-modal-container .n-modal .n-dialog {
+    width: 100vw;
+    max-width: none;
+  }
+
+  .n-modal-container .n-dialog .n-button,
+  .n-modal-container .n-dialog .n-radio,
+  .manual-limit-monitor .n-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* The radio keeps its circle/label pair centered inside the taller
+   * target box (Naive's base aligns them to flex-start). */
+  .n-modal-container .n-dialog .n-radio {
+    align-items: center;
+  }
+
+  .n-dropdown-option {
+    min-height: 44px;
+  }
+}
+
+/* Dropdown menus open at full opacity immediately. The Popover wrapper
+ * fades the menu in (`.n-popover-shared.popover-transition-enter-from`
+ * holds it at opacity 0 for the length of the transition), which keeps
+ * the menu below its contrast floor while it opens — the rendered a11y
+ * audit measures the menu while it opens, and a mid-fade menu composites
+ * below 4.5:1. DESIGN.md's minimal-functional motion treats the menu
+ * entrance as a micro-interaction, and the instant open is deterministic.
+ * The !important outranks the runtime-injected Naive transition rules
+ * (same specificity, later in the cascade). */
+.n-dropdown-menu.popover-transition-enter-active {
+  transition: none !important;
+}
+
+.n-dropdown-menu.popover-transition-enter-from {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
 /* Shared frame for historical profit and uPNL charts. */
 .performance-chart .chart {
   width: 100%;

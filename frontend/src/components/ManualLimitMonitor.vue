@@ -85,10 +85,18 @@ const [base, quote] = [
 .monitor-partial,
 .monitor-reserved {
     margin: 0;
+}
+
+.monitor-line,
+.monitor-limit,
+.monitor-partial {
     font-size: 13px;
 }
 
 .monitor-line {
+    /* The armed-indicator headline is body copy: the 16px body scale
+     * (the a11y/mobile contract). */
+    font-size: 16px;
     font-weight: 600;
 }
 

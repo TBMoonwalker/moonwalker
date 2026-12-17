@@ -692,6 +692,19 @@ const admissionToneClass = computed(() =>
   color: var(--mw-color-primary);
 }
 
+/* The armed manual-limit blocked state: the accessible label for the Sell
+ * control stays visually hidden at every width (the phone action cell has
+ * no room for a visible line; the row detail panel renders the armed
+ * indicator). */
+.ledger-panel :deep(.trade-action-blocked-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 @media (max-width: 700px) {
   .admission-strip { grid-template-columns: minmax(0, 1fr); }
   .status-autopilot { padding-left: 0; padding-top: 12px; border-left: 0; border-top: 1px solid var(--mw-color-border); }

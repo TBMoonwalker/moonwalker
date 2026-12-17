@@ -31,6 +31,7 @@
         :title="mobileTradeDetailsTitle"
         :bordered="false"
         content-scrollable
+        display-directive="show"
         :style="mobileTradeDetailsStyle"
         @after-leave="clearMobileTradeDetails"
     >
@@ -342,7 +343,10 @@ function isOpenTradeRowExpanded(rowData: OpenTradeRow): boolean {
 }
 
 function clearMobileTradeDetails(): void {
-    mobileTradeDetailsRow.value = null
+    // The modal keeps its row mounted while hidden (display-directive
+    // "show"), so the row's manual-order surfaces stay present after the
+    // panel closes; only the accumulation intent is transient across
+    // opens.
     accumulationIntent.value = null
 }
 

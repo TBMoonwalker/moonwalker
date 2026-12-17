@@ -67,6 +67,11 @@ export const themeTokens = {
             // T8 (2026-09-23): light muted text must clear WCAG AA (4.97:1).
             // Naive's tertiary text tracks the CSS --mw-color-text-muted token.
             textColor3: LIGHT_MUTED,
+            // t8-a11y-mobile: Naive renders input placeholders as real text
+            // nodes on the audited dialog surface; the default alpha-4
+            // neutral composites far below 4.5:1. The muted token pair is
+            // the documented AA gray in both schemes.
+            placeholderColor: LIGHT_MUTED,
             // Naive's internal GlobalStyle writes the merged common theme onto
             // document.body.style inline (font-size, line-height, ...), where
             // it outranks the `html body` rule in base.css. Keeping the
@@ -155,7 +160,10 @@ export const themeTokens = {
            primaryColorHover: "#b5e68f",
            primaryColorPressed: "#7ec154",
            primaryColorSuppl: "#9cdb73",
-           infoColor: "#356d86",
+           // Aligned with the dark --mw-color-info CSS token: the light
+           // #356d86 composites dark-on-dark as type-button text (Naive
+           // pairs type-button text with baseColor) and fails AA.
+           infoColor: "#7cbeda",
            successColor: "#69d2aa",
            warningColor: "#efb46c",
            errorColor: "#fa8494",
@@ -170,6 +178,8 @@ export const themeTokens = {
            textColor1: "#f5f5f7",
            textColor2: "#c7c7d0",
            textColor3: "#a4a4af",
+           // The dark half of the placeholder AA pair (see the light note).
+           placeholderColor: "#a4a4af",
            // Same GlobalStyle body-write contract as the light scheme.
            fontSize: "16px",
            lineHeight: "1.5",

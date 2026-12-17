@@ -179,7 +179,8 @@ const partialFillLine = computed(() => {
 }
 
 .receipt-figure dt {
-    font-size: 11px;
+    /* Label floor: no sub-scale type on the new surfaces (>=12px). */
+    font-size: 12px;
     color: var(--mw-color-text-muted);
 }
 
@@ -197,10 +198,16 @@ const partialFillLine = computed(() => {
 }
 
 .receipt-partial-fill,
-.receipt-operation,
-.receipt-guidance {
+.receipt-operation {
     margin: 0;
     font-size: 12px;
+}
+
+.receipt-guidance {
+    margin: 0;
+    /* The unknown-outcome guidance is consequence copy: the 16px body
+     * scale (the a11y/mobile contract). */
+    font-size: 16px;
 }
 
 .receipt-partial-fill {

@@ -33,6 +33,7 @@ import {
     type OpenTradeRow,
     type TimeframeChoice,
 } from '../helpers/openTrades'
+import { manualLimitArmedStateFromRow } from '../helpers/manualOrderReceipts'
 
 interface UseOpenTradeColumnsOptions {
     configuredMinTimeframe: Ref<TimeframeChoice>
@@ -128,7 +129,7 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         h('span', {}, 'Manual buy'),
                         h(
                             'div',
-                            { style: 'font-size:12px; opacity:0.7;' },
+                            { style: 'font-size:12px; color:var(--mw-color-text-muted);' },
                             'places a real order',
                         ),
                     ]),
@@ -141,7 +142,7 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         h('span', {}, 'Record buy'),
                         h(
                             'div',
-                            { style: 'font-size:12px; opacity:0.7;' },
+                            { style: 'font-size:12px; color:var(--mw-color-text-muted);' },
                             'ledger only, no order',
                         ),
                     ]),
@@ -590,8 +591,28 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                                   renderOverflowActions(rowData),
                               ],
                     )
+                    // The armed manual limit blocks the deal sell: the cell
+                    // carries the blocked-state accessible label next to the
+                    // Sell control (the a11y contract names 'Sell blocked:
+                    // cancel armed manual limit first'). The label is
+                    // visually hidden — the 64px phone action cell has no
+                    // room for a visible line, and the row detail panel
+                    // already renders the armed indicator.
+                    const armedManualLimit =
+                        manualLimitArmedStateFromRow(rowData) !== null
                     return [
                         compactActions,
+                        armedManualLimit
+                            ? h(
+                                  'span',
+                                  {
+                                      class: 'trade-action-blocked-label',
+                                      'aria-label':
+                                          'Sell blocked: cancel armed manual limit first',
+                                  },
+                                  'Sell blocked: cancel armed manual limit first',
+                              )
+                            : null,
                         actionError
                             ? h(
                                   'div',

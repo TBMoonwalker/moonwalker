@@ -57,7 +57,9 @@ const emit = defineEmits<{
 
 .notice-text {
     margin: 0;
-    font-size: 13px;
+    /* Body/consequence copy on the new surfaces renders at the 16px body
+     * scale (the a11y/mobile contract; DESIGN.md body scale). */
+    font-size: 16px;
 }
 
 .notice-actions {

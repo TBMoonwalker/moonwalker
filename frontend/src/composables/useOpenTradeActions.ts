@@ -652,12 +652,14 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
             const exchange = exchangeName()
             const evaluation = currentEvaluation()
             const disabled = inFlight.value
+            // Scheme-aware token colors (never hard-coded hexes): the badge
+            // re-themes with the scheme and clears 4.5:1 in both.
             const badgeColor =
                 environment === 'LIVE'
-                    ? '#2E7D5B'
+                    ? 'var(--mw-color-success)'
                     : environment === 'SANDBOX'
-                      ? '#995d14'
-                      : '#356d86'
+                      ? 'var(--mw-color-warning)'
+                      : 'var(--mw-color-info)'
             const children: Array<VNode | null> = [
                 h(
                     'div',
@@ -680,8 +682,11 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                 h(
                     'div',
                     {
+                        // The consequence copy renders at the 16px body
+                        // scale; the warning wash rides the scheme-aware
+                        // tokens so it re-themes between light and dark.
                         style:
-                            'font-size:12px; color:#995d14; background:#fff2dd; border-radius:6px; padding:8px 10px;',
+                            'font-size:16px; color:var(--mw-color-warning); background:var(--mw-color-warning-soft); border-radius:6px; padding:8px 10px;',
                     },
                     `This places a real ${orderType.value} order on ${exchange}.`,
                 ),
@@ -771,8 +776,10 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         h(
                             'div',
                             {
+                                // Consequence copy at the 16px body scale;
+                                // the wash rides the scheme-aware tokens.
                                 style:
-                                    'font-size:12px; color:#995d14; background:#fff2dd; border-radius:6px; padding:8px 10px;',
+                                    'font-size:16px; color:var(--mw-color-warning); background:var(--mw-color-warning-soft); border-radius:6px; padding:8px 10px;',
                             },
                             `This limit is ${Math.round(evaluation.deviationPercent)}% ${direction} the current mark. Capital stays reserved until you cancel or it fills.`,
                         ),
@@ -792,7 +799,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
             }
             if (rejection.value) {
                 children.push(
-                    h('div', { style: 'font-size:12px; color:#b4443f;' }, [
+                    h('div', { style: 'font-size:12px; color:var(--mw-color-error);' }, [
                         h('div', {}, rejection.value.line),
                         rejection.value.cancelable &&
                         cancelOutcome.value !== 'cancelled'
@@ -803,7 +810,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                                       disabled:
                                           cancelOutcome.value === 'cancelling',
                                       style:
-                                          'align-self:flex-start; font-size:12px; color:#b4443f; background:transparent; border:1px solid #b4443f; border-radius:6px; padding:4px 10px; cursor:pointer;',
+                                          'align-self:flex-start; font-size:12px; color:var(--mw-color-error); background:transparent; border:1px solid var(--mw-color-error); border-radius:6px; padding:4px 10px; cursor:pointer;',
                                       onClick: () => {
                                           void cancelArmedManualLimit()
                                       },
@@ -838,7 +845,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                 children.push(
                     h(
                         'div',
-                        { style: 'font-size:12px; color:#b4443f;' },
+                        { style: 'font-size:12px; color:var(--mw-color-error);' },
                         evaluation.error ?? '',
                     ),
                 )
