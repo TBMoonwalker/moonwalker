@@ -1049,6 +1049,31 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         ) {
                             operationRegistry.release(operationKey)
                         }
+                        // Re-review round-9 P2: a durable terminal
+                        // rejection — the replay of a resolved recorded
+                        // placement (a repair-recorded zero-fill cancel or
+                        // dismissal whose response was lost) or the
+                        // resolved-mismatch variant — is the durable
+                        // outcome of the operation the id identifies.
+                        // Settle an awaiting receipt under the echoed id
+                        // and refresh the recovery surfaces (the
+                        // round-8 carrier-less dedup's settlement shape).
+                        // A pre-submission denial has no awaiting receipt
+                        // under the echoed id, so its receipts stay
+                        // intact — the settlement is a no-op there.
+                        const settledRejectionId =
+                            mutation.operation_id || operationId
+                        const hasAwaitingReceipt = manualOrderReceiptStore()
+                            .list()
+                            .some(
+                                (receipt) =>
+                                    receipt.operationId === settledRejectionId &&
+                                    receipt.state === 'awaiting',
+                            )
+                        if (hasAwaitingReceipt) {
+                            manualOrderReceiptStore().dismiss(settledRejectionId)
+                            signalManualOrderRecoveryRefresh()
+                        }
                         rejection.value = describeManualOrderRejection(mutation)
                         return false
                     }
