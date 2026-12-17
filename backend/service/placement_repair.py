@@ -200,6 +200,21 @@ class PlacementRepairService:
                 "The exchange account scope changed during lookup. Retry with the correct account.",
             )
         if lookup.status == ExchangeOrderLookupStatus.NOT_FOUND:
+            if str(intent.reason_code or "") == "manual_limit_arming_unconfirmed":
+                # Re-review round-6 P0: the exchange acknowledged this
+                # order during the session; a lookup miss contradicts that
+                # fresh evidence (the runtime reconciler keeps accepted
+                # buys blocking on unresolved lookups). Stay quarantined —
+                # reservation and placement guard held — until terminal
+                # exchange evidence or an explicit operator dismissal.
+                return self._unchanged(
+                    intent,
+                    "The exchange lookup found no order, but this placement "
+                    "was acknowledged by the exchange during its session; "
+                    "the lookup may be transient or account-mismatched. "
+                    "Retry when the exchange is reachable, or dismiss after "
+                    "manual review.",
+                )
             released = await self.intents.release_quarantine(
                 str(intent.operation_id),
                 PlacementIntentState.REJECTED,
