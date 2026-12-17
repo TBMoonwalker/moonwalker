@@ -39,6 +39,7 @@ import {
     evaluateManualOrderConfirm,
     useOpenTradeActions,
 } from '../src/composables/useOpenTradeActions'
+import { manualOrderReceiptStore } from '../src/helpers/manualOrderReceipts'
 import type { OpenTradeRow } from '../src/helpers/openTrades'
 import type { OrderMutationStatus } from '../src/helpers/orderMutations'
 
@@ -997,6 +998,120 @@ describe('manual buy dialog shell', () => {
         currentRow = undefined
         expect(
             await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
+        ).toBe(false)
+    })
+})
+
+// Review-fix contract (code review, High finding): a confirmed manual-limit
+// arm — the backend's typed result for a successfully armed resting order —
+// is a PLACED outcome, not an unknown one. The exchange returned the order
+// id and the deal's armed slot is set; only the fill is pending. The backend
+// reports this as status 'indeterminate' with reason_code
+// 'manual_limit_arming_pending' (the journal row stays non-terminal until
+// fill/cancel), so the handler must special-case it:
+//   - release the deal's operation registry key (the armed single-slot
+//     guard, not the operation id, prevents duplicate arms), so the next
+//     manual buy on the deal mints a fresh operation id instead of
+//     replaying the arm's placement;
+//   - close the dialog with a success message;
+//   - publish no receipt (the armed indicator is the monitoring surface;
+//     the design's armed-receipt surface is deliberately unshipped).
+// A GENERIC indeterminate (reason_code other than
+// 'manual_limit_arming_pending') keeps the fail-closed treatment pinned
+// above: registry reuse, awaiting receipt, error message, open dialog
+// (enforced by 'reuses the persisted operation id ...' below and the t7
+// receipt-submission suite).
+describe('confirmed manual-limit arm result', () => {
+    it('releases the operation id so the next submission for the deal mints a fresh one', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'indeterminate',
+                'manual_limit_arming_pending',
+                'The manual limit order was placed and is monitored; the fill outcome is not yet known.',
+            ),
+        )
+
+        actions.handleManualOrderBuy(row)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 95)
+        const first = await (
+            latestDialog().onPositiveClick as () => Promise<unknown>
+        )()
+        expect(
+            first,
+            'a confirmed arm must close the dialog (resolve other than false)',
+        ).not.toBe(false)
+
+        // A second manual buy on the same deal must not inherit the arm's
+        // operation id: the registry key was released on the confirmed arm.
+        actions.handleManualOrderBuy(row)
+        expect(dialogs.length).toBe(2)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 95)
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const operationIds = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(operationIds).toHaveLength(2)
+        expect(
+            operationIds[1],
+            'a confirmed arm must release the operation id; the next manual buy mints a fresh one',
+        ).not.toBe(operationIds[0])
+    })
+
+    it('closes with a success message and publishes no awaiting receipt on a confirmed arm', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        const armOperationId = 'op-arm-confirmed'
+        fetchJsonMock.mockResolvedValueOnce({
+            result: '',
+            mutation: {
+                operation_id: armOperationId,
+                symbol: 'BTC/USDC',
+                action: 'manual_limit_buy',
+                status: 'indeterminate',
+                reason_code: 'manual_limit_arming_pending',
+                user_message:
+                    'The manual limit order was placed and is monitored; the fill outcome is not yet known.',
+                exchange_order_id: 'exchange-arm-1',
+                client_order_id: null,
+                persisted_execution_id: null,
+            },
+        })
+
+        actions.handleManualOrderBuy(row)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 95)
+        const closed = await (
+            latestDialog().onPositiveClick as () => Promise<unknown>
+        )()
+
+        expect(
+            closed,
+            'a confirmed arm must close the dialog (resolve other than false)',
+        ).not.toBe(false)
+        expect(
+            message.success.mock.calls.length,
+            'a confirmed arm must announce success exactly once',
+        ).toBe(1)
+        expect(
+            message.error.mock.calls.length,
+            'a confirmed arm must never surface an error message',
+        ).toBe(0)
+        expect(
+            manualOrderReceiptStore()
+                .list()
+                .some((receipt) => receipt.operationId === armOperationId),
+            'a confirmed arm must not publish an awaiting receipt (the armed indicator is the monitoring surface)',
         ).toBe(false)
     })
 })
