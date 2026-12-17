@@ -3,6 +3,9 @@
 // failure notice + recovery controls must appear without a page reload.
 // Single-client scope: other open dashboards pick the state up on their next
 // load; cross-client push is out of scope.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +14,7 @@ import ManualOrderNotices from '../src/components/ManualOrderNotices.vue'
 import PlacementRecoveryCard from '../src/components/PlacementRecoveryCard.vue'
 import { manualOrderReceiptStore } from '../src/helpers/manualOrderReceipts'
 import {
+    createArmedSlotObserver,
     isManualOrderOperationRecovered,
     signalManualOrderNoticeRefresh,
     signalManualOrderRecoveryRefresh,
@@ -299,3 +303,74 @@ function t16Receipt(operationId: string): Parameters<
         updatedAt: 1_800_000_000_000,
     }
 }
+// Re-review round-9 P1 closure suite (P-SYNC): the watcher's
+// quarantine/retire/booking clears the armed slot engine-side, but the
+// recovery surfaces fetch on mount / refresh signal only — an open
+// dashboard kept an empty recovery list while the engine was blocked.
+// The dashboard's row feed observes the slot: when a previously armed
+// slot clears, the recovery surfaces refresh in place.
+describe('recovery-surface sync closure', () => {
+    function armedRow(dealId: string, overrides: Record<string, unknown> = {}) {
+        return {
+            id: dealId,
+            deal_id: dealId,
+            symbol: 'BTC/USDC',
+            manual_limit_order_id: `order-${dealId}`,
+            manual_limit_order_price: 95,
+            manual_limit_order_amount: 0.26,
+            ...overrides,
+        }
+    }
+
+    function unarmedRow(dealId: string) {
+        return { id: dealId, deal_id: dealId, symbol: 'BTC/USDC' }
+    }
+
+    it('signals the recovery surfaces when an observed armed slot clears', () => {
+        const token = useManualOrderRecoveryRefreshToken()
+        const observe = createArmedSlotObserver()
+        // The first observation establishes the baseline (the mount is
+        // quiet); the watcher then quarantines the order and clears the
+        // slot — the next row projection shows the deal unarmed.
+        observe([armedRow('deal-1')])
+        const before = token.value
+        observe([unarmedRow('deal-1')])
+        expect(
+            token.value,
+            'the observed slot clear must refresh the recovery surfaces',
+        ).toBe(before + 1)
+    })
+
+    it('stays quiet while no slot clears', () => {
+        const token = useManualOrderRecoveryRefreshToken()
+        const observe = createArmedSlotObserver()
+        observe([unarmedRow('deal-1')])
+        const before = token.value
+        // Unrelated refreshes without an armed slot stay quiet...
+        observe([unarmedRow('deal-1'), unarmedRow('deal-2')])
+        expect(token.value).toBe(before)
+        // ...and a slot that stays armed (partial fill included) stays
+        // quiet too.
+        observe([armedRow('deal-3')])
+        observe([armedRow('deal-3', { manual_limit_order_filled: 0.1 })])
+        expect(token.value).toBe(before)
+    })
+
+    it('wires the armed-slot observer into the open-trades feed', () => {
+        // The observer only surfaces what the dashboard actually
+        // observes: the row feed's normalizeRows must hand the fresh
+        // rows to it (the single landing point of the row projection).
+        const source = readFileSync(
+            resolve(
+                import.meta.dirname,
+                '../src/components/OpenTrades.vue',
+            ),
+            'utf8',
+        )
+        expect(source).toContain('createArmedSlotObserver')
+        expect(
+            source,
+            'the open-trades feed must observe the armed slot on every row refresh',
+        ).toMatch(/observeArmedSlots\(\s*trades_store\.openTrades/)
+    })
+})
