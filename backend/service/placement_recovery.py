@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
+from helper.utils import Utils
 from service.exchange_types import ExchangeOrderPayload, SoldCheckStatus
 from service.placement_intents import (
     BUY_RECOVERY_CONTEXT_KEYS,
@@ -312,6 +313,24 @@ class PlacementRecoveryHandler:
         for key in BUY_RECOVERY_CONTEXT_KEYS:
             if key not in normalized and key in request:
                 normalized[key] = request[key]
+        # Re-review round-7 P1: a repaired manual-limit fill books the
+        # deal's P&L at BOOKING time, mirroring the normal manual-limit
+        # fill booking (_book_manual_limit_fill) — the arming-time
+        # snapshot in the request is stale once the market moved while
+        # the placement sat quarantined, and the next safety order's
+        # threshold derives from the booked value. Fail closed when the
+        # deal cannot be loaded or the math cannot run: the row stays
+        # quarantined for retry instead of booking a divergent threshold.
+        if str(request.get("manual_order_type") or "").strip().lower() == "limit":
+            try:
+                trade_data = await self.trades.get_trades_for_orders_fresh(
+                    str(intent.symbol)
+                )
+                if not trade_data:
+                    return False
+                normalized["so_percentage"] = Utils().calculate_actual_pnl(trade_data)
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                return False
         return bool(
             await self.finalize_buy(
                 cast(ExchangeOrderPayload, normalized),
