@@ -313,17 +313,17 @@ class PlacementRecoveryHandler:
         for key in BUY_RECOVERY_CONTEXT_KEYS:
             if key not in normalized and key in request:
                 normalized[key] = request[key]
-        # Re-review round-7 P1 / round-8 P2: a repaired manual-limit fill
-        # books the deal's P&L at BOOKING time — the arming-time snapshot
-        # is stale once the market moved while the placement sat
-        # quarantined. Price it at the VERIFIED fill price from the
-        # recovery evidence (average, then limit price — the booking
-        # convention), never the stored current_price: startup
-        # reconciliation and repair-only mode run before the watcher
-        # starts, so the stored mark can predate the fill or the
-        # restart. Fail closed when the deal cannot be loaded, no
-        # verified price exists, or the math cannot run: the row stays
-        # quarantined for retry instead of booking a stale threshold.
+        # Re-review round-7 P1 / round-8 P2 / round-9 P1: a repaired
+        # manual-limit fill books the deal's P&L at BOOKING time — the
+        # arming-time snapshot is stale once the market moved while the
+        # placement sat quarantined. Price it at the NORMALIZED payload's
+        # verified execution price (the normalizer's cost/filled derivation
+        # — never the raw evidence fields, which can miss a proven fill or
+        # carry only the requested limit price, and never the stored
+        # current_price: startup reconciliation and repair-only mode run
+        # before the watcher starts, so the stored mark can predate the
+        # fill or the restart). The gate above fails closed on a
+        # non-positive-finite price; the row stays quarantined.
         if str(request.get("manual_order_type") or "").strip().lower() == "limit":
             try:
                 trade_data = await self.trades.get_trades_for_orders_fresh(
@@ -331,10 +331,10 @@ class PlacementRecoveryHandler:
                 )
                 if not trade_data:
                     return False
-                fill_price = _positive_finite(evidence.get("average"))
+                fill_price = _positive_finite(normalized.get("price"))
                 if fill_price is None:
-                    fill_price = _positive_finite(evidence.get("price"))
-                if fill_price is None:
+                    # Unreachable behind the gate above; the recompute
+                    # never books an unverified price.
                     return False
                 normalized["so_percentage"] = Utils().calculate_actual_pnl(
                     trade_data, fill_price
