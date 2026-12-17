@@ -1503,3 +1503,106 @@ describe('a deduplicated result reports the replay, not a fresh placement', () =
         ).toBe(before)
     })
 })
+
+// Re-review round-8 P2 contract: a 'deduplicated' replay after a lost
+// repair response carries no receipt carrier. Publishing a 'filled'
+// receipt without evidence renders as an awaiting card (no fill figures,
+// Dismiss hidden) — stuck on a resolved operation. Settle the awaiting
+// receipt instead; a carrier-bearing replay keeps publishing the evidence.
+describe('a deduplicated replay settles the receipt surface', () => {
+    it('settles the awaiting receipt on a carrier-less deduplicated replay', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        // The original awaiting receipt under the echoed operation id (in
+        // production the echo equals the submitted id; the fixture uses a
+        // unique id so the store's dismissal set stays isolated per test).
+        manualOrderReceiptStore().publish({
+            operationId: 'op-t24-settle',
+            symbol: 'BTC/USDC',
+            dealId: 'deal-1',
+            orderType: 'market',
+            state: 'awaiting',
+            quote: 'USDC',
+            base: 'BTC',
+            requestedSpend: 500,
+            executedCost: null,
+            filledQuantity: null,
+            averagePrice: null,
+            fee: null,
+            exchangeOrderId: null,
+            limitPrice: null,
+            filledSoFar: null,
+            requestedAmount: null,
+            reservedQuote: null,
+            updatedAt: Date.now(),
+        })
+        fetchJsonMock.mockResolvedValueOnce({
+            result: '',
+            mutation: {
+                operation_id: 'op-t24-settle',
+                symbol: 'BTC/USDC',
+                action: 'manual_buy',
+                status: 'deduplicated',
+                reason_code: 'deduplicated',
+                user_message: 'Buy outcome: deduplicated',
+                exchange_order_id: null,
+                client_order_id: null,
+                persisted_execution_id: null,
+            },
+        })
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            manualOrderReceiptStore().isDismissed('op-t24-settle'),
+            'a carrier-less replay must settle the awaiting receipt',
+        ).toBe(true)
+        expect(
+            manualOrderReceiptStore().list().some(
+                (receipt) => receipt.operationId === 'op-t24-settle',
+            ),
+            'no receipt (filled or awaiting) stays active under the resolved id',
+        ).toBe(false)
+    })
+
+    it('keeps publishing the filled receipt when the replay carries evidence', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce({
+            result: '',
+            mutation: {
+                operation_id: 'op-t24-carrier',
+                symbol: 'BTC/USDC',
+                action: 'manual_buy',
+                status: 'deduplicated',
+                reason_code: 'deduplicated',
+                user_message: 'Buy outcome: deduplicated',
+                exchange_order_id: 'exchange-receipt-1',
+                client_order_id: null,
+                persisted_execution_id: null,
+                receipt: {
+                    intended_spend: 25,
+                    filled_quantity: 0.002,
+                    average_price: 25000,
+                    fee: 0.0005,
+                    exchange_order_id: 'exchange-receipt-1',
+                },
+            },
+        })
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const published = manualOrderReceiptStore()
+            .list()
+            .find((receipt) => receipt.operationId === 'op-t24-carrier')
+        expect(published?.state).toBe('filled')
+        expect(published?.filledQuantity).toBeCloseTo(0.002, 10)
+        expect(published?.averagePrice).toBeCloseTo(25000, 10)
+    })
+})
