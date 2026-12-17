@@ -104,6 +104,19 @@ EXPOSURE_PLACEMENT_ACTIONS = frozenset(
     }
 )
 
+# Re-review P0: a quarantined manual-limit BUY row keeps blocking competing
+# placements until repair/dismiss resolves it. Pre-quarantine the row was
+# non-terminal and the pending query below flagged it; the quarantine
+# transition must not silently drop that guard while the venue order is
+# unresolved. QUARANTINED_STATES lives in placement_repair, which imports
+# this module — the set is deliberately duplicated here, not imported.
+_QUARANTINED_MANUAL_LIMIT_STATES = frozenset(
+    {
+        PlacementIntentState.QUARANTINED.value,
+        PlacementIntentState.RESTORED_QUARANTINED.value,
+    }
+)
+
 _VALID_TRANSITIONS: dict[str, frozenset[str]] = {
     PlacementIntentState.PREPARED.value: frozenset(
         {
@@ -434,6 +447,25 @@ class PlacementIntentService:
                             operation_id=source_operation_id
                         )
                 pending = await pending_query.order_by("created_at").first()
+                if pending is None and PlacementAction.BUY.value in conflicting_actions:
+                    # Re-review P0: a quarantined manual-limit buy keeps
+                    # blocking until repair/dismiss resolves it — parity
+                    # with the pre-quarantine non-terminal state. Only
+                    # actions that conflict with buy rows (the exposure
+                    # set) run this check; CANCEL placements never
+                    # conflicted with buy rows.
+                    pending = (
+                        await model.PlacementIntent.filter(
+                            exchange_name=exchange_name,
+                            symbol=symbol,
+                            action=PlacementAction.BUY.value,
+                            side="buy",
+                            order_type="limit",
+                            state__in=sorted(_QUARANTINED_MANUAL_LIMIT_STATES),
+                        )
+                        .order_by("created_at")
+                        .first()
+                    )
                 if pending is not None:
                     return pending
                 try:
