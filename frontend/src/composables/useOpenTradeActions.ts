@@ -27,7 +27,10 @@ import {
     createManualOrderReceipt,
     manualOrderReceiptStore,
 } from '../helpers/manualOrderReceipts'
-import { signalManualOrderRecoveryRefresh } from '../helpers/manualOrderRecoverySignal'
+import {
+    isManualOrderOperationRecovered,
+    signalManualOrderRecoveryRefresh,
+} from '../helpers/manualOrderRecoverySignal'
 import {
     createOrderOperationRegistry,
     orderMutationApplied,
@@ -927,10 +930,22 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                 // The registry persists the operation id: an uncertain
                 // outcome retries under the same id instead of minting a
                 // parallel order.
-                const operationId = operationRegistry.acquire(
+                let operationId = operationRegistry.acquire(
                     operationKey,
                     'manual_buy',
                 )
+                if (isManualOrderOperationRecovered(operationId)) {
+                    // Re-review round-6 P1: the retained id belongs to an
+                    // order placement recovery terminally resolved; reusing
+                    // it would silently dedup against the recovered order
+                    // and report a false placement success. Mint a fresh
+                    // identity for a genuinely new order.
+                    operationRegistry.release(operationKey)
+                    operationId = operationRegistry.acquire(
+                        operationKey,
+                        'manual_buy',
+                    )
+                }
                 const body: Record<string, unknown> =
                     orderType.value === 'limit'
                         ? { type: 'limit', price: limitPrice.value }

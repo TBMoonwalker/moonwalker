@@ -1,5 +1,7 @@
 import { ref } from 'vue'
 
+import { manualOrderReceiptStore } from './manualOrderReceipts'
+
 // Re-review P1: an unconfirmed manual-limit arm quarantines the placement
 // for placement recovery. The recovery surfaces (the placement-recovery
 // card and the manual-order notice feed) fetch on mount / symbol change
@@ -34,4 +36,28 @@ export function signalManualOrderNoticeRefresh(): void {
 /** The in-session notice-refresh token; watch it to re-fetch the feed. */
 export function useManualOrderNoticeRefreshToken() {
     return noticeRefreshToken
+}
+
+// Re-review round-6 P1: a terminal repair/dismiss result retires the
+// operation — its retained registry id must never be reused for a fresh
+// manual buy (the backend would silently dedup against the recovered order
+// and the dialog would report a false placement success), and its awaiting
+// receipt must stop nagging. The marks live module-side because the manual-
+// buy registry is per-composable-instance while the recovery surfaces are
+// separate instances.
+const recoveredOperationIds = new Set<string>()
+
+/**
+ * Mark one operation id recovered after a terminal repair/dismiss result:
+ * the id is never reused for a fresh submission, and its awaiting receipt
+ * is dismissed so the receipt surface stops showing a resolved operation.
+ */
+export function markManualOrderOperationRecovered(operationId: string): void {
+    recoveredOperationIds.add(operationId)
+    manualOrderReceiptStore().dismiss(operationId)
+}
+
+/** Whether one operation id was terminally recovered this session. */
+export function isManualOrderOperationRecovered(operationId: string): boolean {
+    return recoveredOperationIds.has(operationId)
 }
