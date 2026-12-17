@@ -1,6 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PlacementRecoveryCard from '../src/components/PlacementRecoveryCard.vue'
+import { signalManualOrderRecoveryRefresh } from '../src/helpers/manualOrderRecoverySignal'
 
 const api = vi.hoisted(() => ({
   fetchPlacementRecoveryIntents: vi.fn(),
@@ -478,11 +480,18 @@ describe('placement recovery refresh across clients', () => {
     },
   )
 
-  it('does not let an older refresh erase a completed action', async () => {
-    let finishRefresh!: (value: { intents: unknown[] }) => void
+  it('discards a stale refresh, preserves the completed action, and retries with the current state', async () => {
+    // Re-review round-5 P1 refinement: the stale in-flight response is
+    // still never applied (the completed action's result survives), but
+    // the composable now queues one fresh retry so a quarantine committed
+    // before the discard is not lost. The retry is deferred here so the
+    // discard itself is observable before the fresh state lands.
+    let finishRefresh!: (value: { intents: unknown[]; recovery_mode: string }) => void
+    let finishRetry!: (value: { intents: unknown[]; recovery_mode: string }) => void
     api.fetchPlacementRecoveryIntents
       .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
       .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve }))
     api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
     const wrapper = render()
     await settle()
@@ -490,10 +499,68 @@ describe('placement recovery refresh across clients', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
     await settle()
     expect(wrapper.text()).toContain('Resolved.')
-    finishRefresh({ intents: [intent()] })
+
+    // The in-flight response was fetched before the repair completed:
+    // discarding it must not erase the completed action's result, and the
+    // queued fresh retry is already in flight (deferred).
+    finishRefresh({ intents: [intent()], recovery_mode: 'placement' })
     await settle()
     expect(wrapper.text()).toContain('Resolved.')
     expect(wrapper.findAll('button').some(button => button.text() === 'Repair')).toBe(false)
+    expect(api.fetchPlacementRecoveryIntents).toHaveBeenCalledTimes(3)
+
+    // The retry's fresh response lands the current server state.
+    finishRetry({ intents: [], recovery_mode: 'placement' })
+    await settle()
+    expect(wrapper.text()).toContain('No quarantined placements remain')
+  })
+
+  it('retries a signal-triggered fetch discarded by an overlapping action', async () => {
+    // Re-review round-5 P1: an unconfirmed arm quarantines a new placement
+    // and signals the refresh; the signal-triggered fetch is in flight
+    // while the operator repairs a pre-existing placement. The discarded
+    // response must not lose the new quarantine: the queued retry lands it.
+    const newQuarantine = intent({
+      operation_id: 'manual_limit_buy-new-quarantine',
+      action: 'buy',
+      side: 'buy',
+      order_type: 'limit',
+      reason_code: 'manual_limit_arming_unconfirmed',
+      error_message: null,
+      exchange_order_id: null,
+      client_order_id: null,
+      has_lookup_identity: true,
+      limit_price: 95,
+      amount: 0.26,
+      requested_quote: 25,
+    })
+    let finishSignalFetch!: (value: { intents: unknown[]; recovery_mode: string }) => void
+    api.fetchPlacementRecoveryIntents
+      .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
+      .mockImplementationOnce(() => new Promise(resolve => { finishSignalFetch = resolve }))
+      .mockResolvedValue({ intents: [newQuarantine], recovery_mode: 'placement' })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
+    const wrapper = render()
+    await settle()
+
+    // The unconfirmed arm's signal triggers the in-flight fetch...
+    signalManualOrderRecoveryRefresh()
+    await nextTick()
+    // ...while the operator repairs the pre-existing placement.
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+
+    // The signal-triggered response (fetched before the repair) is
+    // discarded...
+    finishSignalFetch({ intents: [intent(), newQuarantine], recovery_mode: 'placement' })
+    await settle()
+    await settle()
+
+    // ...and the queued retry lands the current state: the new quarantine
+    // renders with its controls; the repaired placement is gone.
+    expect(api.fetchPlacementRecoveryIntents).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    expect(wrapper.text()).not.toContain('Limit sell')
   })
 
 })
