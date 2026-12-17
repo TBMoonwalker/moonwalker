@@ -291,3 +291,41 @@ def test_no_tracked_doc_keeps_the_retired_add_manual_buy_label() -> None:
         f"{violations}. The shipped vocabulary is 'Manual buy' (real order) "
         "and 'Record buy' (ledger-only record)."
     )
+
+
+def test_api_md_engine_exit_paragraph_is_single_and_accurate() -> None:
+    """Re-review round-9 P3 (P-DOCS closure): the engine-exit contract
+    appears exactly once — the T26 mutant-restore artifact duplicated the
+    engine-cancel sentence — and the unconfirmed-arm shape is described
+    as the slot-write persistence failure it is (the exchange order id
+    was already recorded; the durable armed-slot write is what failed)."""
+    text = _read_doc(API_DOC)
+    normalized = " ".join(text.split())
+    # Completeness: the engine-cancel sentence count equals 1 — the
+    # count fails on the duplicate (the artifact's shape) and on a
+    # removal.
+    engine_cancel_sentence = (
+        "Engine sells first cancel an armed manual limit "
+        "through the confirmed-cancel path"
+    )
+    assert normalized.count(engine_cancel_sentence) == 1, (
+        "the engine-cancel sentence must appear exactly once (the T26 "
+        "mutant-restore artifact duplicated it)"
+    )
+    # The unconfirmed-arm shape names the durable armed-slot write
+    # failure; the 'acknowledgement was lost' misdescription is gone.
+    assert "armed-slot write failed" in text, (
+        "the unconfirmed arm must be described as the slot-write "
+        "persistence failure it is"
+    )
+    assert "acknowledgement was lost before the slot write" not in text, (
+        "the slot-write failure must not be misdescribed as a lost "
+        "acknowledgement — the exchange order id was already recorded"
+    )
+    # The T26 case pins survive the rewrap (the pins are raw substring
+    # checks: the phrases stay on single markdown source lines).
+    missing = _missing_pins(
+        text,
+        [("no slot to cancel", True), ("blocks engine sells", True)],
+    )
+    assert not missing, f"the round-8 engine-exit case pins regressed: {missing}"
