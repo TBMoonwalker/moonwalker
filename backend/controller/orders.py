@@ -379,7 +379,7 @@ async def dismiss_placement_intent(
         return _placement_repair_error_response(PlacementRepairConflict(str(exc)))
 
 
-@get(path="/orders/manual-order-notices/{symbol:str}")
+@get(path="/orders/manual-order-notices/{symbol:path}")
 async def list_manual_order_notices(symbol: FromPath[str]) -> dict[str, Any]:
     """List the journal-derived manual-order notices for one symbol.
 
@@ -392,7 +392,7 @@ async def list_manual_order_notices(symbol: FromPath[str]) -> dict[str, Any]:
     engine cancels leave unlisted INDETERMINATE/RECONCILING rows.
 
     Args:
-        symbol: Trading pair symbol (e.g., "BTCUSDT").
+        symbol: Trading pair symbol (e.g., "BTCUSDT" or "BTC/USDC").
 
     Returns:
         The scoped notice records, newest first.
@@ -401,6 +401,13 @@ async def list_manual_order_notices(symbol: FromPath[str]) -> dict[str, Any]:
         {"notices": [{"id": "cancel-...", "symbol": "BTC/USDC", "kind":
         "engine_cancel", "engine_sell_context": "TP", ...}]}
     """
+    # Litestar 2.25's path converter delivers a slash-bearing symbol to the
+    # handler WITH a leading slash ('/BTC/USDC' - the routing trie
+    # normalizes the remainder); the journal stores the intact symbol, so
+    # normalize here. The direct-call form ('BTC/USDC') and slash-free
+    # symbols pass through untouched.
+    if symbol.startswith("/"):
+        symbol = symbol[1:]
     notices = await placement_intents.list_manual_order_notices(symbol)
     return {"notices": notices}
 
