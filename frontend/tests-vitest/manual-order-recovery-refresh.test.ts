@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import ManualOrderNotices from '../src/components/ManualOrderNotices.vue'
 import PlacementRecoveryCard from '../src/components/PlacementRecoveryCard.vue'
 import {
+    signalManualOrderNoticeRefresh,
     signalManualOrderRecoveryRefresh,
     useManualOrderRecoveryRefreshToken,
 } from '../src/helpers/manualOrderRecoverySignal'
@@ -144,5 +145,33 @@ describe('manual-order recovery refresh signal', () => {
             'the swallowed signal must queue exactly one follow-up fetch',
         ).toBe(2)
         expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    })
+
+    it('reloads the manual-order notice feed on a post-action notice signal', async () => {
+        // Re-review round-5 P2: a terminal repair/dismiss retires the
+        // journal-derived failure notice server-side; the feed must
+        // refresh so the banner stops calling for action on a resolved
+        // placement. The card's local result display stays undisturbed —
+        // the notice signal is dedicated and does not reload the card.
+        api.fetchJson.mockResolvedValue({ notices: [] })
+        mount(ManualOrderNotices, {
+            props: { symbols: ['BTC/USDC'] },
+            attachTo: document.body,
+        })
+        await flushPromises()
+        const fetchesAfterMount = api.fetchJson.mock.calls.length
+        expect(
+            fetchesAfterMount,
+            'the feed must fetch once on mount',
+        ).toBeGreaterThan(0)
+
+        signalManualOrderNoticeRefresh()
+        await nextTick()
+        await flushPromises()
+
+        expect(
+            api.fetchJson.mock.calls.length,
+            'one notice signal must trigger exactly one feed reload',
+        ).toBe(fetchesAfterMount + 1)
     })
 })

@@ -2,7 +2,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PlacementRecoveryCard from '../src/components/PlacementRecoveryCard.vue'
-import { signalManualOrderRecoveryRefresh } from '../src/helpers/manualOrderRecoverySignal'
+import {
+    signalManualOrderRecoveryRefresh,
+    useManualOrderNoticeRefreshToken,
+} from '../src/helpers/manualOrderRecoverySignal'
 
 const api = vi.hoisted(() => ({
   fetchPlacementRecoveryIntents: vi.fn(),
@@ -400,6 +403,86 @@ describe('placement recovery card', () => {
     expect(wrapper.text()).not.toContain('Restart Moonwalker')
     expect(wrapper.text()).toContain('No restart is required')
     expect(wrapper.text()).toContain('awaiting operator resolution')
+  })
+
+  it('signals a notice-feed refresh after a terminal repair', async () => {
+    // Re-review round-5 P2: a terminal disposition retires the journal-
+    // derived failure notice server-side; the notice feed must refresh so
+    // the banner stops calling for action on a resolved placement. The
+    // card's local result display stays undisturbed (no card reload).
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
+    const token = useManualOrderNoticeRefreshToken()
+    const before = token.value
+    const wrapper = render()
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Resolved.')
+    expect(
+      token.value,
+      'a terminal repair must signal the notice-feed refresh',
+    ).toBe(before + 1)
+  })
+
+  it('does not signal a notice refresh after an inconclusive repair', async () => {
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'unchanged', state: 'quarantined', message: 'The exchange lookup is inconclusive.' })
+    const token = useManualOrderNoticeRefreshToken()
+    const before = token.value
+    const wrapper = render()
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Still quarantined')
+    expect(
+      token.value,
+      'an inconclusive repair leaves the notice standing; no refresh signal',
+    ).toBe(before)
+  })
+
+  it('signals a notice-feed refresh after a dismissal', async () => {
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
+    api.dismissPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'dismissed', state: 'rejected', message: 'The operator dismissal was recorded.' })
+    const token = useManualOrderNoticeRefreshToken()
+    const before = token.value
+    const wrapper = render()
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Dismiss…')!.trigger('click')
+    await settle()
+    await wrapper.find('input.dismiss-input').setValue('Verified manually on the exchange; no open order.')
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Dismiss intent')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Dismissed')
+    expect(
+      token.value,
+      'a dismissal must signal the notice-feed refresh',
+    ).toBe(before + 1)
+  })
+
+  it('offers retry guidance without restart wording when a runtime list load fails', async () => {
+    // Re-review round-5 P2: restarting a running instance to chase a
+    // failed refresh can put it behind the startup gate; the runtime
+    // error copy must not advise it.
+    api.fetchPlacementRecoveryIntents.mockRejectedValue(axiosError(500, 'boom'))
+    const wrapper = render()
+    await settle()
+    expect(wrapper.text()).toContain('Status unknown')
+    expect(wrapper.text()).toContain('Retry the load')
+    expect(wrapper.text()).not.toContain('restart Moonwalker')
+  })
+
+  it('preserves restart guidance on list-load failure in confirmed recovery mode', async () => {
+    api.fetchPlacementRecoveryIntents
+      .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
+      .mockRejectedValueOnce(axiosError(500, 'boom'))
+    const wrapper = render()
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Status unknown')
+    expect(wrapper.text()).toContain('restart Moonwalker')
   })
 })
 
