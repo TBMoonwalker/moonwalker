@@ -1115,3 +1115,101 @@ describe('confirmed manual-limit arm result', () => {
         ).toBe(false)
     })
 })
+
+// Review-fix contract (code review, blocking finding 2): an
+// operation_payload_mismatch rejection proves the operation id is bound to
+// a recorded placement whose resolution the client cannot see — the
+// handler must RETAIN the registry key so a retry reuses the id instead of
+// minting a fresh one that could race the original attempt (e.g. a
+// quarantined limit whose fill is unresolved). Every other rejection is a
+// pre-journal refusal and keeps releasing the key.
+describe('payload-mismatch rejection keeps the retry id', () => {
+    const MISMATCH_MESSAGE =
+        'This operation id was already used with a different order; no duplicate order was sent.'
+
+    it('retains the operation id so the next submission reuses it', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation('rejected', 'operation_payload_mismatch', MISMATCH_MESSAGE),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        // Reopen and submit again: the retained key must hand the same
+        // operation id to the retry.
+        actions.handleManualOrderBuy(row)
+        expect(dialogs.length).toBe(2)
+        setNumberInput(spendInput(), 500)
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const operationIds = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(operationIds).toHaveLength(2)
+        expect(
+            operationIds[1],
+            'a payload-mismatch rejection must retain the retry id',
+        ).toBe(operationIds[0])
+    })
+
+    it('releases the operation id on other rejections so the next submission mints a fresh one', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'rejected',
+                'manual_limit_armed',
+                'A manual limit order is already armed for this deal; only one armed manual limit is allowed.',
+            ),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        actions.handleManualOrderBuy(row)
+        expect(dialogs.length).toBe(2)
+        setNumberInput(spendInput(), 500)
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const operationIds = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(operationIds).toHaveLength(2)
+        expect(
+            operationIds[1],
+            'non-mismatch rejections must release the id; the retry mints a fresh one',
+        ).not.toBe(operationIds[0])
+    })
+
+    it('keeps the dialog open and renders the rejection line on a payload mismatch', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation('rejected', 'operation_payload_mismatch', MISMATCH_MESSAGE),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        const result = await (
+            latestDialog().onPositiveClick as () => Promise<unknown>
+        )()
+
+        expect(
+            result,
+            'the dialog must stay open on a mismatch rejection',
+        ).toBe(false)
+        expect(
+            dialogText(),
+            'the mismatch rejection line must render in the dialog',
+        ).toMatch(/already used with a different order/i)
+    })
+})
