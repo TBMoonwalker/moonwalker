@@ -667,10 +667,16 @@ class Trades:
                 _set_manual_limit_order,
                 f"setting manual limit order for {symbol}",
             )
-        except BaseORMException as exc:
-            self._log_db_error(
-                f"Error setting manual limit order for {symbol}.",
-                exc,
+        except BaseORMException:
+            # The single incident log for this failure (re-review P3):
+            # symbol + exchange order id + the ORM traceback, parameterized.
+            # Callers must not duplicate it.
+            logging.error(
+                "Could not persist the armed manual limit order %s for %s; "
+                "the armed slot was not written.",
+                order_id,
+                symbol,
+                exc_info=True,
             )
             return False
         if updated_count <= 0:

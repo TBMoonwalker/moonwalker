@@ -2783,12 +2783,20 @@ class DcaOrderLifecycle:
                 # tracks it, but without the armed slot nothing monitors it
                 # per-tick and the cancel endpoint reports not-armed. Fail
                 # closed: the confirmed-arm result is reserved for a
-                # verified durable slot write.
-                logging.error(
-                    "Manual limit order %s for %s was placed but its armed "
-                    "slot could not be persisted; monitoring is not armed.",
-                    order_id,
-                    symbol,
+                # verified durable slot write. Quarantine the placement so
+                # the existing repair/notice/startup-gate machinery owns
+                # the live-but-unmonitored order instead of stranding it
+                # as ACCEPTED (the repair endpoint accepts only quarantined
+                # intents). The setter already logged the incident with its
+                # traceback — no duplicate error entry here.
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.QUARANTINED,
+                    reason_code="manual_limit_arming_unconfirmed",
+                    error_message=(
+                        "The armed manual limit slot could not be persisted "
+                        "after the exchange accepted the order."
+                    ),
                 )
                 return OrderMutationResult(
                     operation_id=str(placement.operation_id or ""),

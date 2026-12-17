@@ -993,6 +993,10 @@ _MANUAL_ORDER_NOTICE_CONDITIONS: dict[str, str] = {
         "The exchange still reports the manual limit order as open."
     ),
     "buy_fill_evidence_missing": "Terminal order evidence proved no fill quantity.",
+    "manual_limit_arming_unconfirmed": (
+        "The manual limit order was placed on the exchange, but its armed "
+        "monitor could not be persisted."
+    ),
 }
 _ENGINE_CANCEL_CONDITION = (
     "An engine-driven sell canceled the armed manual limit order."

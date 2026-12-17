@@ -463,9 +463,12 @@ normal state, not an unknown outcome. Clients should treat it as a
 confirmed placement; the dashboard renders the armed indicator as the
 monitoring surface. When the durable armed-slot write cannot be verified,
 the same status is reported with reason code `manual_limit_arming_unconfirmed`:
-the order was placed on the exchange but is NOT monitored. Clients must
-treat that code as an unknown outcome (reconciliation required, do not
-resend) until the order is reconciled.
+the order was placed on the exchange but is NOT monitored, and the placement
+is quarantined for placement recovery — the dashboard's failure notice and
+the placement-recovery repair/dismiss endpoints own it, and startup stays
+fail-closed until the row is resolved. Clients must treat that code as an
+unknown outcome (reconciliation required, do not resend) until the order is
+reconciled.
 
 The manual-order paths emit these typed rejection reason codes:
 
