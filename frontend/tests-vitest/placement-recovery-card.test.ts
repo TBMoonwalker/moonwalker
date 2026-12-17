@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -688,4 +691,25 @@ describe('placement recovery refresh across clients', () => {
     expect(wrapper.text()).not.toContain('Limit sell')
   })
 
+})
+
+// Re-review round-8 P3: the T21 negative control's revert re-added the
+// round-7 P3 heading comment, leaving a duplicate above the 'All
+// resolved' tag. Keep exactly one template comment — a source-level
+// pin so the revert artifact cannot return. (The script section's
+// '// Re-review round-7 P3' note over the allResolved computed is a
+// separate, legitimate comment and is not counted.)
+describe('the resolved-heading comment stays single', () => {
+    it('has exactly one round-7 P3 heading comment above the All resolved tag', () => {
+        const source = readFileSync(
+            resolve(import.meta.dirname, '../src/components/PlacementRecoveryCard.vue'),
+            'utf8',
+        )
+        const headingComment =
+            '<!-- Re-review round-7 P3: once every listed placement is resolved'
+        expect(
+            source.split(headingComment).length - 1,
+            'the duplicate heading comment above the All resolved tag is a revert artifact; keep exactly one',
+        ).toBe(1)
+    })
 })
