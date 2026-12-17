@@ -1019,20 +1019,43 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         operationRegistry.release(operationKey)
                     }
                     if (requiresReconciliation) {
-                        // The exchange outcome is unknown: the awaiting
-                        // receipt keeps the surface honest until the
-                        // journal resolves the operation.
-                        publishManualOrderReceipt('awaiting', operationId, result)
+                        // Re-review round-6 P2: the backend conflict guard
+                        // rewrites a blocked submission's response to the
+                        // BLOCKING placement's operation id. The receipt
+                        // store merges per operation id with recency
+                        // precedence, so publishing the attempted order's
+                        // details under that foreign id would overwrite the
+                        // original order's receipt — refresh the recovery
+                        // surfaces instead. This branch's signal subsumes
+                        // the unconfirmed-arm signal below, so exactly one
+                        // signal fires for a rewritten response.
+                        const returnedOperationId =
+                            result.mutation?.operation_id
                         if (
-                            mutation?.reason_code ===
-                            'manual_limit_arming_unconfirmed'
+                            returnedOperationId &&
+                            returnedOperationId !== operationId
                         ) {
-                            // The backend quarantined the placement for
-                            // placement recovery: refresh the recovery
-                            // surfaces so the failure notice and recovery
-                            // controls appear without a reload (re-review
-                            // P1, single-client scope).
                             signalManualOrderRecoveryRefresh()
+                        } else {
+                            // The exchange outcome is unknown: the awaiting
+                            // receipt keeps the surface honest until the
+                            // journal resolves the operation.
+                            publishManualOrderReceipt(
+                                'awaiting',
+                                operationId,
+                                result,
+                            )
+                            if (
+                                mutation?.reason_code ===
+                                'manual_limit_arming_unconfirmed'
+                            ) {
+                                // The backend quarantined the placement for
+                                // placement recovery: refresh the recovery
+                                // surfaces so the failure notice and recovery
+                                // controls appear without a reload (re-review
+                                // P1, single-client scope).
+                                signalManualOrderRecoveryRefresh()
+                            }
                         }
                     }
                     rejection.value = requiresReconciliation
