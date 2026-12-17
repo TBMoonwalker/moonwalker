@@ -449,12 +449,17 @@ class PlacementIntentService:
                 pending = await pending_query.order_by("created_at").first()
                 if pending is None and PlacementAction.BUY.value in conflicting_actions:
                     # Re-review P0: a quarantined manual-limit buy keeps
-                    # blocking until repair/dismiss resolves it — parity
-                    # with the pre-quarantine non-terminal state. Only
-                    # actions that conflict with buy rows (the exposure
-                    # set) run this check; CANCEL placements never
-                    # conflicted with buy rows.
-                    pending = (
+                    # blocking until repair/dismiss resolves it (parity
+                    # with the pre-quarantine non-terminal state); only
+                    # exposure actions run this check — CANCEL placements
+                    # never conflicted with buy rows. Round-4 P1 scoping:
+                    # price-capped automated safety buys share the
+                    # buy/buy/limit shape and can quarantine at runtime;
+                    # they keep the pre-existing no-block design, so only
+                    # rows carrying the t2 manual-limit marking (only
+                    # manual buy submissions set manual_order_type) keep
+                    # the guard — engine exits stay unblocked by them.
+                    candidates = (
                         await model.PlacementIntent.filter(
                             exchange_name=exchange_name,
                             symbol=symbol,
@@ -464,8 +469,16 @@ class PlacementIntentService:
                             state__in=sorted(_QUARANTINED_MANUAL_LIMIT_STATES),
                         )
                         .order_by("created_at")
-                        .first()
+                        .all()
                     )
+                    for candidate in candidates:
+                        recorded = deserialize_placement_payload(candidate.request_json)
+                        if (
+                            str(recorded.get("manual_order_type") or "").strip().lower()
+                            == "limit"
+                        ):
+                            pending = candidate
+                            break
                 if pending is not None:
                     return pending
                 try:
