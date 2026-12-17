@@ -81,6 +81,7 @@ import {
     sortTradeRows,
     type TradeTableSortState,
 } from '../helpers/tradeTable'
+import { createArmedSlotObserver } from '../helpers/manualOrderRecoverySignal'
 import OpenTradeExpandedRow from './OpenTradeExpandedRow.vue'
 
 const props = withDefaults(
@@ -132,6 +133,11 @@ const mobileTradeDetailsStyle: CSSProperties = {
     maxHeight: 'calc(100dvh - 24px)',
 }
 
+// Re-review round-9 P1: the row feed is the observation surface for the
+// armed slot — when the engine clears it (the watcher's quarantine,
+// retire, or fill booking), the recovery surfaces refresh in place
+// instead of leaving an open dashboard with an empty recovery list.
+const observeArmedSlots = createArmedSlotObserver()
 const {
     rows: open_trades,
     isTableLoading,
@@ -142,6 +148,7 @@ const {
     emptyText: 'No open trades',
     normalizeRows: (rawRows) => {
         trades_store.setOpenTrades(rawRows as any[])
+        observeArmedSlots(trades_store.openTrades as OpenTradeRow[])
         return trades_store.openTrades as OpenTradeRow[]
     },
 })

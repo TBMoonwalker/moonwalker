@@ -1,6 +1,10 @@
 import { ref } from 'vue'
 
-import { manualOrderReceiptStore } from './manualOrderReceipts'
+import {
+    manualLimitArmedStateFromRow,
+    manualOrderReceiptStore,
+} from './manualOrderReceipts'
+import type { ManualLimitOrderProjection } from './manualOrderReceipts'
 
 // Re-review P1: an unconfirmed manual-limit arm quarantines the placement
 // for placement recovery. The recovery surfaces (the placement-recovery
@@ -60,4 +64,44 @@ export function markManualOrderOperationRecovered(operationId: string): void {
 /** Whether one operation id was terminally recovered this session. */
 export function isManualOrderOperationRecovered(operationId: string): boolean {
     return recoveredOperationIds.has(operationId)
+}
+
+// Re-review round-9 P1: the watcher's quarantine (or a retire/fill
+// booking) clears the armed slot engine-side, but the recovery surfaces
+// fetch on mount / refresh signal only — an open dashboard kept an empty
+// recovery list while the engine was blocked. The row feed is the
+// observation surface: the observer tracks the armed slot across row
+// refreshes and signals when a previously armed slot clears. The
+// first observation only establishes the baseline (the mount stays
+// quiet); each factory instance carries its own baseline, so scopes
+// never leak state into each other.
+type ObservedRow = ManualLimitOrderProjection & {
+    deal_id?: unknown
+    id?: unknown
+}
+
+/** Create the armed-slot observer for one dashboard row feed. */
+export function createArmedSlotObserver(): (
+    rows: readonly ObservedRow[],
+) => void {
+    let observedArmedKeys: Set<string> | null = null
+    return (rows) => {
+        const armedKeys = new Set<string>()
+        for (const row of rows) {
+            if (manualLimitArmedStateFromRow(row) !== null) {
+                armedKeys.add(String(row.deal_id ?? row.id ?? ''))
+            }
+        }
+        if (observedArmedKeys !== null) {
+            for (const key of observedArmedKeys) {
+                if (!armedKeys.has(key)) {
+                    // One signal per observed clear: the re-fetch shows
+                    // the current recovery state either way.
+                    signalManualOrderRecoveryRefresh()
+                    break
+                }
+            }
+        }
+        observedArmedKeys = armedKeys
+    }
 }
