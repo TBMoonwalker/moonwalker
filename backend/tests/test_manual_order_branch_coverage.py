@@ -1653,6 +1653,54 @@ async def test_arming_reports_the_durable_outcome_of_a_conflicting_pending_place
 
 
 @pytest.mark.asyncio
+async def test_arming_is_blocked_by_a_quarantined_manual_limit_placement(
+    env,
+) -> None:
+    """Re-review P0: the arming-failure quarantine keeps the journal guard.
+
+    A quarantined manual-limit buy (a live venue order nothing monitors)
+    must keep refusing fresh arms until repair/dismiss resolves it — the
+    pre-quarantine ACCEPTED row blocked via the pending-placement query,
+    and the quarantine transition must not silently drop that guard.
+    """
+    await model.PlacementIntent.create(
+        operation_id="op-quarantined-arm-block",
+        exchange_name="binance",
+        symbol=SYMBOL,
+        action=PlacementAction.BUY.value,
+        side="buy",
+        order_type="limit",
+        state=PlacementIntentState.QUARANTINED.value,
+        deal_id=env.deal_id,
+        reason_code="manual_limit_arming_unconfirmed",
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL, ORDERSIZE, config, price_raw=str(LIMIT_PRICE_FLOAT)
+    )
+
+    assert result.applied is False, (
+        "a quarantined manual-limit placement must not read as an applied order"
+    )
+    assert result.status is OrderMutationStatus.QUARANTINED
+    assert result.reason_code == "manual_limit_arming_unconfirmed"
+    assert result.operation_id == "op-quarantined-arm-block", (
+        "the request must be rewritten to the blocking durable operation"
+    )
+    assert env.client.submissions == [], (
+        "the fresh arm must never reach the exchange while the quarantined "
+        "placement is unresolved"
+    )
+    slot = await _manual_limit_slot()
+    assert slot.manual_limit_order_id is None
+    blocking = await model.PlacementIntent.get(operation_id="op-quarantined-arm-block")
+    assert str(blocking.state) == PlacementIntentState.QUARANTINED.value, (
+        "the quarantined placement is reported, never mutated by the retry"
+    )
+
+
+@pytest.mark.asyncio
 async def test_arming_with_an_ack_without_identity_fails_closed_as_indeterminate(
     env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
