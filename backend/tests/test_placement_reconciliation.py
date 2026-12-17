@@ -846,3 +846,64 @@ async def test_startup_lookup_miss_still_rejects_unmarked_limit_rows(
         assert summary.ready is True
     finally:
         await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_rejects_never_acked_manual_limit_rows(
+    tmp_path,
+) -> None:
+    """Re-review round-8 P1: the startup NOT_FOUND predicate requires durable
+    acknowledgment evidence.
+
+    A client-ID-only SUBMITTING row (the process died after claiming
+    submission, before the exchange call) was never acknowledged; a
+    definitive lookup miss must release it (the existing contract), not
+    quarantine it as 'acknowledged' — which would drag the whole instance
+    into recovery mode and tell the operator the exchange acknowledged an
+    order it never received.
+    """
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await model.PlacementIntent.create(
+            operation_id="manual-limit-never-acked",
+            client_order_id="mw-t23-never-acked",
+            exchange_order_id=None,
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="buy",
+            side="buy",
+            order_type="limit",
+            state="submitting",
+            deal_id="deal-3",
+            requested_quote=25.0,
+            requested_amount=0.26,
+            request_json=json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "ordersize": 25.0,
+                    "manual_order_type": "limit",
+                    "limit_price": 95.0,
+                    "_execution_scope": exchange_execution_scope(config),
+                }
+            ),
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(
+            operation_id="manual-limit-never-acked"
+        )
+        assert intent.state == PlacementIntentState.REJECTED.value, (
+            "a never-acknowledged row must release, not enter recovery mode"
+        )
+        assert intent.reason_code == "exchange_identity_not_found"
+        assert summary.ready is True
+    finally:
+        await Tortoise.close_connections()
