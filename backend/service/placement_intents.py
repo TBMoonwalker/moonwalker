@@ -179,6 +179,12 @@ _SAFE_REQUEST_KEYS = BUY_RECOVERY_CONTEXT_KEYS | frozenset(
         "symbol",
         "side",
         "ordertype",
+        # The t2 manual-order marking contract (market|limit): startup
+        # recovery replays this durable request to book a recovered fill,
+        # and the booking path resolves the ledger role from this marker;
+        # exchange lookup evidence cannot carry it. Only manual buy
+        # submissions set it; engine and accumulation requests never do.
+        "manual_order_type",
         "ordersize",
         "amount",
         "total_amount",
