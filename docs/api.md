@@ -492,17 +492,15 @@ armed manual limit order first."); a potentially-live or quarantined
 manual-limit placement refuses them with `manual_limit_unresolved`. Engine
 sells first cancel an armed manual limit through the confirmed-cancel path
 (see the notice feed below); a failed cancel aborts the sell fail-closed.
-Engine
-sells first cancel an armed manual limit through the confirmed-cancel path
-(see the notice feed below); a failed cancel aborts the sell fail-closed.
-Engine exits are not unconditionally free, though. An unconfirmed arm — a
-placement whose acknowledgement was lost before the slot write — has
-no slot to cancel through, and the placement journal guard then
-blocks engine sells for that deal until the unresolved placement is
-resolved through placement recovery (repaired or dismissed): a stop-loss
-or take-profit sell for such a deal stays held until the recovery card
-clears it. The dashboard's Sell control shows the blocked label "Sell
-blocked: cancel armed manual limit first" while the guard is active.
+Engine exits are not unconditionally free. An unconfirmed arm — a
+placement whose durable armed-slot write failed after the exchange
+accepted the order — has no slot to cancel through, and the placement
+journal guard then blocks engine sells for that deal until the
+unresolved placement is resolved through placement recovery (repaired or
+dismissed): a stop-loss or take-profit sell for such a deal stays held
+until the recovery card clears it. The dashboard's Sell control shows the
+blocked label "Sell blocked: cancel armed manual limit first" while the
+guard is active.
 
 Stop records a closed trade with reason `manual_stop` and preserves actual
 execution history, including earlier partial-sale proceeds. Realized P&L is
