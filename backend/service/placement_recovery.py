@@ -313,14 +313,17 @@ class PlacementRecoveryHandler:
         for key in BUY_RECOVERY_CONTEXT_KEYS:
             if key not in normalized and key in request:
                 normalized[key] = request[key]
-        # Re-review round-7 P1: a repaired manual-limit fill books the
-        # deal's P&L at BOOKING time, mirroring the normal manual-limit
-        # fill booking (_book_manual_limit_fill) — the arming-time
-        # snapshot in the request is stale once the market moved while
-        # the placement sat quarantined, and the next safety order's
-        # threshold derives from the booked value. Fail closed when the
-        # deal cannot be loaded or the math cannot run: the row stays
-        # quarantined for retry instead of booking a divergent threshold.
+        # Re-review round-7 P1 / round-8 P2: a repaired manual-limit fill
+        # books the deal's P&L at BOOKING time — the arming-time snapshot
+        # is stale once the market moved while the placement sat
+        # quarantined. Price it at the VERIFIED fill price from the
+        # recovery evidence (average, then limit price — the booking
+        # convention), never the stored current_price: startup
+        # reconciliation and repair-only mode run before the watcher
+        # starts, so the stored mark can predate the fill or the
+        # restart. Fail closed when the deal cannot be loaded, no
+        # verified price exists, or the math cannot run: the row stays
+        # quarantined for retry instead of booking a stale threshold.
         if str(request.get("manual_order_type") or "").strip().lower() == "limit":
             try:
                 trade_data = await self.trades.get_trades_for_orders_fresh(
@@ -328,7 +331,14 @@ class PlacementRecoveryHandler:
                 )
                 if not trade_data:
                     return False
-                normalized["so_percentage"] = Utils().calculate_actual_pnl(trade_data)
+                fill_price = _positive_finite(evidence.get("average"))
+                if fill_price is None:
+                    fill_price = _positive_finite(evidence.get("price"))
+                if fill_price is None:
+                    return False
+                normalized["so_percentage"] = Utils().calculate_actual_pnl(
+                    trade_data, fill_price
+                )
             except (KeyError, TypeError, ValueError, ZeroDivisionError):
                 return False
         return bool(
