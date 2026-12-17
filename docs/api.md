@@ -476,7 +476,8 @@ The manual-order paths emit these typed rejection reason codes:
 | `blocked_mission_pause` | The mission's automation is paused. |
 | `pair_denylisted` | The pair is on the denylist (a fresh under-lock read sees a deny landing while the buy waits). |
 | `venue_environment_mismatch` | The dry-run/exchange venue changed between request receipt and submission; the order is refused with zero exchange effects. |
-| `operation_payload_mismatch` | The operation id was already used with a different payload; a different order under one id is never a silent dedup success. |
+| `operation_payload_mismatch` | The operation id was already used with a different payload; a different order under one id is never a silent dedup success. The recorded placement is unresolved (its exchange effect may still be live), so the client keeps the id for the retry. |
+| `operation_payload_mismatch_resolved` | The same mismatch, but the recorded placement is definitively resolved (completed or rejected) and has no unresolved exchange effect; the client may release the id and submit a fresh order. |
 
 While a manual limit is armed, operator sell and stop are refused before any
 exchange effect with reason `manual_limit_armed` ("Close blocked: cancel the
@@ -514,12 +515,19 @@ Moonwalker generates a fallback identity when the header is omitted.
 Replaying an operation id with a matching payload returns its durable
 outcome; a different payload under one id is the typed
 `operation_payload_mismatch` rejection, never a silent dedup success or a
-second order.
+second order. When the recorded placement behind the id is definitively
+resolved (completed or rejected), the rejection carries
+`operation_payload_mismatch_resolved` instead, signalling the client it may
+release the id and submit a fresh order; an unresolved record keeps the
+plain `operation_payload_mismatch` code so the client retains the id.
 
 The response `operation_id` is the durable identity used to deduplicate and
 reconcile the exchange effect. An `indeterminate` or `quarantined` response is
 not success and must not trigger another placement. Surface the operation ID
-for manual reconciliation.
+for manual reconciliation. The one exception is the documented manual-limit
+arming outcome: `indeterminate` with reason code `manual_limit_arming_pending`
+is a confirmed placement (the order was armed and is monitored) and is not a
+reconciliation trigger — see the manual-order contract above.
 
 ```http
 POST /orders/sell/btc-usdt HTTP/1.1

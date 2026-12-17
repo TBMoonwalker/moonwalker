@@ -53,6 +53,7 @@ from service.manual_orders import (
     MANUAL_ORDER_TYPE_MARKET,
     assemble_manual_buy_receipt,
     manual_buy_admission_blocked,
+    recorded_placement_is_resolved,
     replay_matches_recorded_order_type,
     retry_request_matches_intent,
 )
@@ -2148,15 +2149,29 @@ class DcaOrderLifecycle:
                     # crosses order types: a different payload (including a
                     # market request over a recorded manual limit placement)
                     # under the same id must not read as a silent dedup
-                    # success either.
+                    # success either. A definitively resolved record reports
+                    # the release-eligible variant so the client may retry
+                    # with a fresh id; an unresolved record keeps the
+                    # retention code (re-review P1: retaining a resolved
+                    # record's id locks the dialog out for the session).
+                    resolved = recorded_placement_is_resolved(existing)
                     return OrderMutationResult(
                         operation_id=str(operation_id),
                         symbol=symbol,
                         action="manual_buy",
                         status=OrderMutationStatus.REJECTED,
-                        reason_code="operation_payload_mismatch",
+                        reason_code=(
+                            "operation_payload_mismatch_resolved"
+                            if resolved
+                            else "operation_payload_mismatch"
+                        ),
                         user_message=(
                             "This operation id was already used with a "
+                            "different order that has since resolved; no "
+                            "duplicate order was sent. You may submit a new "
+                            "order."
+                            if resolved
+                            else "This operation id was already used with a "
                             "different order; no duplicate order was sent."
                         ),
                         exchange_order_id=str(existing.exchange_order_id or "") or None,
@@ -2387,14 +2402,27 @@ class DcaOrderLifecycle:
                         applied=False,
                         preexisting_operation=True,
                     )
+                # Same resolved/unresolved mismatch split as the market
+                # entry: a definitively resolved record releases the
+                # client's retry id; an unresolved record keeps it.
+                resolved = recorded_placement_is_resolved(existing)
                 return OrderMutationResult(
                     operation_id=operation_id,
                     symbol=normalized_symbol,
                     action=MANUAL_LIMIT_ACTION,
                     status=OrderMutationStatus.REJECTED,
-                    reason_code="operation_payload_mismatch",
+                    reason_code=(
+                        "operation_payload_mismatch_resolved"
+                        if resolved
+                        else "operation_payload_mismatch"
+                    ),
                     user_message=(
                         "This operation id was already used with a "
+                        "different order that has since resolved; no "
+                        "duplicate order was sent. You may submit a new "
+                        "order."
+                        if resolved
+                        else "This operation id was already used with a "
                         "different order; no duplicate order was sent."
                     ),
                     exchange_order_id=(str(existing.exchange_order_id or "") or None),

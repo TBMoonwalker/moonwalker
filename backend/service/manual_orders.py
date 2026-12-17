@@ -17,7 +17,10 @@ import helper
 from service.config import Config, parse_denylist_tokens, to_base_token
 from service.filter import Filter
 from service.order_requests import normalize_order_symbol
-from service.placement_intents import deserialize_placement_payload
+from service.placement_intents import (
+    PlacementIntentState,
+    deserialize_placement_payload,
+)
 
 logging = helper.LoggerFactory.get_logger("logs/orders.log", "orders")
 
@@ -169,6 +172,40 @@ def replay_matches_recorded_order_type(
     if recorded_type not in (MANUAL_ORDER_TYPE_MARKET, MANUAL_ORDER_TYPE_LIMIT):
         return True
     return recorded_type == requested_type
+
+
+# The mismatch code splits by the recorded placement's resolution. Only a
+# definitively resolved record releases the client's retry id: COMPLETED
+# (the order filled/closed) and REJECTED (the exchange refused it) leave no
+# unresolved exchange effect. QUARANTINED/RESTORED_QUARANTINED are terminal
+# in the state machine but the placement is NOT resolved — their exchange
+# order's fate is unknown — so they must never release the id. This set is
+# deliberately NOT TERMINAL_PLACEMENT_STATES.
+_RESOLVED_MISMATCH_STATES = frozenset(
+    {
+        PlacementIntentState.COMPLETED.value,
+        PlacementIntentState.REJECTED.value,
+    }
+)
+
+
+def recorded_placement_is_resolved(intent: Any) -> bool:
+    """Return whether a recorded placement is definitively resolved.
+
+    A payload mismatch under a retained operation id may release the client's
+    retry id only when the recorded placement is definitively resolved (the
+    exchange order completed or was rejected), so a fresh order can proceed.
+    An unresolved record (accepted, quarantined, reconciling, ...) keeps the
+    retention mismatch code: its exchange effect is still unknown and a fresh
+    order could race it.
+
+    Args:
+        intent: The durable placement intent recorded for the operation id.
+
+    Returns:
+        True when the recorded placement is definitively resolved.
+    """
+    return str(getattr(intent, "state", "") or "") in _RESOLVED_MISMATCH_STATES
 
 
 def _evidence_executed_cost(
