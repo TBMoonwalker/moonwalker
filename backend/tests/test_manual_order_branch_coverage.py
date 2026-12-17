@@ -29,7 +29,8 @@ operator's request shape is unusual:
   rejection, and the operation-id replay/mismatch edges (different size,
   record without a limit price, unparseable recorded price, and the
   cross-type market/limit replays — one operation id never crosses order
-  types);
+  types); a failed armed-slot write fails closed with the unconfirmed arm
+  code (the confirmed-arm result is reserved for a verified durable write);
 * TP-cancel-at-arm edges: an already-confirmed journaled cancel, an
   in-progress cancel, an unreadable cancel evidence read, and a TP limit
   that filled before the cancel;
@@ -62,6 +63,7 @@ import pytest
 import pytest_asyncio
 import service.config as config_module
 import service.order_persistence as order_persistence_module
+import service.trades as trades_module
 from service.capital_budget import CapitalBudgetService
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
@@ -76,7 +78,7 @@ from service.placement_intents import (
 )
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
-from tortoise.exceptions import IntegrityError
+from tortoise.exceptions import IntegrityError, OperationalError
 
 SYMBOL = "BTC/USDC"
 LIMIT_PRICE_FLOAT = 95.0
@@ -1954,6 +1956,56 @@ async def test_a_limit_retry_over_a_recorded_manual_market_is_a_mismatch(
     assert result.status is OrderMutationStatus.REJECTED
     assert result.reason_code == "operation_payload_mismatch"
     assert env.client.submissions == [], "a cross-type retry must never place an order"
+
+
+@pytest.mark.asyncio
+async def test_arming_reports_unconfirmed_when_the_slot_write_fails(
+    env,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed armed-slot write must never read as a confirmed arm.
+
+    The order is already on the exchange and the journal row tracks it, but
+    without the slot nothing monitors it per-tick and the cancel endpoint
+    reports not-armed. The confirmed-arm result is reserved for a verified
+    durable slot write; the failure fails closed with the unconfirmed code
+    (the client's conservative awaiting treatment, never the armed success).
+    """
+
+    async def _failing_slot_write(*_args: Any, **_kwargs: Any) -> int:
+        raise OperationalError("simulated armed-slot write failure")
+
+    monkeypatch.setattr(
+        trades_module, "run_sqlite_write_with_retry", _failing_slot_write
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL, ORDERSIZE, config, price_raw=str(LIMIT_PRICE_FLOAT)
+    )
+
+    assert result.status is OrderMutationStatus.INDETERMINATE
+    assert result.reason_code != "manual_limit_arming_pending"
+    assert result.reason_code == "manual_limit_arming_unconfirmed"
+    assert result.exchange_order_id == ARMED_ORDER_ID
+    assert len(env.client.submissions) == 1, (
+        "the order was placed on the exchange before the slot write failed"
+    )
+    slot = await _manual_limit_slot()
+    assert slot.manual_limit_order_id is None, (
+        "a failed slot write must leave the armed slot unset"
+    )
+    intent = await model.PlacementIntent.get_or_none(
+        operation_id=str(result.operation_id or "")
+    )
+    assert intent is not None
+    assert intent.state == PlacementIntentState.ACCEPTED.value
+    assert intent.exchange_order_id == ARMED_ORDER_ID
+
+
+# ---------------------------------------------------------------------------
+# TP-cancel-at-arm edges.
+# ---------------------------------------------------------------------------
 
 
 async def _stage_tp_limit_slot(env: _ManualOrderEnv, *, tp_order_id: str) -> None:
