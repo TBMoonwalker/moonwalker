@@ -48,8 +48,9 @@ are the audit trail.
 | Role | Meaning |
 | --- | --- |
 | `base_order` | The deal's initial purchase. |
-| `safety_order` | A dynamic-DCA safety order (SO). |
-| `manual_buy` | An operator's ledger-only buy-add. |
+| `safety_order` | A dynamic-DCA safety order (SO). Strategy-driven buys only: real manual market/limit buys carry the `manual_order_type` marking and resolve to `manual_order` instead. |
+| `manual_order` | A real operator manual buy. The execution history renders it as **Manual buy (market)** or **Manual buy (limit)** from the row's order type — the "Manual buy (market/limit)" suffix notation that distinguishes it from the ledger record and from strategy safety orders. |
+| `manual_buy` | An operator's ledger-only Record buy add (the "Record buy" action); rendered **Recorded buy**. |
 | `partial_sell` | A partial sell that leaves inventory open. |
 | `final_sell` | The terminal sell leg that closes the deal. |
 

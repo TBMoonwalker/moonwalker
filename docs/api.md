@@ -411,9 +411,11 @@ All mutating order endpoints use `POST`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/orders/sell/{symbol}` | Trigger a manual sell for a symbol. |
-| `POST` | `/orders/buy/{symbol}/{ordersize}` | Trigger a manual buy / additional safety order. |
+| `POST` | `/orders/buy/{symbol}/{ordersize}` | Trigger a manual buy (market or limit) / additional safety order. |
 | `POST` | `/orders/stop/{symbol}` | Close a DCA trade's ledger at its latest tracked market price, without selling coins. |
-| `POST` | `/orders/buy/manual` | Append a manual buy row without placing an exchange order. |
+| `POST` | `/orders/buy/manual` | Append a ledger-only Record buy row without placing an exchange order. |
+| `POST` | `/orders/cancel-manual-limit/{symbol}` | Cancel the deal's armed manual limit buy (the dashboard's "Cancel remainder" action). |
+| `GET` | `/orders/manual-order-notices/{symbol}` | Return the journal-derived manual-order notices for one symbol (the operator banner feed). |
 | `GET` | `/orders/placement-recovery` | List quarantined placement intents that keep the startup gate closed. |
 | `POST` | `/orders/placement-recovery/{operation_id}/repair` | Look one quarantined intent up on the exchange and apply its confirmed terminal state. |
 | `POST` | `/orders/placement-recovery/{operation_id}/dismiss` | Record an explicit operator dismissal of one quarantined intent. |
@@ -444,6 +446,35 @@ The sell, buy, and stop endpoints retain their legacy `result` field and also
 return a typed `mutation` object. Its `status` is one of `applied`,
 `deduplicated`, `rejected`, `stale`, `indeterminate`, or `quarantined`.
 
+The manual buy endpoint selects the order type with the optional `type`
+parameter — a query parameter (`?type=market` / `?type=limit`) or a JSON body
+field of the same name. An absent `type` keeps the historical market
+behavior; `type=market` places the market buy. `type=limit` arms a resting
+manual limit buy at the given limit price, which must be sent as `price`
+(query parameter or body field) and conform to exchange precision; a missing
+or invalid price is a typed rejection (`limit_price_required`,
+`limit_price_invalid`) with zero exchange effects. An unsupported `type`
+returns HTTP 400. Exactly one manual limit may be armed per deal.
+
+The manual-order paths emit these typed rejection reason codes:
+
+| Code | Meaning |
+| --- | --- |
+| `manual_limit_armed` | A manual limit is already armed for the deal: a second limit buy is refused, and operator sell/stop are refused until the armed limit is cancelled. |
+| `blocked_global_pause` | The instance-wide trading pause blocks new exposure. |
+| `blocked_mission_pause` | The mission's automation is paused. |
+| `pair_denylisted` | The pair is on the denylist (a fresh under-lock read sees a deny landing while the buy waits). |
+| `venue_environment_mismatch` | The dry-run/exchange venue changed between request receipt and submission; the order is refused with zero exchange effects. |
+| `operation_payload_mismatch` | The operation id was already used with a different payload; a different order under one id is never a silent dedup success. |
+
+While a manual limit is armed, operator sell and stop are refused before any
+exchange effect with reason `manual_limit_armed` ("Close blocked: cancel the
+armed manual limit order first."); a potentially-live or quarantined
+manual-limit placement refuses them with `manual_limit_unresolved`. Engine
+sells carry no such block — the engine cancels the armed limit first (see the
+notice feed below). The dashboard's Sell control shows the blocked label
+"Sell blocked: cancel armed manual limit first" while the guard is active.
+
 Stop records a closed trade with reason `manual_stop` and preserves actual
 execution history, including earlier partial-sale proceeds. Realized P&L is
 unavailable because the existing partial-sale ledger does not establish complete
@@ -469,6 +500,10 @@ For confirmed buy and sell requests, clients should send an
 characters `._:-`. Reuse the exact same value only when retrying the same
 confirmed action; using a new value creates a new exchange-placement identity.
 Moonwalker generates a fallback identity when the header is omitted.
+Replaying an operation id with a matching payload returns its durable
+outcome; a different payload under one id is the typed
+`operation_payload_mismatch` rejection, never a silent dedup success or a
+second order.
 
 The response `operation_id` is the durable identity used to deduplicate and
 reconcile the exchange effect. An `indeterminate` or `quarantined` response is
@@ -497,7 +532,30 @@ X-Moonwalker-Operation-Id: manual-sell-btc-20260802-01
 }
 ```
 
-Manual buy payload:
+`POST /orders/cancel-manual-limit/{symbol}` cancels the deal's armed manual
+limit buy — the dashboard's explicit "Cancel remainder" control. It returns
+the same `result`/`mutation` envelope (`result` is `cancel` when the cancel
+applied). A confirmed cancel clears the deal's armed slot and releases the
+reserved quote; an uncertain outcome stays `indeterminate` or `quarantined`
+(fail-closed). With no manual limit armed the cancel is refused with reason
+`manual_limit_not_armed`. The optional `X-Moonwalker-Operation-Id` header
+deduplicates replays of the same cancel: a matching retry replays its durable
+outcome, and a different payload under one id is the typed
+`operation_payload_mismatch` rejection.
+
+`GET /orders/manual-order-notices/{symbol}` returns the journal-derived
+operator notices for one symbol, newest first, as `{"notices": [...]}`. Each
+record carries `id`, `symbol`, `kind`, `engine_sell_context`, `condition`,
+`unblock_label`, `exchange_order_id`, and `created_at`. `kind` is
+`engine_cancel` when an engine-driven sell (take-profit, stop-loss, or
+autopilot timeout) cancelled the armed manual limit — `engine_sell_context`
+then names the `TP`, `SL`, or `autopilot` sell context — or `failure` for a
+fail-closed manual-limit placement or cancel, whose `condition` and
+`unblock_label` name the problem and the action that clears it. These records
+are not surfaced by the placement-recovery listing.
+
+Record-buy payload (`POST /orders/buy/manual`, the dashboard's "Record buy"
+action; ledger only, no exchange order):
 
 ```json
 {
