@@ -425,6 +425,48 @@ describe('placement recovery card', () => {
     ).toBe(before + 1)
   })
 
+  it('reflects the resolved state in the heading and lead after the last placement resolves', async () => {
+    // Re-review round-7 P3: after the last placement is resolved the card
+    // keeps the resolved rows visible (the local result display stays
+    // undisturbed until the next refresh), but the heading and lead must
+    // stop calling for quarantine action. Runtime mode only — startup
+    // mode keeps its restart guidance.
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      recovery_mode: null,
+      intents: [intent()],
+    })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
+    const wrapper = render()
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+
+    expect(
+      wrapper.text(),
+      'the resolved state must not carry the quarantine warning heading',
+    ).not.toContain('Quarantined placement')
+    expect(wrapper.text()).toContain('All resolved')
+    expect(wrapper.text()).toContain('guards are lifted')
+    expect(
+      wrapper.text(),
+      'the resolved rows and their action results stay visible',
+    ).toContain('Limit sell 0.6 BTC @ 0.2 USDC')
+    expect(wrapper.text()).toContain('Resolved.')
+  })
+
+  it('keeps the quarantine heading and lead while an intent stays unresolved', async () => {
+    // Guard pin, green from RED: openCount > 0 keeps the existing copy.
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      recovery_mode: null,
+      intents: [intent()],
+    })
+    const wrapper = render()
+    await settle()
+
+    expect(wrapper.text()).toContain('Quarantined placement')
+    expect(wrapper.text()).toContain('awaiting operator resolution')
+  })
+
   it('does not signal a notice refresh after an inconclusive repair', async () => {
     api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'unchanged', state: 'quarantined', message: 'The exchange lookup is inconclusive.' })
