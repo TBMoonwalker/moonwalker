@@ -33,7 +33,9 @@ operator's request shape is unusual:
   resolved (COMPLETED/REJECTED) reports the release-eligible resolved
   code, unresolved (ACCEPTED/QUARANTINED) keeps the retention code;
   a failed armed-slot write fails closed with the unconfirmed arm
-  code (the confirmed-arm result is reserved for a verified durable write);
+  code (the confirmed-arm result is reserved for a verified durable
+  write) and quarantines the placement for the repair/notice recovery
+  machinery, logging the incident exactly once with its traceback;
 * TP-cancel-at-arm edges: an already-confirmed journaled cancel, an
   in-progress cancel, an unreadable cancel evidence read, and a TP limit
   that filled before the cancel;
@@ -53,6 +55,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -78,6 +81,7 @@ from service.placement_intents import (
     PlacementIntentState,
     build_derived_operation_id,
     is_terminal_placement_state,
+    list_manual_order_notices,
 )
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
@@ -2019,6 +2023,11 @@ async def test_a_market_retry_over_a_quarantined_manual_limit_retains_the_mismat
     )
 
 
+async def _failing_slot_write(*_args: Any, **_kwargs: Any) -> int:
+    """Simulate the armed-slot ORM write failing for the manual-limit arm."""
+    raise OperationalError("simulated armed-slot write failure")
+
+
 @pytest.mark.asyncio
 async def test_arming_reports_unconfirmed_when_the_slot_write_fails(
     env,
@@ -2030,11 +2039,10 @@ async def test_arming_reports_unconfirmed_when_the_slot_write_fails(
     without the slot nothing monitors it per-tick and the cancel endpoint
     reports not-armed. The confirmed-arm result is reserved for a verified
     durable slot write; the failure fails closed with the unconfirmed code
-    (the client's conservative awaiting treatment, never the armed success).
+    (the client's conservative awaiting treatment, never the armed success)
+    and quarantines the placement so the existing repair/notice recovery
+    machinery owns the live-but-unmonitored order (re-review P1).
     """
-
-    async def _failing_slot_write(*_args: Any, **_kwargs: Any) -> int:
-        raise OperationalError("simulated armed-slot write failure")
 
     monkeypatch.setattr(
         trades_module, "run_sqlite_write_with_retry", _failing_slot_write
@@ -2060,8 +2068,75 @@ async def test_arming_reports_unconfirmed_when_the_slot_write_fails(
         operation_id=str(result.operation_id or "")
     )
     assert intent is not None
-    assert intent.state == PlacementIntentState.ACCEPTED.value
+    # Re-review P1: the row quarantines instead of stranding as ACCEPTED —
+    # the repair endpoint accepts only quarantined intents, and the
+    # quarantined row keeps the startup gate action-required until an
+    # operator resolves it.
+    assert intent.state == PlacementIntentState.QUARANTINED.value
+    assert intent.reason_code == "manual_limit_arming_unconfirmed"
     assert intent.exchange_order_id == ARMED_ORDER_ID
+    assert intent.completed_at is not None
+    action_required = await env.lifecycle.placement_intents.list_action_required()
+    assert str(result.operation_id) in [
+        str(row.operation_id) for row in action_required
+    ], "the quarantined row must keep the startup gate action-required"
+    notices = await list_manual_order_notices(SYMBOL)
+    assert len(notices) == 1
+    assert notices[0]["kind"] == "failure"
+    assert notices[0]["condition"] == (
+        "The manual limit order was placed on the exchange, but its armed "
+        "monitor could not be persisted."
+    )
+
+
+@pytest.mark.asyncio
+async def test_slot_write_failure_logs_one_error_with_the_incident(
+    env,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One parameterized error carries the symbol, order id, and traceback.
+
+    Re-review P3: the failure used to emit two error entries — the setter's
+    cause log without a traceback plus the lifecycle handler's duplicate.
+    The setter logs the incident once (symbol + exchange order id + the ORM
+    exception traceback); the lifecycle handler stays silent.
+
+    The service loggers are non-propagating; pytest's caplog handler is
+    attached to them directly, so propagate must stay untouched (patching
+    it would double-capture every record: once via the direct handler and
+    once via root propagation).
+    """
+
+    caplog.set_level(logging.ERROR, logger="trades")
+    caplog.set_level(logging.ERROR, logger="dca")
+    monkeypatch.setattr(
+        trades_module, "run_sqlite_write_with_retry", _failing_slot_write
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL, ORDERSIZE, config, price_raw=str(LIMIT_PRICE_FLOAT)
+    )
+
+    assert result.reason_code == "manual_limit_arming_unconfirmed"
+    errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    incident = [
+        record
+        for record in errors
+        if ARMED_ORDER_ID in record.getMessage() and SYMBOL in record.getMessage()
+    ]
+    assert len(incident) == 1, (
+        "exactly one error entry may carry the slot-write incident"
+    )
+    assert incident[0].name == "trades", "the setter owns the single incident log"
+    assert incident[0].exc_info is not None, (
+        "the incident error must carry the ORM exception traceback"
+    )
+    assert not any(
+        record.name == "dca" and "could not be persisted" in record.getMessage()
+        for record in errors
+    ), "the lifecycle handler must not emit a second error entry"
 
 
 # ---------------------------------------------------------------------------

@@ -147,6 +147,9 @@ def test_api_md_documents_the_extended_manual_order_endpoint_contract() -> None:
         # confirmed-arm code is reserved for a verified durable slot write.
         ("manual_limit_arming_pending", False),
         ("manual_limit_arming_unconfirmed", False),
+        # Re-review P1: the unconfirmed outcome's quarantine routing into
+        # the placement-recovery machinery must be documented.
+        ("quarantined for placement recovery", False),
         # Cancel endpoint and notice feed (shipped routes and response keys).
         ("/orders/cancel-manual-limit/{symbol}", False),
         ("/orders/manual-order-notices/{symbol}", False),
