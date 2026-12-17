@@ -1367,3 +1367,81 @@ describe('recovered operation ids are never reused', () => {
         ).not.toBe(operationIds[0])
     })
 })
+
+// Re-review round-6 P2 contract: the backend conflict guard rewrites a
+// blocked submission's response to the BLOCKING placement's operation id
+// (backend regression:
+// test_arming_is_blocked_by_a_quarantined_manual_limit_placement). The
+// receipt store merges per operation id with recency precedence, so
+// publishing the attempted order's details under that foreign id would
+// overwrite the original order's receipt record. The handler must refresh
+// the recovery surfaces instead — the blocking placement is theirs to
+// resolve.
+describe('a blocked buy never overwrites the blocking order receipt', () => {
+    it('refreshes recovery without publishing under a foreign operation id', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        const blockingOperationId = 'op-quarantined-arm-block'
+        // The original quarantined limit's awaiting receipt — the record a
+        // fresh blocked attempt must never replace. Date.now() keeps it
+        // within the store's recency-merge window (a fresh publish at the
+        // same-or-later stamp overwrites; the guard must prevent that).
+        manualOrderReceiptStore().publish({
+            operationId: blockingOperationId,
+            symbol: 'BTC/USDC',
+            dealId: 'deal-1',
+            orderType: 'limit',
+            state: 'awaiting',
+            quote: 'USDC',
+            base: 'BTC',
+            requestedSpend: 25,
+            executedCost: null,
+            filledQuantity: null,
+            averagePrice: null,
+            fee: null,
+            exchangeOrderId: null,
+            limitPrice: 95,
+            filledSoFar: null,
+            requestedAmount: 0.26,
+            reservedQuote: null,
+            updatedAt: Date.now(),
+        })
+        fetchJsonMock.mockResolvedValueOnce({
+            result: '',
+            mutation: {
+                operation_id: blockingOperationId,
+                symbol: 'BTC/USDC',
+                action: 'manual_buy',
+                status: 'quarantined',
+                reason_code: 'manual_limit_arming_unconfirmed',
+                user_message:
+                    'The manual limit order was placed on the exchange, but Moonwalker could not arm its monitor. Reconcile the order before placing anything new.',
+                exchange_order_id: null,
+                client_order_id: null,
+                persisted_execution_id: null,
+            },
+        })
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+
+        // A fresh MARKET buy on the deal — blocked by the quarantined limit,
+        // the response rewritten to the blocking placement's operation id.
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const published = manualOrderReceiptStore()
+            .list()
+            .find((receipt) => receipt.operationId === blockingOperationId)
+        expect(
+            published?.orderType,
+            'the original order receipt must keep its own details — the blocked attempt must never overwrite it',
+        ).toBe('limit')
+        expect(published?.limitPrice).toBe(95)
+        expect(
+            token.value,
+            'a foreign operation id must signal the recovery surfaces',
+        ).toBeGreaterThan(before)
+    })
+})

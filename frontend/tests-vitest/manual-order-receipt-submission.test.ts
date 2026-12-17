@@ -242,8 +242,17 @@ describe('manual buy submission writes the receipt record', () => {
     it('maps the evidence receipt onto the record when the buy is submitted and fills', async () => {
         const row = trade()
         const { actions } = setupActions(row)
-        fetchJsonMock.mockResolvedValueOnce(
-            appliedMutationWithReceipt('op-submit-filled'),
+        // T17 contract refinement (re-review round-6 P2): the receipt binds
+        // to the operation id the submission carries and the backend echoes
+        // it. The fixture echoes the request header instead of hard-coding
+        // an unrelated id — a FOREIGN returned id is the conflict guard's
+        // rewrite to the blocking placement, which never publishes the
+        // attempted order's details (pinned in manual-buy-dialog.test.ts).
+        fetchJsonMock.mockImplementationOnce(
+            async (_url: string, init: Record<string, any>) =>
+                appliedMutationWithReceipt(
+                    init.headers[MOONWALKER_OPERATION_HEADER],
+                ),
         )
 
         actions.handleManualOrderBuy(row)
@@ -252,7 +261,12 @@ describe('manual buy submission writes the receipt record', () => {
             await (latestDialog().onPositiveClick as () => Promise<unknown>)(),
         ).not.toBe(false)
 
-        const published = receiptFor('op-submit-filled')
+        const submitted = fetchJsonMock.mock.calls.find(
+            ([, init]) => init?.method === 'POST',
+        )
+        const published = receiptFor(
+            submitted![1].headers[MOONWALKER_OPERATION_HEADER],
+        )
         expect(
             published,
             'a submitted manual buy with fill evidence must persist a receipt',
@@ -275,21 +289,32 @@ describe('manual buy submission writes the receipt record', () => {
     it('persists an awaiting receipt bound to the operation id when the outcome is unknown', async () => {
         const row = trade()
         const { actions } = setupActions(row)
-        fetchJsonMock.mockResolvedValueOnce(
-            indeterminateMutation('op-submit-unknown'),
+        // T17 contract refinement (re-review round-6 P2): echo the
+        // submission's operation id, as the backend does for a non-rewritten
+        // response.
+        fetchJsonMock.mockImplementationOnce(
+            async (_url: string, init: Record<string, any>) =>
+                indeterminateMutation(
+                    init.headers[MOONWALKER_OPERATION_HEADER],
+                ),
         )
 
         actions.handleManualOrderBuy(row)
         setSpend(500)
         await (latestDialog().onPositiveClick as () => Promise<unknown>)()
 
-        const published = receiptFor('op-submit-unknown')
+        const submitted = fetchJsonMock.mock.calls.find(
+            ([, init]) => init?.method === 'POST',
+        )
+        const submittedOperationId =
+            submitted![1].headers[MOONWALKER_OPERATION_HEADER]
+        const published = receiptFor(submittedOperationId)
         expect(
             published,
             'an unknown exchange outcome must persist an awaiting receipt',
         ).toBeTruthy()
         expect(published?.state).toBe('awaiting')
-        expect(published?.operationId).toBe('op-submit-unknown')
+        expect(published?.operationId).toBe(submittedOperationId)
         expect(published?.symbol).toBe('BTC/USDC')
         expect(published?.orderType).toBe('market')
         // No evidence arrived: no fill figure may be claimed.
