@@ -9,6 +9,13 @@
       <h2>Placement recovery</h2>
       <n-tag v-if="loadError" type="error" :bordered="false">Status unknown</n-tag>
       <n-tag v-else-if="placementRecoveryActive" type="warning" :bordered="false">Startup gate closed</n-tag>
+      <!-- Re-review round-7 P3: once every listed placement is resolved the
+      card keeps the resolved rows visible, but the heading must stop calling
+      for quarantine action (semantic success tag per DESIGN.md). -->
+      <!-- Re-review round-7 P3: once every listed placement is resolved the
+card keeps the resolved rows visible, but the heading must stop calling
+for quarantine action (semantic success tag per DESIGN.md). -->
+      <n-tag v-else-if="allResolved" type="success" :bordered="false">All resolved</n-tag>
       <n-tag v-else type="warning" :bordered="false">Quarantined placement</n-tag>
     </div>
     <p v-if="loadError" class="placement-recovery-lead">
@@ -25,6 +32,12 @@
     </p>
     <p v-else-if="intents.length === 0" class="placement-recovery-lead">
       No quarantined placements remain.<template v-if="placementRecoveryActive"> Restart Moonwalker to resume startup.</template>
+    </p>
+    <!-- Re-review round-7 P3: the resolved state replaces the '0 awaiting'
+    lead; runtime mode only — startup mode keeps its restart guidance. -->
+    <p v-else-if="allResolved" class="placement-recovery-lead">
+      All quarantined placements are resolved — their guards are lifted. Resolved
+      rows stay visible until the next refresh.
     </p>
     <p v-else class="placement-recovery-lead">
       <template v-if="placementRecoveryActive">
@@ -180,6 +193,17 @@ const openCount = computed(() => intents.value.filter(
     return !result || result.status === 'unchanged'
   },
 ).length)
+// Re-review round-7 P3: once every listed placement is resolved the card
+// keeps the resolved rows visible (the local action-result display stays
+// undisturbed until the next refresh), but the heading and lead must stop
+// calling for quarantine action. Runtime mode only — startup mode keeps
+// its restart guidance.
+const allResolved = computed(
+  () =>
+    !placementRecoveryActive.value &&
+    intents.value.length > 0 &&
+    openCount.value === 0,
+)
 
 const idleState: PlacementRecoveryActionState = { pending: false, error: '', last: null }
 
