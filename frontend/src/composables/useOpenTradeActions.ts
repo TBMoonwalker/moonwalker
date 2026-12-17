@@ -959,6 +959,27 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         return true
                     }
                     const mutation = result.mutation
+                    // Confirmed manual-limit arm: the placement outcome is
+                    // known (the exchange returned the order id and the
+                    // deal's armed slot is set); the fill is what remains
+                    // pending. The backend reports it as indeterminate (the
+                    // journal row stays non-terminal until fill/cancel), so
+                    // special-case it: release the registry key (the armed
+                    // single-slot guard, not the operation id, prevents
+                    // duplicate arms) so the next manual buy on this deal
+                    // mints a fresh operation id instead of replaying the
+                    // arm's placement. No receipt is published — the armed
+                    // indicator is the monitoring surface.
+                    if (
+                        mutation?.status === 'indeterminate' &&
+                        mutation.reason_code === 'manual_limit_arming_pending'
+                    ) {
+                        operationRegistry.release(operationKey)
+                        options.message.success(
+                            `Armed a ${orderAmount} ${quote} manual limit buy for ${data.symbol}. Moonwalker monitors it until it fills or you cancel.`,
+                        )
+                        return true
+                    }
                     if (mutation?.status === 'rejected') {
                         // Typed rejections render as inline blocking lines;
                         // the dialog stays open.
