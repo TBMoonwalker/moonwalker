@@ -2806,10 +2806,15 @@ class DcaOrderLifecycle:
                     # the typed result. The row stays ACCEPTED — still
                     # blocking competing placements — and the failure is
                     # logged; the unconfirmed result still fails closed.
+                    # Round-4 P3: the log names the JOURNAL placement by
+                    # its operation id (plus the exchange order id and
+                    # symbol) so operators can correlate both identities.
                     quarantine_failed = True
                     logging.error(
-                        "Could not quarantine placement %s for %s after the "
-                        "armed-slot write failed; the row stays blocking.",
+                        "Could not quarantine journal placement %s (exchange "
+                        "order %s, %s) after the armed-slot write failed; the "
+                        "row stays blocking.",
+                        placement.operation_id,
                         order_id,
                         symbol,
                         exc_info=True,

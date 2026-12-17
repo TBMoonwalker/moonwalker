@@ -466,8 +466,12 @@ the same status is reported with reason code `manual_limit_arming_unconfirmed`:
 the order was placed on the exchange but is NOT monitored, and the placement
 is quarantined for placement recovery — the dashboard's failure notice and
 the placement-recovery repair/dismiss endpoints own it, and startup stays
-fail-closed until the row is resolved. Clients must treat that code as an
-unknown outcome (reconciliation required, do not resend) until the order is
+fail-closed until the row is resolved. When the quarantine write itself
+fails, the row stays non-terminal instead: it keeps blocking competing
+placements for the symbol but remains outside the repair list until startup
+reconciliation resolves it — the recovery listing can be empty even while
+this outcome was reported. Clients must treat that code as an unknown
+outcome (reconciliation required, do not resend) until the order is
 reconciled.
 
 The manual-order paths emit these typed rejection reason codes:
