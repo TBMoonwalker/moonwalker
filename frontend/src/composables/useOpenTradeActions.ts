@@ -918,6 +918,23 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                     deviationAcknowledged.value = false
                     return false
                 }
+                // Re-review round-9 P1: retire a recovered id BEFORE the
+                // freshness check. Round-6 P1: the retained id belongs to
+                // an order placement recovery terminally resolved —
+                // reusing it would silently dedup against the recovered
+                // order. A retry under a fresh id is a genuinely NEW order
+                // and must pass the full freshness gate — a changed
+                // position (a repair confirmed a fill) or a replacement
+                // deal blocks instead of submitting under the dialog-open
+                // confirmation. The retained-key skip stays for uncertain
+                // retries.
+                const retainedOperationId = operationRegistry.get(operationKey)
+                if (
+                    retainedOperationId &&
+                    isManualOrderOperationRecovered(retainedOperationId)
+                ) {
+                    operationRegistry.release(operationKey)
+                }
                 if (!checkManualOrderFresh()) return false
                 const evaluation = currentEvaluation()
                 if (!evaluation.valid) return false
@@ -930,22 +947,10 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                 // The registry persists the operation id: an uncertain
                 // outcome retries under the same id instead of minting a
                 // parallel order.
-                let operationId = operationRegistry.acquire(
+                const operationId = operationRegistry.acquire(
                     operationKey,
                     'manual_buy',
                 )
-                if (isManualOrderOperationRecovered(operationId)) {
-                    // Re-review round-6 P1: the retained id belongs to an
-                    // order placement recovery terminally resolved; reusing
-                    // it would silently dedup against the recovered order
-                    // and report a false placement success. Mint a fresh
-                    // identity for a genuinely new order.
-                    operationRegistry.release(operationKey)
-                    operationId = operationRegistry.acquire(
-                        operationKey,
-                        'manual_buy',
-                    )
-                }
                 const body: Record<string, unknown> =
                     orderType.value === 'limit'
                         ? { type: 'limit', price: limitPrice.value }
