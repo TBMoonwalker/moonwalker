@@ -982,8 +982,16 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                     }
                     if (mutation?.status === 'rejected') {
                         // Typed rejections render as inline blocking lines;
-                        // the dialog stays open.
-                        if (!requiresReconciliation) {
+                        // the dialog stays open. A payload-mismatch rejection
+                        // keeps the registry key: the recorded intent behind
+                        // the id may still be unresolved, and releasing it
+                        // would let a fresh order race the original attempt.
+                        // Every other rejection is a pre-journal refusal and
+                        // releases the key.
+                        if (
+                            !requiresReconciliation &&
+                            mutation.reason_code !== 'operation_payload_mismatch'
+                        ) {
                             operationRegistry.release(operationKey)
                         }
                         rejection.value = describeManualOrderRejection(mutation)
