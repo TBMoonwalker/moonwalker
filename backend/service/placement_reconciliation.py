@@ -296,6 +296,35 @@ class PlacementReconciler:
             )
             return PlacementIntentState.ACCEPTED.value
         if lookup.status == ExchangeOrderLookupStatus.NOT_FOUND:
+            # Re-review round-7 P0: an acknowledged manual limit is never
+            # released by a lookup miss. The double-write-failure arming
+            # path leaves the row ACCEPTED carrying the exchange order id
+            # (the order may still be live); the runtime reconciler already
+            # keeps accepted buys blocking on unresolved lookups — this
+            # extends the rule to startup, scoped to the t2 manual-limit
+            # marking (round-4 P1 scoping: automated price-capped safety
+            # buys keep the pinned release contract). Quarantine under the
+            # recovery reason so the T15 repair guard, the notice, the card,
+            # and the startup gate own it until an operator resolves it.
+            recorded_request = deserialize_placement_payload(intent.request_json)
+            if (
+                str(intent.action) == PlacementAction.BUY.value
+                and str(intent.side) == "buy"
+                and str(intent.order_type) == "limit"
+                and str(recorded_request.get("manual_order_type") or "").strip().lower()
+                == "limit"
+            ):
+                await self._quarantine(
+                    operation_id,
+                    reason_code="manual_limit_arming_unconfirmed",
+                    error_message=(
+                        "Startup could not verify an acknowledged manual "
+                        "limit on the exchange (the lookup found no "
+                        "order); the order may still be live. It stays "
+                        "quarantined until verified or dismissed."
+                    ),
+                )
+                return PlacementIntentState.QUARANTINED.value
             await self.intents.transition(
                 operation_id,
                 PlacementIntentState.REJECTED,
