@@ -11,6 +11,7 @@ import pytest
 from service.exchange_capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
+    exchange_execution_scope,
 )
 from service.exchange_order_lookup import build_parsed_order_status
 from service.placement_intents import (
@@ -729,5 +730,119 @@ async def test_startup_lookup_requires_matching_durable_identity(
         assert summary.ready is (expected_state == "rejected")
         if expected_state == "quarantined":
             assert intent.reason_code == "exchange_identity_mismatch"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_keeps_an_acknowledged_manual_limit_quarantined(
+    tmp_path,
+) -> None:
+    """Re-review round-7 P0: startup must not release an acknowledged manual limit.
+
+    The double-write-failure arming path (armed-slot write AND quarantine
+    write both fail) leaves the row ACCEPTED carrying the exchange order id
+    — the order may still be live. A NOT_FOUND startup lookup must quarantine
+    the row under the recovery reason instead of releasing the reservation
+    and placement guard; the repair guard, notice, card, and startup gate
+    then own it until an operator resolves it.
+    """
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await model.PlacementIntent.create(
+            operation_id="manual-limit-startup-miss",
+            client_order_id="mw-manual-limit-startup",
+            exchange_order_id="manual-limit-7788",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="buy",
+            side="buy",
+            order_type="limit",
+            state="accepted",
+            deal_id="deal-1",
+            requested_quote=25.0,
+            requested_amount=0.26,
+            request_json=json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "ordersize": 25.0,
+                    "manual_order_type": "limit",
+                    "limit_price": 95.0,
+                    "_execution_scope": exchange_execution_scope(config),
+                }
+            ),
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(
+            operation_id="manual-limit-startup-miss"
+        )
+        assert intent.state == PlacementIntentState.QUARANTINED.value, (
+            "a lookup miss must never release an acknowledged manual limit"
+        )
+        assert intent.reason_code == "manual_limit_arming_unconfirmed"
+        assert summary.ready is False
+        assert summary.action_required == ("manual-limit-startup-miss",)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_still_rejects_unmarked_limit_rows(
+    tmp_path,
+) -> None:
+    """The round-7 P0 guard is marking-scoped.
+
+    Rows without the t2 manual-order marking (e.g. automated price-capped
+    safety buys, which share the buy/buy/limit shape) keep the pinned
+    NOT_FOUND -> REJECTED release contract (round-4 P1 scoping).
+    """
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await model.PlacementIntent.create(
+            operation_id="automated-limit-startup-miss",
+            client_order_id="mw-automated-limit",
+            exchange_order_id="automated-limit-7788",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="buy",
+            side="buy",
+            order_type="limit",
+            state="accepted",
+            deal_id="deal-2",
+            requested_quote=25.0,
+            requested_amount=0.26,
+            request_json=json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "ordersize": 25.0,
+                    "_execution_scope": exchange_execution_scope(config),
+                }
+            ),
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(
+            operation_id="automated-limit-startup-miss"
+        )
+        assert intent.state == PlacementIntentState.REJECTED.value
+        assert intent.reason_code == "exchange_identity_not_found"
+        assert summary.ready is True
     finally:
         await Tortoise.close_connections()
