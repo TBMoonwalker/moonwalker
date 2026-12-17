@@ -456,6 +456,17 @@ or invalid price is a typed rejection (`limit_price_required`,
 `limit_price_invalid`) with zero exchange effects. An unsupported `type`
 returns HTTP 400. Exactly one manual limit may be armed per deal.
 
+A successfully armed limit reports the typed mutation status `indeterminate`
+with reason code `manual_limit_arming_pending`: the order was placed on the
+exchange and is monitored, and a pending fill on a resting limit is the
+normal state, not an unknown outcome. Clients should treat it as a
+confirmed placement; the dashboard renders the armed indicator as the
+monitoring surface. When the durable armed-slot write cannot be verified,
+the same status is reported with reason code `manual_limit_arming_unconfirmed`:
+the order was placed on the exchange but is NOT monitored. Clients must
+treat that code as an unknown outcome (reconciliation required, do not
+resend) until the order is reconciled.
+
 The manual-order paths emit these typed rejection reason codes:
 
 | Code | Meaning |

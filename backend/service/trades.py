@@ -636,6 +636,52 @@ class Trades:
         await self._clear_order_cache()
         return True
 
+    async def set_manual_limit_order(
+        self,
+        symbol: str,
+        *,
+        order_id: str,
+        price: float,
+        amount: float,
+    ) -> bool:
+        """Persist the deal's armed manual-limit buy single slot.
+
+        Returns whether the slot was durably written. The persisted fill
+        evidence starts at 0: the armed resting order has proven no fill
+        quantity yet. The arming flow reports the confirmed-arm result only
+        after a verified write — a silent failure would leave a live
+        exchange order that nothing monitors.
+        """
+
+        async def _set_manual_limit_order() -> int:
+            return await model.OpenTrades.filter(symbol=symbol).update(
+                manual_limit_order_id=order_id,
+                manual_limit_order_price=float(price),
+                manual_limit_order_amount=float(amount),
+                manual_limit_order_armed_at=datetime.now(timezone.utc).isoformat(),
+                manual_limit_order_filled=0.0,
+            )
+
+        try:
+            updated_count = await run_sqlite_write_with_retry(
+                _set_manual_limit_order,
+                f"setting manual limit order for {symbol}",
+            )
+        except BaseORMException as exc:
+            self._log_db_error(
+                f"Error setting manual limit order for {symbol}.",
+                exc,
+            )
+            return False
+        if updated_count <= 0:
+            logging.error(
+                "Could not persist manual limit order for %s: open trade missing.",
+                symbol,
+            )
+            return False
+        await self._clear_order_cache()
+        return True
+
     async def clear_tp_limit_order(
         self,
         symbol: str,

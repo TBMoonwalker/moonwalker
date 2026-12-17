@@ -2744,20 +2744,38 @@ class DcaOrderLifecycle:
                 armed_amount = float(order.get("ordersize") or 0.0) / max(
                     armed_price, 1e-12
                 )
-            await self.trades.update_open_trades(
-                {
-                    "manual_limit_order_id": order_id,
-                    "manual_limit_order_price": float(armed_price),
-                    "manual_limit_order_amount": float(armed_amount),
-                    "manual_limit_order_armed_at": datetime.now(
-                        timezone.utc
-                    ).isoformat(),
-                    # The persisted fill evidence starts at 0: the armed
-                    # resting order has proven no fill quantity yet.
-                    "manual_limit_order_filled": 0.0,
-                },
+            armed = await self.trades.set_manual_limit_order(
                 symbol,
+                order_id=order_id,
+                price=float(armed_price),
+                amount=float(armed_amount),
             )
+            if not armed:
+                # The order is live on the exchange and the journal row
+                # tracks it, but without the armed slot nothing monitors it
+                # per-tick and the cancel endpoint reports not-armed. Fail
+                # closed: the confirmed-arm result is reserved for a
+                # verified durable slot write.
+                logging.error(
+                    "Manual limit order %s for %s was placed but its armed "
+                    "slot could not be persisted; monitoring is not armed.",
+                    order_id,
+                    symbol,
+                )
+                return OrderMutationResult(
+                    operation_id=str(placement.operation_id or ""),
+                    symbol=symbol,
+                    action=MANUAL_LIMIT_ACTION,
+                    status=OrderMutationStatus.INDETERMINATE,
+                    reason_code="manual_limit_arming_unconfirmed",
+                    user_message=(
+                        "The manual limit order was placed on the exchange, "
+                        "but Moonwalker could not arm its monitor. Reconcile "
+                        "the order before placing anything new."
+                    ),
+                    exchange_order_id=order_id,
+                    client_order_id=str(order.get("client_order_id") or "") or None,
+                )
             logging.info(
                 "Armed manual limit buy for %s: id=%s price=%s amount=%s.",
                 symbol,
