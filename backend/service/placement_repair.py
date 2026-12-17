@@ -200,13 +200,25 @@ class PlacementRepairService:
                 "The exchange account scope changed during lookup. Retry with the correct account.",
             )
         if lookup.status == ExchangeOrderLookupStatus.NOT_FOUND:
-            if str(intent.reason_code or "") == "manual_limit_arming_unconfirmed":
-                # Re-review round-6 P0: the exchange acknowledged this
-                # order during the session; a lookup miss contradicts that
-                # fresh evidence (the runtime reconciler keeps accepted
-                # buys blocking on unresolved lookups). Stay quarantined —
-                # reservation and placement guard held — until terminal
-                # exchange evidence or an explicit operator dismissal.
+            # Re-review round-6 P0 / round-8 P0: an acknowledged manual
+            # limit is never released by a lookup miss — the exchange
+            # acknowledged these orders; a miss contradicts that evidence
+            # (the runtime reconciler keeps accepted buys blocking on
+            # unresolved lookups). MARKING-scoped (round-8 P0): startup
+            # quarantines manual-limit rows under other reasons
+            # (exchange_lookup_unavailable, buy_fill_unconfirmed), so one
+            # reason code left those releasable. Any t2-marked row stays
+            # quarantined — reservation and guard held — until terminal
+            # evidence or an explicit dismissal. Unmarked rows (engine
+            # sells, automated safety buys) keep the pinned release.
+            recorded_request = deserialize_placement_payload(intent.request_json)
+            if (
+                str(intent.action) == PlacementAction.BUY.value
+                and str(intent.side) == "buy"
+                and str(intent.order_type) == "limit"
+                and str(recorded_request.get("manual_order_type") or "").strip().lower()
+                == "limit"
+            ):
                 return self._unchanged(
                     intent,
                     "The exchange lookup found no order, but this placement "
