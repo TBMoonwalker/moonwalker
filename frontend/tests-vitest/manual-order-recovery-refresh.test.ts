@@ -82,4 +82,67 @@ describe('manual-order recovery refresh signal', () => {
             'one signal must trigger exactly one recovery-list reload',
         ).toBe(2)
     })
+
+    it('queues a signal that lands while the initial fetch is in flight', async () => {
+        // Re-review round-4 P1: load() returns early while a fetch is in
+        // flight — a signal arriving during the initial (pre-quarantine)
+        // fetch must queue a follow-up, not be swallowed.
+        let resolveInitial!: (value: {
+            intents: unknown[]
+            recovery_mode: null
+        }) => void
+        recoveryApi.fetchPlacementRecoveryIntents
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        resolveInitial = resolve
+                    }),
+            )
+            .mockResolvedValue({
+                intents: [
+                    {
+                        operation_id: 'manual_limit_buy-quarantined-race',
+                        symbol: 'BTC/USDC',
+                        action: 'manual_limit_buy',
+                        side: 'buy',
+                        order_type: 'limit',
+                        state: 'quarantined',
+                        exchange_name: 'binance',
+                        reason_code: 'manual_limit_arming_unconfirmed',
+                        error_message: null,
+                        exchange_order_id: 'exchange-race-1',
+                        client_order_id: 'mw-race-identity',
+                        has_lookup_identity: true,
+                        limit_price: 95,
+                        amount: 0.26,
+                        requested_quote: 25,
+                        route: 'classic_dca',
+                        created_at: '2026-12-17T12:00:00Z',
+                        completed_at: null,
+                    },
+                ],
+                recovery_mode: null,
+            })
+        const wrapper = mount(PlacementRecoveryCard)
+        await flushPromises()
+        // The initial fetch is still pending (loading guard active).
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+        ).toBe(1)
+
+        signalManualOrderRecoveryRefresh()
+        await nextTick()
+
+        // The in-flight fetch completes with the PRE-quarantine (empty)
+        // list; the queued follow-up must land the post-quarantine row.
+        resolveInitial({ intents: [], recovery_mode: null })
+        await flushPromises()
+        await flushPromises()
+
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+            'the swallowed signal must queue exactly one follow-up fetch',
+        ).toBe(2)
+        expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    })
 })
