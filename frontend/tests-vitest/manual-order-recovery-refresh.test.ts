@@ -3,8 +3,8 @@
 // failure notice + recovery controls must appear without a page reload.
 // Single-client scope: other open dashboards pick the state up on their next
 // load; cross-client push is out of scope.
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
 
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -372,5 +372,56 @@ describe('recovery-surface sync closure', () => {
             source,
             'the open-trades feed must observe the armed slot on every row refresh',
         ).toMatch(/observeArmedSlots\(\s*trades_store\.openTrades/)
+    })
+})
+
+// Re-review round-9 P2 (P-SYNC closure): the enumerated-consumer proof
+// over the cumulative tree — every recovery-refresh call site in the
+// source tree is enumerated here, so a new engine-state surface without
+// a signal (or a removed one) fails the suite until the enumeration is
+// consciously updated. The dialog-result surfaces (unconfirmed arm,
+// conflict rewrite, dedup replay, durable terminal rejection) are
+// frozen in manual-buy-dialog.test.ts; the armed-slot observer is
+// frozen above and wired into the open-trades feed.
+describe('recovery-refresh call-site enumeration', () => {
+    function scanCallSites(): Record<string, number> {
+        const root = resolve(import.meta.dirname, '../src')
+        const found: Record<string, number> = {}
+        const walk = (dir: string) => {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const full = resolve(dir, entry.name)
+                if (entry.isDirectory()) {
+                    walk(full)
+                    continue
+                }
+                if (!/\.(ts|vue)$/.test(entry.name)) continue
+                const source = readFileSync(full, 'utf8')
+                let count = 0
+                for (const line of source.split('\n')) {
+                    if (
+                        line.includes('signalManualOrderRecoveryRefresh()') &&
+                        !line.includes('export function')
+                    ) {
+                        count += 1
+                    }
+                }
+                if (count > 0) {
+                    found[relative(root, full)] = count
+                }
+            }
+        }
+        walk(root)
+        return found
+    }
+
+    it('enumerates every recovery-refresh call site in the source tree', () => {
+        expect(scanCallSites()).toEqual({
+            // dedup replay (round-7/8), conflict rewrite (round-6 P2),
+            // unconfirmed arm (round-3 P1), durable terminal rejection
+            // (round-9 P2).
+            'composables/useOpenTradeActions.ts': 4,
+            // the armed-slot clear observer (round-9 P1).
+            'helpers/manualOrderRecoverySignal.ts': 1,
+        })
     })
 })

@@ -1653,3 +1653,174 @@ describe('a recovered id retires before the freshness check', () => {
         )
     })
 })
+
+// Re-review round-9 P2 contract: a durable terminal rejection — a replay
+// of a resolved recorded placement (a repair-recorded zero-fill cancel or
+// dismissal whose response was lost) or the resolved-mismatch variant —
+// is the durable outcome of the operation the id identifies. The dialog
+// settles the awaiting receipt under the echoed id and refreshes the
+// recovery surfaces (the round-8 carrier-less dedup's settlement shape).
+// A pre-submission denial has no awaiting receipt under the echoed id,
+// so its receipts stay intact.
+describe('a durable terminal rejection settles the receipt surface', () => {
+    function echoMutation(
+        submittedId: string,
+        status: OrderMutationStatus,
+        reasonCode?: string,
+    ) {
+        return {
+            result: '',
+            mutation: {
+                ...mutation(status, reasonCode).mutation,
+                operation_id: submittedId,
+            },
+        }
+    }
+
+    function stageEchoingAttempts(
+        secondResponse: (submittedId: string) => unknown,
+    ) {
+        // The first attempt is uncertain: the response echoes the
+        // submitted id, so the awaiting receipt publishes under it (the
+        // T17 non-foreign path) and the registry key retains. The second
+        // attempt replays the staged durable outcome under the same id.
+        let attempt = 0
+        fetchJsonMock.mockImplementation(
+            async (
+                _url: unknown,
+                init?: {
+                    headers?: Record<string, string>
+                    method?: string
+                },
+            ) => {
+                if (init?.method !== 'POST') {
+                    throw new Error('unexpected non-POST fetch')
+                }
+                const submittedId =
+                    init?.headers?.[MOONWALKER_OPERATION_HEADER] ?? ''
+                attempt += 1
+                if (attempt === 1) {
+                    return echoMutation(submittedId, 'indeterminate')
+                }
+                return secondResponse(submittedId)
+            },
+        )
+    }
+
+    it('settles the awaiting receipt on a rejected replay of a resolved placement', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+        // The repair recorded a zero-fill cancel (terminal REJECTED); its
+        // response was lost, so the retry replays the durable outcome
+        // under the retained key (no recovered mark was set).
+        stageEchoingAttempts((submittedId) =>
+            echoMutation(submittedId, 'rejected', 'exchange_order_canceled'),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [submittedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(submittedId).toBeTruthy()
+        expect(
+            manualOrderReceiptStore()
+                .list()
+                .some(
+                    (receipt) =>
+                        receipt.operationId === submittedId &&
+                        receipt.state === 'awaiting',
+                ),
+            'the first attempt must publish the awaiting receipt under the submitted id',
+        ).toBe(true)
+
+        // The retry replays the durable terminal rejection.
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            manualOrderReceiptStore().isDismissed(submittedId),
+            'a rejected replay of a resolved placement must settle the awaiting receipt',
+        ).toBe(true)
+        expect(
+            manualOrderReceiptStore()
+                .list()
+                .some((receipt) => receipt.operationId === submittedId),
+            'no receipt stays active under the resolved id',
+        ).toBe(false)
+        expect(
+            token.value,
+            'the resolution must refresh the recovery surfaces',
+        ).toBe(before + 1)
+    })
+
+    it('settles the awaiting receipt on a resolved payload mismatch', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+        // The recorded placement is definitively resolved (repair
+        // completed it); a changed-payload retry under the same id
+        // reports the release-eligible mismatch variant.
+        stageEchoingAttempts((submittedId) =>
+            echoMutation(
+                submittedId,
+                'rejected',
+                'operation_payload_mismatch_resolved',
+            ),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [submittedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(submittedId).toBeTruthy()
+
+        // The changed-payload retry: a different spend under the same id.
+        setNumberInput(spendInput(), 400)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            manualOrderReceiptStore().isDismissed(submittedId),
+            'a resolved mismatch must settle the awaiting receipt',
+        ).toBe(true)
+        expect(token.value).toBe(before + 1)
+    })
+
+    it('keeps receipts intact for a pre-submission denial', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+        // A fresh submission denied before any placement: no awaiting
+        // receipt exists under the echoed id.
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation('rejected', 'blocked_global_pause'),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [submittedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(
+            manualOrderReceiptStore().isDismissed(submittedId),
+            'a pre-submission denial must not dismiss any receipt',
+        ).toBe(false)
+        expect(
+            token.value,
+            'a pre-submission denial leaves the recovery surfaces alone',
+        ).toBe(before)
+    })
+})
