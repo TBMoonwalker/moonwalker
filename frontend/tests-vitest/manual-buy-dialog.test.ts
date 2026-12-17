@@ -1606,3 +1606,50 @@ describe('a deduplicated replay settles the receipt surface', () => {
         expect(published?.averagePrice).toBeCloseTo(25000, 10)
     })
 })
+
+// Re-review round-9 P1 contract: a retained id that recovery resolved
+// terminally belongs to a GENUINELY NEW order, not a retry of an
+// uncertain attempt — the freshness gate must not be skipped for it.
+// If the position changed while the order sat in recovery (a repair
+// confirmed a fill) or the deal was replaced, the dialog must block
+// instead of minting a fresh id under the dialog-open confirmation.
+describe('a recovered id retires before the freshness check', () => {
+    it('blocks the fresh-id mint when the deal changed while the id sat in recovery', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(mutation('indeterminate'))
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(retainedId).toBeTruthy()
+
+        // Placement recovery terminally resolved the quarantined order
+        // under the retained id (module-side mark; the receipt settlement
+        // is the recovery composable's job).
+        markManualOrderOperationRecovered(retainedId)
+
+        // The position changed while the order sat in recovery: the live
+        // row no longer matches the fingerprint the dialog captured at
+        // open (e.g. the repair confirmed a fill).
+        currentRow = trade({ amount: 2, cost: 200 })
+
+        // Confirm the STILL-OPEN dialog — this would be a fresh order
+        // under a fresh id, not a retry of the uncertain attempt.
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            posts(),
+            'a fresh order must never submit under the stale dialog-open confirmation',
+        ).toHaveLength(1)
+        expect(message.error).toHaveBeenCalledWith(
+            'Trade data changed. Close this dialog and review the action again.',
+        )
+    })
+})
