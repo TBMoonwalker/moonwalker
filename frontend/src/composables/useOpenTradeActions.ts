@@ -968,22 +968,38 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         orderMutationRequiresReconciliation(result)
                     if (orderMutationApplied(result, 'new_so')) {
                         operationRegistry.release(operationKey)
-                        publishManualOrderReceipt('filled', operationId, result)
-                        // Re-review round-7 P1: 'deduplicated' means the
-                        // journal already holds the durable outcome — the
-                        // exchange received NO new order. Report the replay
-                        // explicitly instead of a false placement success,
-                        // and refresh the recovery surfaces (a card reload
-                        // shows the resolved row gone). This is the
-                        // lost-repair-response case: the recovered mark
-                        // never landed, the retry dedups, and the operator
-                        // must not read 'Placed' as a fresh order.
+                        // Re-review round-7 P1 / round-8 P2:
+                        // 'deduplicated' means the journal already holds
+                        // the durable outcome — the exchange received NO
+                        // new order. A carrier-less replay carries no fill
+                        // evidence, so publishing a 'filled' receipt would
+                        // render as an awaiting card (no fill figures,
+                        // Dismiss hidden) — stuck on a resolved operation;
+                        // settle the awaiting receipt instead. A
+                        // carrier-bearing replay keeps publishing the
+                        // evidence.
                         if (result.mutation?.status === 'deduplicated') {
+                            if (result.mutation?.receipt) {
+                                publishManualOrderReceipt(
+                                    'filled',
+                                    operationId,
+                                    result,
+                                )
+                            } else {
+                                manualOrderReceiptStore().dismiss(
+                                    result.mutation?.operation_id || operationId,
+                                )
+                            }
                             signalManualOrderRecoveryRefresh()
                             options.message.success(
                                 'Moonwalker already recorded this order; no new order was sent.',
                             )
                         } else {
+                            publishManualOrderReceipt(
+                                'filled',
+                                operationId,
+                                result,
+                            )
                             options.message.success(
                                 `Placed ${orderAmount} ${quote} manual ${orderType.value} buy for ${data.symbol}`,
                             )
