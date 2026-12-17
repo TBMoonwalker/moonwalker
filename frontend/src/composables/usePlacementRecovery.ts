@@ -31,11 +31,20 @@ export function usePlacementRecovery() {
   const dismissNote = ref('')
   let disposed = false
   let actionVersion = 0
+  // Re-review round-4 P1: a load requested while a fetch is in flight
+  // (e.g. a recovery-surface refresh signal landing during the initial
+  // mount load) must not be swallowed — queue exactly one follow-up so
+  // the list reflects state that changed after the in-flight response.
+  let pendingRefresh = false
 
   onScopeDispose(() => { disposed = true })
 
   async function load(): Promise<void> {
-    if (loading.value || disposed) return
+    if (disposed) return
+    if (loading.value) {
+      pendingRefresh = true
+      return
+    }
     loading.value = true
     loadError.value = ''
     const version = actionVersion
@@ -52,7 +61,13 @@ export function usePlacementRecovery() {
     } catch (cause) {
       if (!disposed) loadError.value = placementRecoveryError(cause)
     } finally {
-      if (!disposed) loading.value = false
+      if (!disposed) {
+        loading.value = false
+        if (pendingRefresh) {
+          pendingRefresh = false
+          void load()
+        }
+      }
     }
   }
 
