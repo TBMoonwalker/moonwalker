@@ -27,7 +27,9 @@ operator's request shape is unusual:
   capital budget, a conflicting pending placement, an acknowledgement
   without identity, an acknowledgement without amount, lifecycle-ownership
   rejection, and the operation-id replay/mismatch edges (different size,
-  record without a limit price, unparseable recorded price);
+  record without a limit price, unparseable recorded price, and the
+  cross-type market/limit replays — one operation id never crosses order
+  types);
 * TP-cancel-at-arm edges: an already-confirmed journaled cancel, an
   in-progress cancel, an unreadable cancel evidence read, and a TP limit
   that filled before the cancel;
@@ -1836,8 +1838,122 @@ async def test_a_retry_over_a_record_with_an_unparseable_price_is_not_a_dedup(
 
 
 # ---------------------------------------------------------------------------
-# TP-cancel-at-arm edges.
+# Cross-type operation-id replay edges (review fix): one operation id never
+# crosses order types — a market request over a recorded manual LIMIT
+# placement (and the mirrored limit request over a recorded manual MARKET
+# placement) is a typed mismatch, never a silent dedup against the other
+# order's durable result. Same-type replays keep their contract.
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_market_retry_over_a_recorded_manual_limit_is_a_mismatch(
+    env,
+) -> None:
+    """A market request never silently replays a recorded manual limit placement."""
+    await model.PlacementIntent.create(
+        operation_id="op-market-over-limit",
+        exchange_name="binance",
+        symbol=SYMBOL,
+        action=PlacementAction.BUY.value,
+        side="buy",
+        order_type="limit",
+        state=PlacementIntentState.COMPLETED.value,
+        deal_id=env.deal_id,
+        request_json=json.dumps(
+            {
+                "symbol": SYMBOL,
+                "ordersize": ORDERSIZE,
+                "manual_order_type": "limit",
+                "limit_price": LIMIT_PRICE_FLOAT,
+            },
+            sort_keys=True,
+        ),
+        completed_at=datetime.now(timezone.utc),
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_buy_signal_result(
+        SYMBOL, ORDERSIZE, config, operation_id="op-market-over-limit"
+    )
+
+    assert result.status is OrderMutationStatus.REJECTED
+    assert result.reason_code == "operation_payload_mismatch"
+    assert env.client.submissions == [], "a cross-type retry must never place an order"
+
+
+@pytest.mark.asyncio
+async def test_a_market_replay_over_a_recorded_manual_market_deduplicates(
+    env,
+) -> None:
+    """The order-type guard keeps the same-type market replay contract."""
+    await model.PlacementIntent.create(
+        operation_id="op-market-over-market",
+        exchange_name="binance",
+        symbol=SYMBOL,
+        action=PlacementAction.BUY.value,
+        side="buy",
+        order_type="market",
+        state=PlacementIntentState.COMPLETED.value,
+        deal_id=env.deal_id,
+        request_json=json.dumps(
+            {
+                "symbol": SYMBOL,
+                "ordersize": ORDERSIZE,
+                "manual_order_type": "market",
+            },
+            sort_keys=True,
+        ),
+        completed_at=datetime.now(timezone.utc),
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_buy_signal_result(
+        SYMBOL, ORDERSIZE, config, operation_id="op-market-over-market"
+    )
+
+    assert result.status is OrderMutationStatus.DEDUPLICATED
+    assert result.applied is True
+    assert env.client.submissions == []
+
+
+@pytest.mark.asyncio
+async def test_a_limit_retry_over_a_recorded_manual_market_is_a_mismatch(
+    env,
+) -> None:
+    """A limit request never silently replays a recorded manual market placement."""
+    await model.PlacementIntent.create(
+        operation_id="op-limit-over-market",
+        exchange_name="binance",
+        symbol=SYMBOL,
+        action=PlacementAction.BUY.value,
+        side="buy",
+        order_type="market",
+        state=PlacementIntentState.COMPLETED.value,
+        deal_id=env.deal_id,
+        request_json=json.dumps(
+            {
+                "symbol": SYMBOL,
+                "ordersize": ORDERSIZE,
+                "manual_order_type": "market",
+            },
+            sort_keys=True,
+        ),
+        completed_at=datetime.now(timezone.utc),
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL,
+        ORDERSIZE,
+        config,
+        price_raw=str(LIMIT_PRICE_FLOAT),
+        operation_id="op-limit-over-market",
+    )
+
+    assert result.status is OrderMutationStatus.REJECTED
+    assert result.reason_code == "operation_payload_mismatch"
+    assert env.client.submissions == [], "a cross-type retry must never place an order"
 
 
 async def _stage_tp_limit_slot(env: _ManualOrderEnv, *, tp_order_id: str) -> None:
