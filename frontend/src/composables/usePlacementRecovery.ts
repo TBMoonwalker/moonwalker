@@ -48,6 +48,7 @@ export function usePlacementRecovery() {
     loading.value = true
     loadError.value = ''
     const version = actionVersion
+    let staleDiscard = false
     try {
       const page = await fetchPlacementRecoveryIntents()
       if (!disposed && version === actionVersion) {
@@ -57,13 +58,21 @@ export function usePlacementRecovery() {
           const state = actions.get(intent.operation_id)
           if (state && !state.pending && state.last?.status !== 'unchanged') state.last = null
         }
+      } else if (!disposed) {
+        // Re-review round-5 P1: this response was fetched before an
+        // operator action completed. Applying it could overwrite the
+        // action's local result — but silently discarding it could drop
+        // a placement quarantined before the fetch returned. Queue
+        // exactly one fresh fetch so the list reflects the current
+        // server state.
+        staleDiscard = true
       }
     } catch (cause) {
       if (!disposed) loadError.value = placementRecoveryError(cause)
     } finally {
       if (!disposed) {
         loading.value = false
-        if (pendingRefresh) {
+        if (pendingRefresh || staleDiscard) {
           pendingRefresh = false
           void load()
         }
