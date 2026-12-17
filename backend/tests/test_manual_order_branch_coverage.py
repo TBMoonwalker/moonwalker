@@ -29,7 +29,10 @@ operator's request shape is unusual:
   rejection, and the operation-id replay/mismatch edges (different size,
   record without a limit price, unparseable recorded price, and the
   cross-type market/limit replays — one operation id never crosses order
-  types); a failed armed-slot write fails closed with the unconfirmed arm
+  types). A mismatch splits by the recorded placement's resolution:
+  resolved (COMPLETED/REJECTED) reports the release-eligible resolved
+  code, unresolved (ACCEPTED/QUARANTINED) keeps the retention code;
+  a failed armed-slot write fails closed with the unconfirmed arm
   code (the confirmed-arm result is reserved for a verified durable write);
 * TP-cancel-at-arm edges: an already-confirmed journaled cancel, an
   in-progress cancel, an unreadable cancel evidence read, and a TP limit
@@ -1835,7 +1838,7 @@ async def test_a_retry_over_a_record_with_an_unparseable_price_is_not_a_dedup(
     )
 
     assert result.status is OrderMutationStatus.REJECTED
-    assert result.reason_code == "operation_payload_mismatch"
+    assert result.reason_code == "operation_payload_mismatch_resolved"
     assert len(env.client.submissions) == 0
 
 
@@ -1845,6 +1848,14 @@ async def test_a_retry_over_a_record_with_an_unparseable_price_is_not_a_dedup(
 # placement (and the mirrored limit request over a recorded manual MARKET
 # placement) is a typed mismatch, never a silent dedup against the other
 # order's durable result. Same-type replays keep their contract.
+#
+# Review-fix refinement (re-review P1): the mismatch code splits by the
+# recorded placement's resolution. A definitively resolved record
+# (COMPLETED/REJECTED) reports 'operation_payload_mismatch_resolved' so the
+# client may release the id and place a fresh order; an unresolved record
+# (ACCEPTED/QUARANTINED/...) keeps 'operation_payload_mismatch' so the
+# client retains the id. QUARANTINED is terminal but NOT resolved — the
+# split must never key off TERMINAL_PLACEMENT_STATES.
 # ---------------------------------------------------------------------------
 
 
@@ -1880,7 +1891,7 @@ async def test_a_market_retry_over_a_recorded_manual_limit_is_a_mismatch(
     )
 
     assert result.status is OrderMutationStatus.REJECTED
-    assert result.reason_code == "operation_payload_mismatch"
+    assert result.reason_code == "operation_payload_mismatch_resolved"
     assert env.client.submissions == [], "a cross-type retry must never place an order"
 
 
@@ -1954,8 +1965,58 @@ async def test_a_limit_retry_over_a_recorded_manual_market_is_a_mismatch(
     )
 
     assert result.status is OrderMutationStatus.REJECTED
-    assert result.reason_code == "operation_payload_mismatch"
+    assert result.reason_code == "operation_payload_mismatch_resolved"
     assert env.client.submissions == [], "a cross-type retry must never place an order"
+
+
+@pytest.mark.asyncio
+async def test_a_market_retry_over_a_quarantined_manual_limit_retains_the_mismatch_code(
+    env,
+) -> None:
+    """An unresolved recorded placement keeps the retention mismatch code.
+
+    The re-review P0 scenario: a limit arm whose response was lost and whose
+    row later quarantined for missing fill evidence. QUARANTINED is a
+    terminal state but the placement is NOT resolved — the exchange order's
+    fate is unknown — so the mismatch must keep 'operation_payload_mismatch'
+    (the client retains the id) and never the resolved variant that would
+    let a fresh order race the unresolved original.
+    """
+    await model.PlacementIntent.create(
+        operation_id="op-market-over-quarantined",
+        exchange_name="binance",
+        symbol=SYMBOL,
+        action=PlacementAction.BUY.value,
+        side="buy",
+        order_type="limit",
+        state=PlacementIntentState.QUARANTINED.value,
+        deal_id=env.deal_id,
+        request_json=json.dumps(
+            {
+                "symbol": SYMBOL,
+                "ordersize": ORDERSIZE,
+                "manual_order_type": "limit",
+                "limit_price": LIMIT_PRICE_FLOAT,
+            },
+            sort_keys=True,
+        ),
+        reason_code="buy_fill_evidence_missing",
+        completed_at=datetime.now(timezone.utc),
+    )
+    config = env.config_service.snapshot()
+
+    result = await env.lifecycle.receive_buy_signal_result(
+        SYMBOL,
+        ORDERSIZE + 5.0,
+        config,
+        operation_id="op-market-over-quarantined",
+    )
+
+    assert result.status is OrderMutationStatus.REJECTED
+    assert result.reason_code == "operation_payload_mismatch"
+    assert env.client.submissions == [], (
+        "a retry over an unresolved placement must never place an order"
+    )
 
 
 @pytest.mark.asyncio

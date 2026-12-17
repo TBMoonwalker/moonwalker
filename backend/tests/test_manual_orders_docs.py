@@ -140,6 +140,9 @@ def test_api_md_documents_the_extended_manual_order_endpoint_contract() -> None:
         ("venue_environment_mismatch", False),
         # Operation-id replay/mismatch contract.
         ("operation_payload_mismatch", False),
+        # Review-fix refinement: a mismatch over a definitively resolved
+        # recorded placement reports the release-eligible variant.
+        ("operation_payload_mismatch_resolved", False),
         # Confirmed-arm vs unconfirmed arming outcomes (review fix): the
         # confirmed-arm code is reserved for a verified durable slot write.
         ("manual_limit_arming_pending", False),

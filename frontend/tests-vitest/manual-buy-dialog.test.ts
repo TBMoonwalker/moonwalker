@@ -1123,6 +1123,12 @@ describe('confirmed manual-limit arm result', () => {
 // minting a fresh one that could race the original attempt (e.g. a
 // quarantined limit whose fill is unresolved). Every other rejection is a
 // pre-journal refusal and keeps releasing the key.
+//
+// Re-review P1 refinement: the backend splits the mismatch by the recorded
+// placement's resolution — 'operation_payload_mismatch_resolved' means the
+// recorded order is definitively complete/rejected, so the client RELEASES
+// the key (otherwise a resolved order locks the dialog out for the session);
+// the plain mismatch code keeps the retention contract above.
 describe('payload-mismatch rejection keeps the retry id', () => {
     const MISMATCH_MESSAGE =
         'This operation id was already used with a different order; no duplicate order was sent.'
@@ -1211,5 +1217,42 @@ describe('payload-mismatch rejection keeps the retry id', () => {
             dialogText(),
             'the mismatch rejection line must render in the dialog',
         ).toMatch(/already used with a different order/i)
+    })
+
+    it('releases the operation id on a resolved mismatch so the next submission mints a fresh one', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'rejected',
+                'operation_payload_mismatch_resolved',
+                'This operation id was already used with a different order that has since resolved; no duplicate order was sent. You may submit a new order.',
+            ),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        const result = await (
+            latestDialog().onPositiveClick as () => Promise<unknown>
+        )()
+
+        // The dialog stays open, but the key is released: the retry must
+        // not be locked out behind the resolved order's id.
+        expect(result).toBe(false)
+        actions.handleManualOrderBuy(row)
+        expect(dialogs.length).toBe(2)
+        setNumberInput(spendInput(), 500)
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const operationIds = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(operationIds).toHaveLength(2)
+        expect(
+            operationIds[1],
+            'a resolved mismatch must release the retry id',
+        ).not.toBe(operationIds[0])
     })
 })
