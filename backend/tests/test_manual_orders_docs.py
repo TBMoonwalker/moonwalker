@@ -150,6 +150,12 @@ def test_api_md_documents_the_extended_manual_order_endpoint_contract() -> None:
         # Re-review P1: the unconfirmed outcome's quarantine routing into
         # the placement-recovery machinery must be documented.
         ("quarantined for placement recovery", False),
+        # Re-review round 8 P2: the engine-exit story must not overstate
+        # freedom — an unconfirmed arm has no slot to cancel through, and
+        # the journal guard blocks engine sells until the quarantined
+        # placement resolves. Both cases are documented phrases.
+        ("no slot to cancel", True),
+        ("blocks engine sells", True),
         # Cancel endpoint and notice feed (shipped routes and response keys).
         ("/orders/cancel-manual-limit/{symbol}", False),
         ("/orders/manual-order-notices/{symbol}", False),
