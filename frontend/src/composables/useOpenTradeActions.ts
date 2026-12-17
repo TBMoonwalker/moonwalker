@@ -969,9 +969,25 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                     if (orderMutationApplied(result, 'new_so')) {
                         operationRegistry.release(operationKey)
                         publishManualOrderReceipt('filled', operationId, result)
-                        options.message.success(
-                            `Placed ${orderAmount} ${quote} manual ${orderType.value} buy for ${data.symbol}`,
-                        )
+                        // Re-review round-7 P1: 'deduplicated' means the
+                        // journal already holds the durable outcome — the
+                        // exchange received NO new order. Report the replay
+                        // explicitly instead of a false placement success,
+                        // and refresh the recovery surfaces (a card reload
+                        // shows the resolved row gone). This is the
+                        // lost-repair-response case: the recovered mark
+                        // never landed, the retry dedups, and the operator
+                        // must not read 'Placed' as a fresh order.
+                        if (result.mutation?.status === 'deduplicated') {
+                            signalManualOrderRecoveryRefresh()
+                            options.message.success(
+                                'Moonwalker already recorded this order; no new order was sent.',
+                            )
+                        } else {
+                            options.message.success(
+                                `Placed ${orderAmount} ${quote} manual ${orderType.value} buy for ${data.symbol}`,
+                            )
+                        }
                         return true
                     }
                     const mutation = result.mutation
