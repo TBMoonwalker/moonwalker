@@ -948,6 +948,9 @@ class Trades:
                     if open_trade
                     else None
                 ),
+                "manual_limit_order_filled": (
+                    open_trade.get("manual_limit_order_filled") if open_trade else None
+                ),
                 "dca_sizing_mode": (
                     str(open_trade.get("dca_sizing_mode") or "legacy_factors")
                     if open_trade

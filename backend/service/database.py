@@ -946,6 +946,26 @@ class Database:
                 ", ".join(_extract_added_column_names(alter_statements)),
             )
 
+    async def _ensure_manual_limit_order_filled_column(self) -> None:
+        """Ensure the persisted manual-limit fill evidence column exists."""
+        if not self.db_url.startswith("sqlite://"):
+            return
+
+        connection = Tortoise.get_connection("default")
+        _, columns = await connection.execute_query("PRAGMA table_info('opentrades')")
+        existing = {row["name"] for row in columns}
+        alter_statements = _plan_additive_column_statements(
+            "opentrades",
+            existing,
+            (("manual_limit_order_filled", "REAL NULL"),),
+        )
+        if alter_statements:
+            await connection.execute_script("\n".join(alter_statements))
+            logging.info(
+                "Added missing OpenTrades manual-limit fill evidence column: %s",
+                ", ".join(_extract_added_column_names(alter_statements)),
+            )
+
     async def _ensure_upnl_history_columns(self) -> None:
         """Ensure additive UpnlHistory columns exist on existing SQLite databases."""
         if not self.db_url.startswith("sqlite://"):
@@ -1236,6 +1256,13 @@ class Database:
                     description="Add the manual limit single-slot columns to "
                     "open trades for real manual orders.",
                     apply=self._ensure_manual_limit_order_columns,
+                ),
+                MigrationDefinition(
+                    version="2026-12-16-026-manual-order-exposure",
+                    phase="schema",
+                    description="Add the persisted manual-limit fill evidence "
+                    "column to open trades.",
+                    apply=self._ensure_manual_limit_order_filled_column,
                 ),
             )
         )

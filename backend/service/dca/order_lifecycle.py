@@ -2737,6 +2737,9 @@ class DcaOrderLifecycle:
                     "manual_limit_order_armed_at": datetime.now(
                         timezone.utc
                     ).isoformat(),
+                    # The persisted fill evidence starts at 0: the armed
+                    # resting order has proven no fill quantity yet.
+                    "manual_limit_order_filled": 0.0,
                 },
                 symbol,
             )
@@ -2968,8 +2971,35 @@ class DcaOrderLifecycle:
             return True
         # Resting or partially filled: the order stays armed with its
         # reserved quote; arming metadata is untouched while it rests (a
-        # resting manual limit never times out).
+        # resting manual limit never times out). Partial-fill evidence is
+        # still persisted: CCXT fetch-order 'filled' is cumulative, so the
+        # durable figure tracks the latest cumulative evidence.
+        if filled_qty > 0:
+            await self._persist_manual_limit_fill_evidence(
+                symbol,
+                open_trade,
+                filled_qty,
+            )
         return False
+
+    async def _persist_manual_limit_fill_evidence(
+        self,
+        symbol: str,
+        open_trade: dict[str, Any] | None,
+        filled_qty: float,
+    ) -> None:
+        """Persist the latest cumulative fill evidence of an armed manual limit."""
+        persisted = (open_trade or {}).get("manual_limit_order_filled")
+        try:
+            current = float(persisted) if persisted is not None else None
+        except (TypeError, ValueError):
+            current = None
+        if current is not None and current == filled_qty:
+            return
+        await self.trades.update_open_trades(
+            {"manual_limit_order_filled": filled_qty},
+            symbol,
+        )
 
     async def _latest_manual_limit_intent(
         self,
@@ -3242,6 +3272,7 @@ class DcaOrderLifecycle:
                 "manual_limit_order_price": None,
                 "manual_limit_order_amount": None,
                 "manual_limit_order_armed_at": None,
+                "manual_limit_order_filled": None,
             },
             symbol,
         )
@@ -3310,6 +3341,7 @@ class DcaOrderLifecycle:
         *,
         canceled_by: str,
         request_operation_id: str | None,
+        engine_sell_reason: str | None = None,
     ) -> OrderMutationResult:
         """Cancel one armed manual limit through the confirmed-cancel path.
 
@@ -3319,7 +3351,9 @@ class DcaOrderLifecycle:
         clears the slot, and durably closes the cancel operation; an
         uncertain outcome stays fail-closed (the slot and reservation are
         kept and the journal row records the unresolved outcome). Engine-
-        triggered cancels are always announced, never silent.
+        triggered cancels are always announced, never silent. An engine
+        cancel also durably attributes the engine sell reason that
+        triggered it, so the notice feed can name the sell context.
         """
         lifecycle_mutation_coordinator.assert_prelocked(symbol)
         open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
@@ -3334,6 +3368,15 @@ class DcaOrderLifecycle:
                 reason_code="manual_limit_not_armed",
                 user_message="No manual limit order is armed for this deal.",
             )
+        cancel_metadata: dict[str, Any] = {
+            "manual_limit_cancel": True,
+            "canceled_by": canceled_by,
+        }
+        if engine_sell_reason:
+            # Durable attribution of WHY an engine sell canceled the armed
+            # manual limit (the raw engine sell_reason); the notice feed
+            # maps it onto the frontend's engine-sell-context vocabulary.
+            cancel_metadata["engine_sell_reason"] = str(engine_sell_reason)
         cancel_order: dict[str, Any] = {
             "symbol": symbol,
             "side": "buy",
@@ -3347,10 +3390,7 @@ class DcaOrderLifecycle:
             ),
             # Durable attribution from the claim: a lost cancel response can
             # never drop who triggered the cancel (engine vs operator).
-            "metadata_json": json.dumps(
-                {"manual_limit_cancel": True, "canceled_by": canceled_by},
-                sort_keys=True,
-            ),
+            "metadata_json": json.dumps(cancel_metadata, sort_keys=True),
         }
         placement = await self.placement_workflow.begin(
             cancel_order,
@@ -3708,13 +3748,18 @@ class DcaOrderLifecycle:
         self,
         symbol: str,
         config: dict[str, Any],
+        *,
+        engine_sell_reason: str | None = None,
     ) -> bool:
         """Cancel an armed manual limit before an engine-driven sell.
 
         Engine sells are never blocked by an armed manual limit: this entry
         cancels the armed limit through the confirmed-cancel path and always
         announces a successful cancel (monitoring message + durable journal
-        attribution). Returns True when the sell may proceed (nothing armed,
+        attribution). The optional ``engine_sell_reason`` durably attributes
+        the engine sell that triggered the cancel (the raw sell_reason); the
+        notice feed maps it onto the frontend's engine-sell-context
+        vocabulary. Returns True when the sell may proceed (nothing armed,
         or the cancel was confirmed); False aborts the sell (fail-closed).
         """
         async with lifecycle_mutation_coordinator.mutation(symbol) as admitted:
@@ -3738,6 +3783,7 @@ class DcaOrderLifecycle:
                 config,
                 canceled_by="engine",
                 request_operation_id=None,
+                engine_sell_reason=engine_sell_reason,
             )
             return result.applied
 

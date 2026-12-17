@@ -1133,12 +1133,15 @@ class Dca:
                 # (tp_cancel_failed pattern, fail-closed journal row); a
                 # successful cancel is announced, never silent. The gate
                 # reads the tick's trade snapshot; the lifecycle sell hook
-                # re-checks the slot fresh under the symbol lock.
+                # re-checks the slot fresh under the symbol lock. The raw
+                # sell_reason is durably attributed to the cancel journal
+                # row so the notice feed can name the engine-sell context.
                 if trades.get("manual_limit_order_id"):
                     manual_limit_canceled = (
                         await self.order_lifecycle.cancel_manual_limit_for_engine_sell(
                             str(trades["symbol"]),
                             self.config or {},
+                            engine_sell_reason=sell_reason,
                         )
                     )
                     if not manual_limit_canceled:

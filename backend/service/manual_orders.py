@@ -152,14 +152,37 @@ def retry_request_matches_intent(
     )
 
 
+def _evidence_executed_cost(
+    evidence: dict[str, Any],
+    filled_quantity: float,
+    average_price: float,
+) -> float | None:
+    """Return the evidence-derived executed cost for one receipt figure.
+
+    The exchange evidence's ``cost`` wins when it is present and numeric;
+    otherwise the cost is the evidence-only arithmetic
+    ``filled_quantity x average_price``. The requested order amount is
+    never consulted, so a request-derived figure can never leak in.
+    """
+    raw_cost = evidence.get("cost")
+    if raw_cost is not None:
+        try:
+            return float(raw_cost)
+        except (TypeError, ValueError):
+            pass
+    return filled_quantity * average_price
+
+
 def assemble_manual_buy_receipt(intent: Any) -> dict[str, Any] | None:
     """Assemble receipt figures from durable placement/fill evidence.
 
     The figures come from the persisted fill evidence, never from the
     requested order amount: the intended spend reports what the request
-    planned, while the filled quantity, average price, fee, and exchange
-    order id report what the exchange actually returned. Requested-amount
-    derived fill figures are never synthesized here.
+    planned, while the filled quantity, average price, fee, exchange order
+    id, and executed cost report what the exchange actually returned. The
+    executed cost derives from the exchange evidence (its ``cost``, or the
+    evidence-only arithmetic filled_quantity x average_price).
+    Requested-amount derived fill figures are never synthesized here.
 
     Args:
         intent: The durable placement intent carrying the fill evidence.
@@ -177,6 +200,9 @@ def assemble_manual_buy_receipt(intent: Any) -> dict[str, Any] | None:
         filled_quantity = float(amount)
         average_price = float(price)
         fee = float(evidence.get("fees") or 0.0)
+        executed_cost = _evidence_executed_cost(
+            evidence, filled_quantity, average_price
+        )
     except (TypeError, ValueError):
         return None
     exchange_order_id = evidence.get("orderid")
@@ -187,6 +213,7 @@ def assemble_manual_buy_receipt(intent: Any) -> dict[str, Any] | None:
         "filled_quantity": filled_quantity,
         "average_price": average_price,
         "fee": fee,
+        "executed_cost": executed_cost,
         "exchange_order_id": (
             str(exchange_order_id) if exchange_order_id is not None else None
         ),

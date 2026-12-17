@@ -12,13 +12,16 @@ from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
+import helper
 import model
 from service.database import run_sqlite_write_with_retry
 from service.exchange_capabilities import (
     build_client_order_id,
     exchange_execution_scope,
 )
-from tortoise.exceptions import IntegrityError
+from tortoise.exceptions import BaseORMException, ConfigurationError, IntegrityError
+
+logging = helper.LoggerFactory.get_logger("logs/orders.log", "orders")
 
 
 class PlacementIntentState(StrEnum):
@@ -928,6 +931,264 @@ async def mark_placements_persisted_in_transaction(
 def is_terminal_placement_state(value: Any) -> bool:
     """Return whether a persisted intent is safe as portable audit history."""
     return str(value or "").strip() in TERMINAL_PLACEMENT_STATES
+
+
+# -- Manual-order notice feed (the t7 frontend contract) ---------------------
+#
+# Journal-derived ManualOrderNotice records for the operator banner. The
+# placement-recovery listing does not surface these: a successful engine
+# cancel retires its journal row, and an aborted engine cancel leaves an
+# unlisted INDETERMINATE/RECONCILING row.
+
+# The frozen notice kind vocabulary.
+MANUAL_ORDER_NOTICE_KIND_ENGINE_CANCEL = "engine_cancel"
+MANUAL_ORDER_NOTICE_KIND_FAILURE = "failure"
+
+# The frontend's frozen engine-sell-context vocabulary, rendered verbatim in
+# the banner text. The engine's raw sell_reason maps onto it; the raw value
+# never reaches a notice record. The mapped vocabulary values map to
+# themselves so the mapping is idempotent for pre-mapped durable values.
+_ENGINE_SELL_CONTEXT_BY_REASON: dict[str, str] = {
+    "take_profit": "TP",
+    "trailing_take_profit": "TP",
+    "stop_loss": "SL",
+    "autopilot_timeout": "autopilot",
+    "tp": "TP",
+    "sl": "SL",
+    "autopilot": "autopilot",
+}
+
+# Fail-closed manual-limit cancel dispositions (the aborted-cancel window:
+# the cancel outcome is unresolved, so the armed order may still be live)
+# and the durable quarantine dispositions of a manual-limit placement.
+_MANUAL_ORDER_NOTICE_CANCEL_UNRESOLVED_STATES = frozenset(
+    {
+        PlacementIntentState.INDETERMINATE.value,
+        PlacementIntentState.RECONCILING.value,
+    }
+)
+_MANUAL_ORDER_NOTICE_QUARANTINE_STATES = frozenset(
+    {
+        PlacementIntentState.QUARANTINED.value,
+        PlacementIntentState.RESTORED_QUARANTINED.value,
+    }
+)
+
+# Operator-facing condition text per fail-closed reason code the journal
+# durably records. Unknown codes fall back to a generic condition naming
+# the code.
+_MANUAL_ORDER_NOTICE_CONDITIONS: dict[str, str] = {
+    "cancel_response_lost": (
+        "The exchange cancel response was lost; the armed manual limit "
+        "may still be live."
+    ),
+    "cancel_not_confirmed": "The exchange did not confirm the manual limit cancel.",
+    "cancel_status_still_open": (
+        "The exchange still reports the manual limit order as open."
+    ),
+    "buy_fill_evidence_missing": "Terminal order evidence proved no fill quantity.",
+}
+_ENGINE_CANCEL_CONDITION = (
+    "An engine-driven sell canceled the armed manual limit order."
+)
+_MANUAL_ORDER_CANCEL_UNBLOCK_LABEL = "Reconcile the unresolved manual limit cancel"
+_MANUAL_ORDER_QUARANTINE_UNBLOCK_LABEL = (
+    "Review and repair the quarantined manual limit placement"
+)
+
+
+def map_engine_sell_context(raw: Any) -> str | None:
+    """Map one engine sell reason onto the frontend's context vocabulary.
+
+    Args:
+        raw: The engine's raw sell_reason (or an already-mapped frontend
+            vocabulary value, which maps to itself).
+
+    Returns:
+        'TP', 'SL', or 'autopilot', or None when the reason does not map.
+    """
+    normalized = str(raw or "").strip().lower()
+    if not normalized:
+        return None
+    return _ENGINE_SELL_CONTEXT_BY_REASON.get(normalized)
+
+
+def _manual_limit_cancel_metadata(row: Any) -> dict[str, Any] | None:
+    """Return one journal row's manual-limit cancel metadata, or None.
+
+    The derived CANCEL journal write carries the metadata under the request
+    payload's ``metadata_json``; the operator replay record carries the
+    marker at the request payload's top level. Both shapes are recognized.
+    """
+    request = deserialize_placement_payload(row.request_json)
+    if request.get("manual_limit_cancel") is True:
+        return request
+    metadata: Any = request.get("metadata_json")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("manual_limit_cancel") is not True
+    ):
+        return None
+    return metadata
+
+
+def _is_accumulation_placement(row: Any) -> bool:
+    """Return whether one journal row belongs to the accumulation route.
+
+    Accumulation limit entries share the buy/limit journal shape but belong
+    to the accumulation surface, never the manual-order banner.
+    """
+    request = deserialize_placement_payload(row.request_json)
+    if request.get("accumulation_operation_id"):
+        return True
+    metadata: Any = request.get("metadata_json")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    return isinstance(metadata, dict) and "accumulation" in metadata
+
+
+def _manual_order_notice_condition(reason_code: Any) -> str:
+    """Return the operator-facing condition text for one fail-closed row."""
+    code = str(reason_code or "").strip()
+    text = _MANUAL_ORDER_NOTICE_CONDITIONS.get(code)
+    if text is not None:
+        return text
+    if code:
+        return f"The manual limit placement ended unresolved ({code})."
+    return "The manual limit placement ended unresolved."
+
+
+def _manual_order_notice_timestamp(row: Any) -> str:
+    """Return the ISO-8601 moment one journal row became a notice."""
+    moment = row.completed_at or row.updated_at or row.created_at
+    if moment is None:
+        return datetime.now(timezone.utc).isoformat()
+    return moment.isoformat()
+
+
+def _manual_order_notice_record(
+    row: Any,
+    *,
+    kind: str,
+    engine_sell_context: str | None,
+    condition: str,
+    unblock_label: str | None,
+) -> dict[str, Any]:
+    """Assemble one frozen ManualOrderNotice record from a journal row."""
+    return {
+        "id": str(row.operation_id),
+        "symbol": str(row.symbol),
+        "kind": kind,
+        "engine_sell_context": engine_sell_context,
+        "condition": condition,
+        "unblock_label": unblock_label,
+        "exchange_order_id": (
+            str(row.exchange_order_id) if row.exchange_order_id else None
+        ),
+        "created_at": _manual_order_notice_timestamp(row),
+    }
+
+
+def _manual_order_notice_from_row(row: Any) -> dict[str, Any] | None:
+    """Project one journal row onto a ManualOrderNotice record, or None.
+
+    A confirmed engine cancel (a COMPLETED CANCEL row carrying the
+    manual-limit cancel metadata) becomes an 'engine_cancel' record naming
+    the mapped engine-sell context. An unresolved manual-limit cancel
+    (INDETERMINATE/RECONCILING CANCEL row) and a quarantined manual-limit
+    placement (QUARANTINED/RESTORED_QUARANTINED buy/limit row) each become
+    a 'failure' record naming its condition and unblock action. Every other
+    row surfaces nothing.
+    """
+    state = str(row.state or "")
+    action = str(row.action or "")
+    if action == PlacementAction.CANCEL.value:
+        metadata = _manual_limit_cancel_metadata(row)
+        if metadata is None:
+            return None
+        engine_sell_context = map_engine_sell_context(
+            metadata.get("engine_sell_reason")
+        )
+        if (
+            str(metadata.get("canceled_by") or "") == "engine"
+            and state == PlacementIntentState.COMPLETED.value
+        ):
+            return _manual_order_notice_record(
+                row,
+                kind=MANUAL_ORDER_NOTICE_KIND_ENGINE_CANCEL,
+                engine_sell_context=engine_sell_context,
+                condition=_ENGINE_CANCEL_CONDITION,
+                unblock_label=None,
+            )
+        if state in _MANUAL_ORDER_NOTICE_CANCEL_UNRESOLVED_STATES:
+            return _manual_order_notice_record(
+                row,
+                kind=MANUAL_ORDER_NOTICE_KIND_FAILURE,
+                engine_sell_context=engine_sell_context,
+                condition=_manual_order_notice_condition(row.reason_code),
+                unblock_label=_MANUAL_ORDER_CANCEL_UNBLOCK_LABEL,
+            )
+        return None
+    if (
+        action == PlacementAction.BUY.value
+        and str(row.side or "") == "buy"
+        and str(row.order_type or "") == "limit"
+        and state in _MANUAL_ORDER_NOTICE_QUARANTINE_STATES
+        and not _is_accumulation_placement(row)
+    ):
+        return _manual_order_notice_record(
+            row,
+            kind=MANUAL_ORDER_NOTICE_KIND_FAILURE,
+            engine_sell_context=None,
+            condition=_manual_order_notice_condition(row.reason_code),
+            unblock_label=_MANUAL_ORDER_QUARANTINE_UNBLOCK_LABEL,
+        )
+    return None
+
+
+async def list_manual_order_notices(symbol: str) -> list[dict[str, Any]]:
+    """Return the journal-derived ManualOrderNotice records for one symbol.
+
+    Args:
+        symbol: Trading pair symbol to scope the feed to; rows of other
+            symbols never leak into the result.
+
+    Returns:
+        The notice records (newest first), each carrying the frozen
+        ManualOrderNotice shape (id, symbol, kind, engine_sell_context,
+        condition, unblock_label, exchange_order_id, created_at). Empty
+        when the symbol has no surfaced manual-order journal state or the
+        journal cannot be read (the banner feed degrades gracefully).
+    """
+    normalized = str(symbol or "").strip()
+    if not normalized:
+        return []
+    try:
+        rows = await model.PlacementIntent.filter(symbol=normalized).order_by(
+            "created_at", "id"
+        )
+    except (BaseORMException, RuntimeError, ConfigurationError):
+        logging.error(
+            "Manual order notice feed for %s could not read the placement journal.",
+            normalized,
+            exc_info=True,
+        )
+        return []
+    notices: list[dict[str, Any]] = []
+    for row in rows:
+        notice = _manual_order_notice_from_row(row)
+        if notice is not None:
+            notices.append(notice)
+    notices.sort(key=lambda record: (record["created_at"], record["id"]), reverse=True)
+    return notices
 
 
 def quarantine_restored_intent(row: dict[str, Any]) -> dict[str, Any]:

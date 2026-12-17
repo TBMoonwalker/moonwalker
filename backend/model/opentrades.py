@@ -45,6 +45,10 @@ class OpenTrades(Model):
     manual_limit_order_price = fields.FloatField(null=True)
     manual_limit_order_amount = fields.FloatField(null=True)
     manual_limit_order_armed_at = fields.TextField(null=True)
+    # Latest cumulative fill evidence observed on the armed manual limit
+    # (CCXT fetch-order 'filled' is cumulative): 0 at arm, updated from the
+    # fetch-order evidence the reconcile consumes; NULL when never persisted.
+    manual_limit_order_filled = fields.FloatField(null=True)
     dca_sizing_mode = fields.CharField(max_length=32, default="legacy_factors")
     dca_policy_json = fields.TextField(null=True)
     dca_reference_price = fields.FloatField(default=0.0)

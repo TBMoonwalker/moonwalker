@@ -8,7 +8,7 @@ from litestar.connection import Request
 from litestar.exceptions import SerializationException
 from litestar.handlers import get, post
 from litestar.params import FromPath
-from service import manual_orders
+from service import manual_orders, placement_intents
 from service.config import Config
 from service.placement_repair import (
     PlacementRepairConflict,
@@ -379,6 +379,32 @@ async def dismiss_placement_intent(
         return _placement_repair_error_response(PlacementRepairConflict(str(exc)))
 
 
+@get(path="/orders/manual-order-notices/{symbol:str}")
+async def list_manual_order_notices(symbol: FromPath[str]) -> dict[str, Any]:
+    """List the journal-derived manual-order notices for one symbol.
+
+    The t7 banner contract's feed: ManualOrderNotice records for confirmed
+    engine cancels (``engine_cancel``, naming the TP/SL/autopilot engine
+    sell context) and fail-closed manual-order placements or cancels
+    (``failure``, naming the condition plus its unblock action), scoped to
+    the requested symbol. The placement-recovery listing does not surface
+    these: successful engine cancels retire their journal row and aborted
+    engine cancels leave unlisted INDETERMINATE/RECONCILING rows.
+
+    Args:
+        symbol: Trading pair symbol (e.g., "BTCUSDT").
+
+    Returns:
+        The scoped notice records, newest first.
+
+    Example:
+        {"notices": [{"id": "cancel-...", "symbol": "BTC/USDC", "kind":
+        "engine_cancel", "engine_sell_context": "TP", ...}]}
+    """
+    notices = await placement_intents.list_manual_order_notices(symbol)
+    return {"notices": notices}
+
+
 route_handlers = [
     sell_order,
     buy_order,
@@ -388,4 +414,5 @@ route_handlers = [
     list_placement_recovery,
     repair_placement_intent,
     dismiss_placement_intent,
+    list_manual_order_notices,
 ]
