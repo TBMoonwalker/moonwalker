@@ -40,7 +40,10 @@ import {
     useOpenTradeActions,
 } from '../src/composables/useOpenTradeActions'
 import { manualOrderReceiptStore } from '../src/helpers/manualOrderReceipts'
-import { useManualOrderRecoveryRefreshToken } from '../src/helpers/manualOrderRecoverySignal'
+import {
+    markManualOrderOperationRecovered,
+    useManualOrderRecoveryRefreshToken,
+} from '../src/helpers/manualOrderRecoverySignal'
 import type { OpenTradeRow } from '../src/helpers/openTrades'
 import type { OrderMutationStatus } from '../src/helpers/orderMutations'
 
@@ -1313,6 +1316,54 @@ describe('payload-mismatch rejection keeps the retry id', () => {
         expect(
             operationIds[1],
             'a resolved mismatch must release the retry id',
+        ).not.toBe(operationIds[0])
+    })
+})
+
+// Re-review round-6 P1 contract: a retained operation id belongs to an order
+// placement recovery terminally resolved. Reusing it for a fresh manual buy
+// would let the backend silently dedup against the recovered order (a
+// matching replay returns the journal outcome, no new order) while the
+// dialog reports a false placement success. The terminal recovery result
+// marks the id recovered module-side; the next acquire for the same deal
+// must release the key and mint a fresh identity. A retained id that is
+// NOT recovered keeps the existing reuse contract (pinned by
+// 'reuses the persisted operation id when a second submission follows an
+// indeterminate outcome' above).
+describe('recovered operation ids are never reused', () => {
+    it('mints a fresh operation id after the retained id was terminally recovered', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(mutation('indeterminate'))
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(retainedId).toBeTruthy()
+
+        // Placement recovery resolved the quarantined order under the
+        // retained id (the mark and receipt settlement happen module-side
+        // in the recovery composable's terminal result path).
+        markManualOrderOperationRecovered(retainedId)
+
+        actions.handleManualOrderBuy(row)
+        expect(dialogs.length).toBe(2)
+        setNumberInput(spendInput(), 500)
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const operationIds = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(operationIds).toHaveLength(2)
+        expect(
+            operationIds[1],
+            'a recovered operation id must never be reused; the next manual buy mints a fresh one',
         ).not.toBe(operationIds[0])
     })
 })
