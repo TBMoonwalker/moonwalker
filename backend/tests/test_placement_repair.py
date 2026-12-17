@@ -1542,6 +1542,102 @@ async def test_repair_terminal_evidence_still_resolves_an_acknowledged_manual_li
 
 
 @pytest.mark.asyncio
+async def test_repair_not_found_holds_startup_quarantined_manual_limits(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-review round-8 P0: the repair guard is marking-scoped, not reason-scoped.
+
+    Startup reconciliation quarantines manual-limit rows under
+    exchange_lookup_unavailable (UNAVAILABLE lookups) and buy_fill_unconfirmed
+    (open orders) — reasons the round-6 reason-scoped guard missed, so a
+    subsequent repair NOT_FOUND released the acknowledged row. Any
+    manual-limit-marked row survives the lookup miss until terminal evidence
+    or an explicit dismissal.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+        await _quarantined_manual_limit_buy(reason_code="exchange_lookup_unavailable")
+
+        result = await _service(exchange).repair("manual_limit_buy-test", REPAIR_CONFIG)
+
+        assert result["status"] == "unchanged"
+        intent = await model.PlacementIntent.get(operation_id="manual_limit_buy-test")
+        assert intent.state == "quarantined"
+        assert intent.reason_code == "exchange_lookup_unavailable", (
+            "a lookup miss must not overwrite the durable quarantine reason"
+        )
+        assert [
+            str(row.operation_id)
+            for row in await PlacementIntentService.list_action_required()
+        ] == ["manual_limit_buy-test"], (
+            "the guard stays action-required until evidence or dismissal"
+        )
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_repair_not_found_releases_unmarked_buy_rows(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The round-8 P0 guard is marking-scoped.
+
+    A buy/buy/limit row WITHOUT the t2 manual-order marking (an automated
+    price-capped safety buy) keeps the pinned NOT_FOUND -> REJECTED release
+    (round-4 P1 scoping: only manual submissions set manual_order_type).
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+        await model.PlacementIntent.create(
+            operation_id="automated-limit-test",
+            client_order_id="mw-automated-limit",
+            exchange_order_id="automated-limit-7788",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="buy",
+            side="buy",
+            order_type="limit",
+            state="quarantined",
+            requested_quote=25.0,
+            requested_amount=0.26,
+            maximum_price=95.0,
+            request_json=json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "ordersize": 25.0,
+                    "_execution_scope": REPAIR_SCOPE,
+                }
+            ),
+            reason_code="exchange_lookup_unavailable",
+            error_message="exchange lookup unavailable",
+            completed_at=datetime.now(timezone.utc),
+        )
+
+        result = await _service(exchange).repair("automated-limit-test", REPAIR_CONFIG)
+
+        assert result["status"] == "rejected"
+        intent = await model.PlacementIntent.get(operation_id="automated-limit-test")
+        assert intent.state == "rejected"
+        assert await PlacementIntentService.list_action_required() == []
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_repair_canceled_limit_sell_is_rejected(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
