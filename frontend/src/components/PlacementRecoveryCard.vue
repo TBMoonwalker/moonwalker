@@ -12,9 +12,6 @@
       <!-- Re-review round-7 P3: once every listed placement is resolved the
       card keeps the resolved rows visible, but the heading must stop calling
       for quarantine action (semantic success tag per DESIGN.md). -->
-      <!-- Re-review round-7 P3: once every listed placement is resolved the
-card keeps the resolved rows visible, but the heading must stop calling
-for quarantine action (semantic success tag per DESIGN.md). -->
       <n-tag v-else-if="allResolved" type="success" :bordered="false">All resolved</n-tag>
       <n-tag v-else type="warning" :bordered="false">Quarantined placement</n-tag>
     </div>
