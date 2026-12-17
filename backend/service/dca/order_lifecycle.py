@@ -2789,15 +2789,31 @@ class DcaOrderLifecycle:
                 # as ACCEPTED (the repair endpoint accepts only quarantined
                 # intents). The setter already logged the incident with its
                 # traceback — no duplicate error entry here.
-                await self.placement_intents.transition(
-                    placement.operation_id,
-                    PlacementIntentState.QUARANTINED,
-                    reason_code="manual_limit_arming_unconfirmed",
-                    error_message=(
-                        "The armed manual limit slot could not be persisted "
-                        "after the exchange accepted the order."
-                    ),
-                )
+                quarantine_failed = False
+                try:
+                    await self.placement_intents.transition(
+                        placement.operation_id,
+                        PlacementIntentState.QUARANTINED,
+                        reason_code="manual_limit_arming_unconfirmed",
+                        error_message=(
+                            "The armed manual limit slot could not be "
+                            "persisted after the exchange accepted the "
+                            "order."
+                        ),
+                    )
+                except (BaseORMException, RuntimeError, ValueError):
+                    # Re-review P2: a second DB failure must not bypass
+                    # the typed result. The row stays ACCEPTED — still
+                    # blocking competing placements — and the failure is
+                    # logged; the unconfirmed result still fails closed.
+                    quarantine_failed = True
+                    logging.error(
+                        "Could not quarantine placement %s for %s after the "
+                        "armed-slot write failed; the row stays blocking.",
+                        order_id,
+                        symbol,
+                        exc_info=True,
+                    )
                 return OrderMutationResult(
                     operation_id=str(placement.operation_id or ""),
                     symbol=symbol,
@@ -2806,8 +2822,14 @@ class DcaOrderLifecycle:
                     reason_code="manual_limit_arming_unconfirmed",
                     user_message=(
                         "The manual limit order was placed on the exchange, "
-                        "but Moonwalker could not arm its monitor. Reconcile "
-                        "the order before placing anything new."
+                        "but Moonwalker could not arm its monitor or record "
+                        "the placement for recovery. Reconcile the order "
+                        "before placing anything new."
+                        if quarantine_failed
+                        else "The manual limit order was placed on the "
+                        "exchange, but Moonwalker could not arm its "
+                        "monitor. Reconcile the order before placing "
+                        "anything new."
                     ),
                     exchange_order_id=order_id,
                     client_order_id=str(order.get("client_order_id") or "") or None,

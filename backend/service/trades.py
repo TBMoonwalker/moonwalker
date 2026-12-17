@@ -681,7 +681,8 @@ class Trades:
             return False
         if updated_count <= 0:
             logging.error(
-                "Could not persist manual limit order for %s: open trade missing.",
+                "Could not persist manual limit order %s for %s: open trade missing.",
+                order_id,
                 symbol,
             )
             return False
