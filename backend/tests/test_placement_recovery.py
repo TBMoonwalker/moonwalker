@@ -42,6 +42,10 @@ class _FakeTrades:
     def __init__(self) -> None:
         self.open_rows: list[dict[str, Any]] = []
         self.trade_data: dict[str, Any] | None = None
+        # Re-review round-7 P1: the manual-limit recovery recompute reads
+        # the FRESH deal data (the normal fill booking's getter), staged
+        # separately so a test can make the two differ.
+        self.fresh_trade_data: dict[str, Any] | None = None
         self.set_calls: list[dict[str, Any]] = []
         self.clear_calls: list[dict[str, Any]] = []
 
@@ -55,6 +59,9 @@ class _FakeTrades:
 
     async def get_trades_for_orders(self, _symbol: str) -> dict[str, Any] | None:
         return self.trade_data
+
+    async def get_trades_for_orders_fresh(self, _symbol: str) -> dict[str, Any] | None:
+        return self.fresh_trade_data
 
     async def get_open_trades_by_symbol(
         self,
@@ -1102,3 +1109,116 @@ async def test_real_dca_limit_callbacks_preserve_close_history(
     if partial_timeout:
         assert float(market_submit.await_args.args[1]) == 0.5
     await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_repaired_manual_limit_fill_books_booking_time_so_percentage() -> None:
+    """Re-review round-7 P1: the recovery path books the deal's P&L at
+    BOOKING time, mirroring the normal manual-limit fill booking — the
+    arming-time snapshot is stale once the market moved while the
+    placement sat quarantined, and the next safety order's threshold
+    derives from the booked value."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = {
+        "symbol": "BTC/USDC",
+        "price": 95.0,
+        "amount": 0.26,
+        "ordersize": 25.0,
+    }
+    # The deal moved since arming: (100 - 90) / 90 * 100 ~= 11.11 —
+    # different from the arming snapshot below.
+    trades.fresh_trade_data = {
+        "current_price": 100.0,
+        "total_cost": 90.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        {"id": "manual-limit-1", "status": "closed"},
+        {},
+    )
+
+    assert result is True
+    assert buys[0]["so_percentage"] == pytest.approx(11.111111, rel=1e-4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fresh_trade_data",
+    [
+        None,
+        # Missing cost/amount fields: the P&L math raises.
+        {"current_price": 100.0},
+    ],
+)
+async def test_repaired_manual_limit_fill_fails_closed_without_deal_data(
+    fresh_trade_data,
+) -> None:
+    """A repaired fill never books a divergent threshold: when the deal
+    cannot be loaded or the P&L math cannot run, the resume fails closed
+    and the row stays quarantined for retry."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = {
+        "symbol": "BTC/USDC",
+        "price": 95.0,
+        "amount": 0.26,
+        "ordersize": 25.0,
+    }
+    trades.fresh_trade_data = fresh_trade_data
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        {"id": "manual-limit-1", "status": "closed"},
+        {},
+    )
+
+    assert result is False
+    assert buys == []
+
+
+@pytest.mark.asyncio
+async def test_unmarked_buy_recovery_keeps_the_request_so_percentage() -> None:
+    """The round-7 P1 recompute is marking-scoped: a buy row WITHOUT the
+    manual-order marking keeps the existing carry-over (the fresh deal
+    data is a trap — recomputing it would fail this test)."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = {
+        "symbol": "BTC/USDC",
+        "price": 95.0,
+        "amount": 0.26,
+        "ordersize": 25.0,
+    }
+    trades.fresh_trade_data = {
+        "current_price": 999.0,
+        "total_cost": 1.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={"symbol": "BTC/USDC", "so_percentage": -3.25},
+        ),
+        {"id": "buy-1", "status": "closed"},
+        {},
+    )
+
+    assert result is True
+    assert buys[0]["so_percentage"] == -3.25
