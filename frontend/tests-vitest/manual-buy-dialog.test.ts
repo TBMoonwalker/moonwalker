@@ -40,6 +40,7 @@ import {
     useOpenTradeActions,
 } from '../src/composables/useOpenTradeActions'
 import { manualOrderReceiptStore } from '../src/helpers/manualOrderReceipts'
+import { useManualOrderRecoveryRefreshToken } from '../src/helpers/manualOrderRecoverySignal'
 import type { OpenTradeRow } from '../src/helpers/openTrades'
 import type { OrderMutationStatus } from '../src/helpers/orderMutations'
 
@@ -1113,6 +1114,65 @@ describe('confirmed manual-limit arm result', () => {
                 .some((receipt) => receipt.operationId === armOperationId),
             'a confirmed arm must not publish an awaiting receipt (the armed indicator is the monitoring surface)',
         ).toBe(false)
+    })
+})
+
+// Re-review P1 contract: when the backend reports the unconfirmed arm
+// (manual_limit_arming_unconfirmed — the placement quarantined for
+// placement recovery), the client must signal the recovery surfaces to
+// refresh so the failure notice and recovery controls appear without a
+// page reload. A confirmed arm (or any other outcome) must not signal.
+describe('unconfirmed arm signals the recovery surfaces', () => {
+    it('signals the refresh when the backend reports an unconfirmed arm', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'indeterminate',
+                'manual_limit_arming_unconfirmed',
+                'The manual limit order was placed on the exchange, but Moonwalker could not arm its monitor. Reconcile the order before placing anything new.',
+            ),
+        )
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+
+        actions.handleManualOrderBuy(row)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 95)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            token.value,
+            'an unconfirmed arm must signal the recovery surfaces to refresh',
+        ).toBe(before + 1)
+    })
+
+    it('does not signal the refresh for a confirmed arm', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(
+            mutation(
+                'indeterminate',
+                'manual_limit_arming_pending',
+                'The manual limit order was placed and is monitored; the fill outcome is not yet known.',
+            ),
+        )
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+
+        actions.handleManualOrderBuy(row)
+        switchOrderType('limit')
+        setNumberInput(spendInput(), 500)
+        setNumberInput(limitPriceInput(), 95)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            token.value,
+            'a confirmed arm must not signal the recovery surfaces',
+        ).toBe(before)
     })
 })
 
