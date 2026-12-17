@@ -329,6 +329,43 @@ def deserialize_placement_payload(raw_value: Any) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+@dataclass(frozen=True)
+class ManualLimitGuardEvidence:
+    """The single evidence determination every manual-limit guard path consults.
+
+    Re-review round-9 P2 consolidation: T15/T18/T22's pointwise inline
+    derivations are replaced by this one predicate — every path that can
+    release/retry/quarantine/settle a marked row consults it, so the
+    marking and the acknowledgment evidence can never diverge between
+    paths.
+    """
+
+    marked: bool
+    """True when the row carries the t2 manual-limit marking: the
+    buy/buy/limit shape + manual_order_type='limit' in the recorded
+    request (the round-4 P1 scoping — only manual submissions set it)."""
+
+    acknowledged: bool
+    """True when the journal holds durable acknowledgment evidence — the
+    exchange order id recorded at the acknowledgment transition."""
+
+
+def manual_limit_guard_evidence(intent: Any) -> ManualLimitGuardEvidence:
+    """Determine one placement row's guard evidence (marking + acknowledgment)."""
+    recorded_request = deserialize_placement_payload(intent.request_json)
+    marked = (
+        str(intent.action) == PlacementAction.BUY.value
+        and str(intent.side) == "buy"
+        and str(intent.order_type) == "limit"
+        and str(recorded_request.get("manual_order_type") or "").strip().lower()
+        == "limit"
+    )
+    return ManualLimitGuardEvidence(
+        marked=marked,
+        acknowledged=bool(intent.exchange_order_id),
+    )
+
+
 def _placement_identity_payload(raw_value: Any) -> dict[str, Any]:
     """Return the stable economic identity of one persisted request."""
     payload = (
@@ -472,11 +509,9 @@ class PlacementIntentService:
                         .all()
                     )
                     for candidate in candidates:
-                        recorded = deserialize_placement_payload(candidate.request_json)
-                        if (
-                            str(recorded.get("manual_order_type") or "").strip().lower()
-                            == "limit"
-                        ):
+                        # Re-review round-9 P2: the marking check consults
+                        # the consolidated predicate — no inline derivation.
+                        if manual_limit_guard_evidence(candidate).marked:
                             pending = candidate
                             break
                 if pending is not None:

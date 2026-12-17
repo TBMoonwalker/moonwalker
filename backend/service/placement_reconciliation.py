@@ -22,6 +22,7 @@ from service.placement_intents import (
     deserialize_placement_payload,
     has_execution_scope,
     is_exchange_placement_enabled,
+    manual_limit_guard_evidence,
     placement_scope_matches,
 )
 from service.placement_repair import (
@@ -296,26 +297,18 @@ class PlacementReconciler:
             )
             return PlacementIntentState.ACCEPTED.value
         if lookup.status == ExchangeOrderLookupStatus.NOT_FOUND:
-            # Re-review round-7 P0: an acknowledged manual limit is never
-            # released by a lookup miss — the double-write-failure arming
-            # path leaves the row ACCEPTED carrying the exchange order id
-            # (the order may still be live); the runtime reconciler keeps
-            # accepted buys blocking on unresolved lookups, and this
-            # extends the rule to startup (t2 manual-limit marking; round-4
-            # P1 scoping keeps the release for unmarked rows). Round-8 P1:
-            # durable acknowledgment (the exchange order id) is required —
-            # a never-submitted row releases instead. Quarantine under the
-            # recovery reason so the T15 repair guard, notice, card, and
-            # startup gate own it until an operator resolves it.
-            recorded_request = deserialize_placement_payload(intent.request_json)
-            if (
-                bool(intent.exchange_order_id)
-                and str(intent.action) == PlacementAction.BUY.value
-                and str(intent.side) == "buy"
-                and str(intent.order_type) == "limit"
-                and str(recorded_request.get("manual_order_type") or "").strip().lower()
-                == "limit"
-            ):
+            # Re-review round-7 P0 / round-8 P1 / round-9 P2: a marked
+            # manual limit with durable acknowledgment (the exchange
+            # order id — the double-write-failure arming row may still
+            # be live) is never released by a lookup miss; this extends
+            # the runtime reconciler's rule to startup. The predicate
+            # supplies the evidence (marking + acknowledgment; round-4
+            # P1 scoping keeps the release for unmarked and
+            # never-acked rows). Quarantine under the recovery reason
+            # so the T15 repair guard, notice, card, and startup gate
+            # own it until an operator resolves it.
+            guard_evidence = manual_limit_guard_evidence(intent)
+            if guard_evidence.marked and guard_evidence.acknowledged:
                 await self._quarantine(
                     operation_id,
                     reason_code="manual_limit_arming_unconfirmed",

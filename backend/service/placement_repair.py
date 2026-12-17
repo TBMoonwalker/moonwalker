@@ -33,6 +33,7 @@ from service.placement_intents import (
     deserialize_placement_payload,
     has_execution_scope,
     is_exchange_placement_enabled,
+    manual_limit_guard_evidence,
     placement_scope_matches,
 )
 
@@ -200,32 +201,34 @@ class PlacementRepairService:
                 "The exchange account scope changed during lookup. Retry with the correct account.",
             )
         if lookup.status == ExchangeOrderLookupStatus.NOT_FOUND:
-            # Re-review round-6 P0 / round-8 P0: an acknowledged manual
-            # limit is never released by a lookup miss — the exchange
-            # acknowledged these orders; a miss contradicts that evidence
-            # (the runtime reconciler keeps accepted buys blocking on
-            # unresolved lookups). MARKING-scoped (round-8 P0): startup
-            # quarantines manual-limit rows under other reasons
-            # (exchange_lookup_unavailable, buy_fill_unconfirmed), so one
-            # reason code left those releasable. Any t2-marked row stays
-            # quarantined — reservation and guard held — until terminal
-            # evidence or an explicit dismissal. Unmarked rows (engine
-            # sells, automated safety buys) keep the pinned release.
-            recorded_request = deserialize_placement_payload(intent.request_json)
-            if (
-                str(intent.action) == PlacementAction.BUY.value
-                and str(intent.side) == "buy"
-                and str(intent.order_type) == "limit"
-                and str(recorded_request.get("manual_order_type") or "").strip().lower()
-                == "limit"
-            ):
+            # Re-review round-6 P0 / round-8 P0 / round-9 P2: a marked
+            # manual limit is never released by a lookup miss — the
+            # exchange may still hold the order; reservation and guard
+            # stay held until terminal evidence or an explicit dismissal.
+            # MARKING-scoped (round-8 P0): unmarked rows keep the pinned
+            # release. Round-9 P2: the evidence comes from the
+            # consolidated predicate; guidance claims an acknowledgment
+            # only when the journal holds the exchange order id —
+            # never-acked rows get uncertainty wording instead.
+            guard_evidence = manual_limit_guard_evidence(intent)
+            if guard_evidence.marked:
+                if guard_evidence.acknowledged:
+                    return self._unchanged(
+                        intent,
+                        "The exchange lookup found no order, but this placement "
+                        "was acknowledged by the exchange during its session; "
+                        "the lookup may be transient or account-mismatched. "
+                        "Retry when the exchange is reachable, or dismiss after "
+                        "manual review.",
+                    )
                 return self._unchanged(
                     intent,
-                    "The exchange lookup found no order, but this placement "
-                    "was acknowledged by the exchange during its session; "
-                    "the lookup may be transient or account-mismatched. "
-                    "Retry when the exchange is reachable, or dismiss after "
-                    "manual review.",
+                    "The exchange lookup found no order, and the journal holds "
+                    "no acknowledgment evidence for this placement — it may "
+                    "never have reached the exchange, or the acknowledgment "
+                    "may have been lost. The lookup may be transient or "
+                    "account-mismatched. Retry when the exchange is reachable, "
+                    "or dismiss after manual review.",
                 )
             released = await self.intents.release_quarantine(
                 str(intent.operation_id),
