@@ -1,3 +1,5 @@
+import type { ManualOrderReceiptCarrier } from './manualOrderReceipts'
+
 export type OrderMutationStatus =
     | 'applied'
     | 'deduplicated'
@@ -16,6 +18,9 @@ interface OrderMutationResult {
     exchange_order_id: string | null
     client_order_id: string | null
     persisted_execution_id: string | null
+    // The t3 receipt carrier: present when the backend assembled fill
+    // evidence for the order (omitted when there is no fill evidence).
+    receipt?: ManualOrderReceiptCarrier | null
 }
 
 export interface OrderMutationResponse {

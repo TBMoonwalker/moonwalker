@@ -1,6 +1,14 @@
 <template>
     <n-flex class="closed-trade-replay-shell">
         <n-card class="closed-trade-timeline-card">
+            <ManualOrderReceipt
+                v-for="receipt in dealReceipts"
+                :key="receipt.operationId"
+                class="closed-manual-receipt"
+                :receipt="receipt"
+                @check-status="checkOrderStatus"
+                @dismiss="dismissDealReceipt"
+            />
             <n-alert
                 v-if="showPartialReplayNotice"
                 type="warning"
@@ -50,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { fetchJson } from '../api/client'
 import {
@@ -61,8 +69,13 @@ import {
     toNumberOrZero,
 } from '../helpers/tradeTable'
 import type { TimeframeChoice } from '../helpers/openTrades'
+import {
+    manualOrderReceiptStore,
+    type ManualOrderReceipt as ManualOrderReceiptRecord,
+} from '../helpers/manualOrderReceipts'
 import type { ClosedTradeRow, TradeExecutionRow } from '../stores/trades'
 import TradeReplayChart from './TradeReplayChart.vue'
+import ManualOrderReceipt from './ManualOrderReceipt.vue'
 
 const BUY_MARKER_COLOR = '#2E7D5B'
 const BUY_LINE_COLOR = '#1D5C49'
@@ -85,6 +98,35 @@ const props = defineProps<{
 const executions = ref<TradeExecutionRow[]>([])
 const loadError = ref('')
 const isLoading = ref(false)
+
+// The persisted receipt re-renders inside the closed row so it is always
+// re-readable: the store singleton feeds the row, filtered to its own deal.
+const receiptStore = manualOrderReceiptStore()
+const receiptRevision = ref(0)
+let unsubscribeReceipts: (() => void) | null = null
+const dealReceipts = computed<ManualOrderReceiptRecord[]>(() => {
+    void receiptRevision.value
+    const dealId = props.rowData.deal_id ?? null
+    if (!dealId) return []
+    return receiptStore.list().filter((receipt) => receipt.dealId === dealId)
+})
+
+function dismissDealReceipt(receipt: ManualOrderReceiptRecord): void {
+    // One dismissal rule: the explicit dismissal removes the receipt for
+    // good (the store records it across reloads and tabs).
+    receiptStore.dismiss(receipt.operationId)
+}
+
+function checkOrderStatus(): void {
+    // The status check routes to the placement journal: scroll to the
+    // recovery panel while a placement is unresolved, and refresh this
+    // row's execution replay so the newest journal state is readable.
+    const recovery = document.querySelector('[aria-label="Placement recovery"]')
+    if (recovery instanceof HTMLElement) {
+        recovery.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    void loadExecutions()
+}
 
 const sortedExecutions = computed(() =>
     [...executions.value].sort(
@@ -377,6 +419,14 @@ function getBuyTitle(
     buyIndex: number,
     baseOrderIndex: number,
 ): string {
+    if (execution.role === 'manual_order') {
+        // A real manual order, named by its order type — distinguishable
+        // from the 'Recorded buy' ledger record and from strategy safety
+        // orders.
+        const orderType = String(execution.order_type ?? '').trim()
+        const typeSuffix = orderType ? ` (${orderType})` : ''
+        return `Manual buy${typeSuffix}`
+    }
     if (execution.role === 'manual_buy') {
         return 'Recorded buy'
     }
@@ -418,7 +468,7 @@ function getBuyLineTitle(
     buyIndex: number,
     baseOrderIndex: number,
 ): string {
-    if (execution.role === 'manual_buy') {
+    if (execution.role === 'manual_order' || execution.role === 'manual_buy') {
         return 'MANUAL'
     }
     if (execution.role === 'base_order') {
@@ -465,7 +515,15 @@ async function loadExecutions(): Promise<void> {
 }
 
 onMounted(() => {
+    unsubscribeReceipts = receiptStore.subscribe(() => {
+        receiptRevision.value += 1
+    })
     void loadExecutions()
+})
+
+onBeforeUnmount(() => {
+    unsubscribeReceipts?.()
+    unsubscribeReceipts = null
 })
 </script>
 
@@ -487,6 +545,10 @@ onMounted(() => {
 }
 
 .replay-notice {
+    margin-bottom: 12px;
+}
+
+.closed-manual-receipt {
     margin-bottom: 12px;
 }
 

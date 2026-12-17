@@ -24,6 +24,10 @@ import {
     type OpenTradeRow,
 } from '../helpers/openTrades'
 import {
+    createManualOrderReceipt,
+    manualOrderReceiptStore,
+} from '../helpers/manualOrderReceipts'
+import {
     createOrderOperationRegistry,
     orderMutationApplied,
     orderMutationFailureMessage,
@@ -849,6 +853,39 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
             )
         }
 
+        // The submission writes the receipt record: an applied result
+        // publishes the filled claim carrying the carrier's evidence
+        // figures; an unknown outcome (indeterminate/quarantined, or a
+        // request that returned no result) persists the awaiting receipt
+        // bound to the operation id.
+        function publishManualOrderReceipt(
+            state: 'filled' | 'awaiting',
+            requestOperationId: string,
+            result: OrderMutationResponse | null,
+        ): void {
+            const [base, quoteCurrency] = splitTradeSymbol(data.symbol)
+            manualOrderReceiptStore().publish(
+                createManualOrderReceipt({
+                    operationId:
+                        result?.mutation?.operation_id || requestOperationId,
+                    symbol: data.symbol,
+                    dealId: data.deal_id ?? null,
+                    orderType: orderType.value,
+                    base,
+                    quote: quoteCurrency.toUpperCase(),
+                    state,
+                    requestedSpend:
+                        typeof spend.value === 'number' &&
+                        Number.isFinite(spend.value)
+                            ? spend.value
+                            : null,
+                    limitPrice:
+                        orderType.value === 'limit' ? limitPrice.value : null,
+                    carrier: result?.mutation?.receipt ?? null,
+                }),
+            )
+        }
+
         const d = options.dialog.info({
             title: `Manual buy for ${data.symbol}`,
             content: () => renderManualOrderDialogContent(),
@@ -908,6 +945,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         orderMutationRequiresReconciliation(result)
                     if (orderMutationApplied(result, 'new_so')) {
                         operationRegistry.release(operationKey)
+                        publishManualOrderReceipt('filled', operationId, result)
                         options.message.success(
                             `Placed ${orderAmount} ${quote} manual ${orderType.value} buy for ${data.symbol}`,
                         )
@@ -925,6 +963,12 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                     }
                     if (!requiresReconciliation) {
                         operationRegistry.release(operationKey)
+                    }
+                    if (requiresReconciliation) {
+                        // The exchange outcome is unknown: the awaiting
+                        // receipt keeps the surface honest until the
+                        // journal resolves the operation.
+                        publishManualOrderReceipt('awaiting', operationId, result)
                     }
                     rejection.value = requiresReconciliation
                         ? {
@@ -948,6 +992,10 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                 } catch (error) {
                     inFlight.value = false
                     d.loading = false
+                    // The request did not return a result: the outcome is
+                    // unknown, so the awaiting receipt persists until the
+                    // journal resolves the operation.
+                    publishManualOrderReceipt('awaiting', operationId, null)
                     options.message.error(
                         `${extractApiErrorMessage(error, 'The manual buy request did not return a result.')} Do not submit a new order. Retry this action to reuse operation ID: ${operationId}`,
                         { duration: 0, closable: true },
@@ -956,6 +1004,63 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                 }
             },
         })
+    }
+
+    // handleCancelManualLimit: the armed indicator's explicit cancel
+    // command — an explicit mutation-contract call with no confirmation
+    // dialog interposed. The operation id is registry-persisted: an
+    // unresolved (indeterminate/quarantined) cancel keeps its id so a retry
+    // never mints a parallel cancel order; an applied result confirms and
+    // releases it.
+    async function handleCancelManualLimit(
+        data: OpenTradeRow,
+    ): Promise<void> {
+        const operationKey = `cancel_manual_limit:${data.deal_id || data.symbol}`
+        const [symbol, currency] = splitTradeSymbol(data.symbol.toLowerCase())
+        const operationId = operationRegistry.acquire(
+            operationKey,
+            'cancel_manual_limit',
+        )
+        try {
+            const result = await fetchJson<OrderMutationResponse>(
+                `/orders/cancel-manual-limit/${symbol}-${currency}`,
+                {
+                    method: 'POST',
+                    headers: {
+                        [MOONWALKER_OPERATION_HEADER]: operationId,
+                    },
+                },
+            )
+            if (orderMutationApplied(result, 'cancel')) {
+                operationRegistry.release(operationKey)
+                options.message.success(
+                    `Cancelled the armed manual limit for ${data.symbol}`,
+                )
+                return
+            }
+            const requiresReconciliation =
+                orderMutationRequiresReconciliation(result)
+            if (!requiresReconciliation) {
+                operationRegistry.release(operationKey)
+            }
+            options.message.error(
+                orderMutationFailureMessage(
+                    result,
+                    `Failed to cancel the armed manual limit for ${data.symbol}`,
+                ),
+                requiresReconciliation
+                    ? { duration: 0, closable: true }
+                    : undefined,
+            )
+        } catch (error) {
+            options.message.error(
+                extractApiErrorMessage(
+                    error,
+                    `The cancel request did not return a result for ${data.symbol}.`,
+                ),
+                { duration: 0, closable: true },
+            )
+        }
     }
 
     function handleAddManualBuy(data: OpenTradeRow): void {
@@ -1208,6 +1313,7 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
         handleAddManualBuy,
         handleDealBuy,
         handleManualOrderBuy,
+        handleCancelManualLimit,
         handleDealSell,
         handleDealStop,
         handleDealDeny,

@@ -39,6 +39,7 @@
             :row-data="mobileTradeDetailsRow"
             :min-timeframe="configuredMinTimeframe"
             :on-add-order-manually="handleMobileAddOrderManually"
+            :on-cancel-manual-limit="handleMobileCancelManualLimit"
             :manual-action-disabled="!dcaDataFresh"
             :accumulation-intent="accumulationIntent?.symbol === mobileTradeDetailsRow.symbol ? accumulationIntent : null"
         />
@@ -206,6 +207,7 @@ const {
     handleDealStop,
     handleDealDeny,
     handleManualOrderBuy,
+    handleCancelManualLimit,
     canRetry,
 } = useOpenTradeActions({
     availableFunds,
@@ -250,6 +252,7 @@ const {
     },
     onAddManualBuy: handleAddManualBuy,
     onManualOrderBuy: handleManualOrderBuy,
+    onCancelManualLimit: handleCancelManualLimit,
     onDealSell: handleDealSell,
     onDealStop: handleDealStop,
     onDealDeny: handleDealDeny,
@@ -346,6 +349,12 @@ function clearMobileTradeDetails(): void {
 function handleMobileAddOrderManually(): void {
     if (mobileTradeDetailsRow.value) {
         handleAddManualBuy(mobileTradeDetailsRow.value)
+    }
+}
+
+function handleMobileCancelManualLimit(): void {
+    if (mobileTradeDetailsRow.value) {
+        void handleCancelManualLimit(mobileTradeDetailsRow.value)
     }
 }
 

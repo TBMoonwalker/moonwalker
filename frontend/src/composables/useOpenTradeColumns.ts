@@ -46,6 +46,7 @@ interface UseOpenTradeColumnsOptions {
     missionActionErrors: Record<string, string | null>
     onAddManualBuy: (rowData: OpenTradeRow) => void
     onManualOrderBuy: (rowData: OpenTradeRow) => void
+    onCancelManualLimit?: (rowData: OpenTradeRow) => void
     onDealSell: (rowData: OpenTradeRow) => void
     onDealStop: (rowData: OpenTradeRow) => void
     onDealDeny: (rowData: OpenTradeRow) => void
@@ -384,6 +385,9 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         rowData,
                         minTimeframe: options.configuredMinTimeframe.value,
                         onAddOrderManually: () => options.onAddManualBuy(rowData),
+                        onCancelManualLimit: options.onCancelManualLimit
+                            ? () => options.onCancelManualLimit?.(rowData)
+                            : undefined,
                         manualActionDisabled: options.dcaDataFresh?.value === false,
                         accumulationIntent: options.accumulationIntent?.value?.symbol === rowData.symbol ? options.accumulationIntent.value : null,
                     }),

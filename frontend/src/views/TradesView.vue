@@ -19,6 +19,7 @@ const OpenTrades = defineAsyncComponent(() => import('../components/OpenTrades.v
 const ClosedTrades = defineAsyncComponent(() => import('../components/ClosedTrades.vue'))
 const UnsellableTrades = defineAsyncComponent(() => import('../components/UnsellableTrades.vue'))
 const PlacementRecoveryCard = defineAsyncComponent(() => import('../components/PlacementRecoveryCard.vue'))
+const ManualOrderNotices = defineAsyncComponent(() => import('../components/ManualOrderNotices.vue'))
 const UpnlChart = defineAsyncComponent(() => import('@/components/UpnlChart.vue'))
 const Charts = defineAsyncComponent(() => import('@/components/Charts.vue'))
 
@@ -117,6 +118,14 @@ const delistingWarnings = computed(() => {
   return (openTradesState.data.value as DelistingWarningRow[]).filter(
     (row) => Boolean(row.delisting_warning),
   )
+})
+// The manual-order notice feed is scoped to the open trades: the engine
+// cancel and fail-closed announcements concern positions being held.
+const openTradeSymbols = computed(() => {
+  if (!Array.isArray(openTradesState.data.value)) return []
+  return (openTradesState.data.value as { symbol?: string }[])
+    .map((row) => String(row.symbol ?? '').trim())
+    .filter(Boolean)
 })
 const delistingWarningCopy = computed(() => {
   const affected = delistingWarnings.value.map((row) => {
@@ -232,6 +241,8 @@ const admissionToneClass = computed(() =>
     </header>
 
     <PlacementRecoveryCard />
+
+    <ManualOrderNotices :symbols="openTradeSymbols" />
 
     <n-alert
       v-if="delistingWarnings.length > 0"

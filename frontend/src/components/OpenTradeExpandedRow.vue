@@ -2,6 +2,20 @@
   <div class="expanded-trade-container">
     <n-flex class="expanded-trade-layout">
         <n-card class="expanded-order-card">
+            <ManualLimitMonitor
+                v-if="armedState"
+                class="expanded-manual-limit-monitor"
+                :armed="armedState"
+                @cancel="emitCancelManualLimit"
+            />
+            <ManualOrderReceipt
+                v-for="receipt in dealReceipts"
+                :key="receipt.operationId"
+                class="expanded-manual-receipt"
+                :receipt="receipt"
+                @check-status="checkOrderStatus"
+                @dismiss="dismissDealReceipt"
+            />
             <AccumulationOutlook v-if="accumulation?.detail.value" :detail="accumulation.detail.value" :fresh="accumulation.fresh.value" compact />
             <RecoveryDcaStatus :trade="rowData" v-else-if="!accumulation" />
             <p v-if="!executionHistoryResolved" role="status">Loading order history…</p>
@@ -50,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton } from 'naive-ui/es/button'
 
 import { fetchJson } from '../api/client'
@@ -59,7 +73,15 @@ import RecoveryDcaStatus from './RecoveryDcaStatus.vue'
 import AccumulationTradeStatus from './AccumulationTradeStatus.vue'
 import AccumulationOrderTimeline from './AccumulationOrderTimeline.vue'
 import AccumulationOutlook from './AccumulationOutlook.vue'
+import ManualLimitMonitor from './ManualLimitMonitor.vue'
+import ManualOrderReceipt from './ManualOrderReceipt.vue'
 import { useAccumulationPanel } from '../composables/useAccumulationPanel'
+import {
+    manualLimitArmedStateFromRow,
+    manualOrderReceiptStore,
+    type ManualLimitArmedState,
+    type ManualOrderReceipt as ManualOrderReceiptRecord,
+} from '../helpers/manualOrderReceipts'
 import {
     formatAssetAmount,
     formatPercent,
@@ -98,6 +120,13 @@ type OrderData = {
     dca_last_decision_json?: string | null
     baseorder?: OrderData
     safetyorder?: OrderData[]
+    // The durable armed-limit projection rides the row payload: the armed
+    // indicator renders from it on load, without any submission.
+    manual_limit_order_id?: string | null
+    manual_limit_order_price?: number | null
+    manual_limit_order_amount?: number | null
+    manual_limit_order_armed_at?: string | null
+    manual_limit_order_filled?: number | null
 }
 
 const props = defineProps<{
@@ -105,10 +134,61 @@ const props = defineProps<{
     minTimeframe: TimeframeChoice
     accumulationIntent?: { action: string; id: number } | null
     onAddOrderManually?: (rowData: RowData) => void
+    onCancelManualLimit?: (rowData: RowData) => void
     manualActionDisabled?: boolean
 }>()
 
 const accumulation = props.rowData.lifecycle_mode === 'accumulation' ? useAccumulationPanel(props.rowData.symbol) : null
+
+// The armed indicator derives from the durable row projection on load: the
+// surface renders after a reload/restart without firing any submission.
+const armedState = computed<ManualLimitArmedState | null>(() =>
+    manualLimitArmedStateFromRow(props.rowData),
+)
+
+// The persisted receipt re-renders inside the expanded row so it is always
+// re-readable: the store singleton feeds the row, filtered to its own deal.
+const receiptStore = manualOrderReceiptStore()
+const receiptRevision = ref(0)
+let unsubscribeReceipts: (() => void) | null = null
+onMounted(() => {
+    unsubscribeReceipts = receiptStore.subscribe(() => {
+        receiptRevision.value += 1
+    })
+})
+onBeforeUnmount(() => {
+    unsubscribeReceipts?.()
+    unsubscribeReceipts = null
+})
+const dealReceipts = computed<ManualOrderReceiptRecord[]>(() => {
+    void receiptRevision.value
+    const dealId = props.rowData.deal_id ?? null
+    if (!dealId) return []
+    return receiptStore.list().filter((receipt) => receipt.dealId === dealId)
+})
+
+function dismissDealReceipt(receipt: ManualOrderReceiptRecord): void {
+    // One dismissal rule: the explicit dismissal removes the receipt for
+    // good (the store records it across reloads and tabs).
+    receiptStore.dismiss(receipt.operationId)
+}
+
+function checkOrderStatus(): void {
+    // The status check routes to the placement journal: scroll to the
+    // recovery panel while a placement is unresolved, and refresh this
+    // row's order history so the newest journal state is readable.
+    const recovery = document.querySelector('[aria-label="Placement recovery"]')
+    if (recovery instanceof HTMLElement) {
+        recovery.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    void loadExecutions()
+}
+
+function emitCancelManualLimit(): void {
+    if (typeof props.onCancelManualLimit === 'function') {
+        props.onCancelManualLimit(props.rowData)
+    }
+}
 
 const BUY_MARKER_COLOR = '#2E7D5B'
 const BUY_LINE_COLOR = '#1D5C49'
@@ -379,6 +459,14 @@ function getBuyTitle(
     if (execution.role === 'accumulation_buy') {
         return buyIndex === 1 ? 'Initial buy' : `Accumulation buy ${buyIndex - 1}`
     }
+    if (execution.role === 'manual_order') {
+        // A real manual order, named by its order type — distinguishable
+        // from the 'Recorded buy' ledger record and from strategy safety
+        // orders.
+        const orderType = String(execution.order_type ?? '').trim()
+        const typeSuffix = orderType ? ` (${orderType})` : ''
+        return `Manual buy${typeSuffix}`
+    }
     if (execution.role === 'manual_buy') {
         return 'Recorded buy'
     }
@@ -409,7 +497,7 @@ function getBuyLineTitle(
     if (execution.role === 'accumulation_buy') {
         return buyIndex === 1 ? 'INITIAL' : `ACC${buyIndex - 1}`
     }
-    if (execution.role === 'manual_buy') {
+    if (execution.role === 'manual_order' || execution.role === 'manual_buy') {
         return 'MANUAL'
     }
     if (execution.role === 'base_order') {
@@ -524,6 +612,11 @@ watch([
     display: flex;
     justify-content: flex-end;
     margin-top: 10px;
+}
+
+.expanded-manual-limit-monitor,
+.expanded-manual-receipt {
+    margin-bottom: 12px;
 }
 
 .manual-order-actions :deep(.manual-order-button) {
