@@ -1676,6 +1676,17 @@ async def test_arming_is_blocked_by_a_quarantined_manual_limit_placement(
         state=PlacementIntentState.QUARANTINED.value,
         deal_id=env.deal_id,
         reason_code="manual_limit_arming_unconfirmed",
+        # The t2 marking contract: the guard scopes on the manual-limit
+        # marking, so the staged row carries it (round-4 P1).
+        request_json=json.dumps(
+            {
+                "symbol": SYMBOL,
+                "ordersize": ORDERSIZE,
+                "manual_order_type": "limit",
+                "limit_price": LIMIT_PRICE_FLOAT,
+            },
+            sort_keys=True,
+        ),
     )
     config = env.config_service.snapshot()
 
