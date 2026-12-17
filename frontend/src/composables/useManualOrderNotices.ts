@@ -8,6 +8,7 @@ import {
     type ManualOrderNotice,
     type ManualOrderNoticeWire,
 } from '../helpers/manualOrderReceipts'
+import { useManualOrderRecoveryRefreshToken } from '../helpers/manualOrderRecoverySignal'
 
 interface ManualOrderNoticesResponse {
     notices?: unknown
@@ -81,6 +82,12 @@ export function useManualOrderNotices(symbols: () => string[]) {
             void reload()
         },
     )
+    // Re-review P1: an unconfirmed manual-limit arm quarantines the
+    // placement; refresh the feed in place so the failure notice appears
+    // without a page reload.
+    watch(useManualOrderRecoveryRefreshToken(), () => {
+        void reload()
+    })
 
     return {
         notices: activeNotices,

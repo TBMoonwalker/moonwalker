@@ -132,8 +132,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted } from 'vue'
+import { computed, nextTick, onMounted, watch } from 'vue'
 import { usePlacementRecovery } from '../composables/usePlacementRecovery'
+import { useManualOrderRecoveryRefreshToken } from '../helpers/manualOrderRecoverySignal'
 import type { PlacementRecoveryActionState } from '../composables/usePlacementRecovery'
 import type {
   PlacementRecoveryActionStatus,
@@ -228,6 +229,10 @@ function closeDismissForm(): void {
 }
 
 onMounted(() => { void load() })
+// Re-review P1: an unconfirmed manual-limit arm quarantines the placement;
+// refresh the recovery list in place so the repair/dismiss controls appear
+// without a page reload.
+watch(useManualOrderRecoveryRefreshToken(), () => { void load() })
 </script>
 
 <style scoped>

@@ -27,6 +27,7 @@ import {
     createManualOrderReceipt,
     manualOrderReceiptStore,
 } from '../helpers/manualOrderReceipts'
+import { signalManualOrderRecoveryRefresh } from '../helpers/manualOrderRecoverySignal'
 import {
     createOrderOperationRegistry,
     orderMutationApplied,
@@ -1007,6 +1008,17 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         // receipt keeps the surface honest until the
                         // journal resolves the operation.
                         publishManualOrderReceipt('awaiting', operationId, result)
+                        if (
+                            mutation?.reason_code ===
+                            'manual_limit_arming_unconfirmed'
+                        ) {
+                            // The backend quarantined the placement for
+                            // placement recovery: refresh the recovery
+                            // surfaces so the failure notice and recovery
+                            // controls appear without a reload (re-review
+                            // P1, single-client scope).
+                            signalManualOrderRecoveryRefresh()
+                        }
                     }
                     rejection.value = requiresReconciliation
                         ? {
