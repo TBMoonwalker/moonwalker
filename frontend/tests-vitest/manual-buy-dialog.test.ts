@@ -1445,3 +1445,61 @@ describe('a blocked buy never overwrites the blocking order receipt', () => {
         ).toBeGreaterThan(before)
     })
 })
+
+// Re-review round-7 P1 contract: a 'deduplicated' manual-buy response means
+// the journal already holds the durable outcome — the exchange received NO
+// new order. This is the lost-repair-response case: repair committed while
+// its response was lost, the recovered mark never landed, and a same-payload
+// retry dedups. The dialog must report the replay explicitly instead of a
+// false placement success, and refresh the recovery surfaces.
+describe('a deduplicated result reports the replay, not a fresh placement', () => {
+    it('reports the replay and refreshes recovery without claiming a new order', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(mutation('deduplicated'))
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const successCalls = message.success.mock.calls
+        expect(successCalls.length).toBe(1)
+        const text = String(successCalls[0][0])
+        expect(
+            text,
+            'a deduplicated result must not report a fresh placement',
+        ).not.toMatch(/placed/i)
+        expect(text).toMatch(/already recorded/i)
+        expect(text).toMatch(/no new order was sent/i)
+        expect(
+            token.value,
+            'a replay must signal the recovery surfaces',
+        ).toBe(before + 1)
+    })
+
+    it('keeps the placement success for an applied result', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const successCalls = message.success.mock.calls
+        expect(successCalls.length).toBe(1)
+        expect(String(successCalls[0][0])).toMatch(
+            /Placed .* manual market buy/,
+        )
+        expect(
+            token.value,
+            'an applied result must not signal the recovery surfaces',
+        ).toBe(before)
+    })
+})
