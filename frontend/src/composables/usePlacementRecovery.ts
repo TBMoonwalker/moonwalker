@@ -5,10 +5,18 @@ import {
   placementRecoveryError,
   repairPlacementIntent,
 } from '../api/placementRecovery'
+import { signalManualOrderNoticeRefresh } from '../helpers/manualOrderRecoverySignal'
 import type {
   PlacementRecoveryActionResult,
+  PlacementRecoveryActionStatus,
   PlacementRecoveryIntent,
 } from '../types/placementRecovery'
+
+// Re-review round-5 P2: repair/dismiss dispositions that retire the
+// journal-derived failure notice server-side ('unchanged' leaves the
+// quarantine standing — the notice stays valid, no refresh signal).
+const TERMINAL_NOTICE_SIGNAL_STATUSES: ReadonlySet<PlacementRecoveryActionStatus> =
+  new Set<PlacementRecoveryActionStatus>(['completed', 'rejected', 'dismissed'])
 
 export interface PlacementRecoveryActionState {
   pending: boolean
@@ -104,6 +112,13 @@ export function usePlacementRecovery() {
     try {
       const result = await repairPlacementIntent(operationId)
       if (!disposed) state.last = result
+      if (result && TERMINAL_NOTICE_SIGNAL_STATUSES.has(result.status)) {
+        // Re-review round-5 P2: the terminal disposition retires the
+        // journal-derived failure notice server-side; signal the notice
+        // feed so the banner stops calling for action on the resolved
+        // placement. The card's local result display stays undisturbed.
+        signalManualOrderNoticeRefresh()
+      }
       return result
     } catch (cause) {
       if (!disposed) state.error = placementRecoveryError(cause)
@@ -133,6 +148,12 @@ export function usePlacementRecovery() {
     try {
       const result = await dismissPlacementIntent(operationId, dismissNote.value)
       if (!disposed) state.last = result
+      if (result && TERMINAL_NOTICE_SIGNAL_STATUSES.has(result.status)) {
+        // Re-review round-5 P2: the dismissal retires the journal-derived
+        // failure notice server-side; signal the notice feed (the card's
+        // local result display stays undisturbed).
+        signalManualOrderNoticeRefresh()
+      }
       closeDismiss()
       return result
     } catch (cause) {

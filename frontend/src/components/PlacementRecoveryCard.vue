@@ -12,9 +12,16 @@
       <n-tag v-else type="warning" :bordered="false">Quarantined placement</n-tag>
     </div>
     <p v-if="loadError" class="placement-recovery-lead">
-      The quarantined placement list could not be loaded, so it is unknown whether the
-      startup gate is blocked. Retry the load, or restart Moonwalker and check the logs
-      if the error persists.
+      <template v-if="placementRecoveryActive">
+        The quarantined placement list could not be loaded, so it is unknown whether the
+        startup gate is blocked. Retry the load, or restart Moonwalker and check the logs
+        if the error persists.
+      </template>
+      <template v-else>
+        The quarantined placement list could not be loaded, so its repair and dismiss
+        controls are unavailable. Retry the load; the quarantined placements' guards stay
+        in force until you resolve them.
+      </template>
     </p>
     <p v-else-if="intents.length === 0" class="placement-recovery-lead">
       No quarantined placements remain.<template v-if="placementRecoveryActive"> Restart Moonwalker to resume startup.</template>

@@ -526,7 +526,10 @@ second order. When the recorded placement behind the id is definitively
 resolved (completed or rejected), the rejection carries
 `operation_payload_mismatch_resolved` instead, signalling the client it may
 release the id and submit a fresh order; an unresolved record keeps the
-plain `operation_payload_mismatch` code so the client retains the id.
+plain `operation_payload_mismatch` code so the client retains the id. The
+manual buy endpoints (market and limit) emit the resolved variant; the
+manual limit cancel path keeps the plain `operation_payload_mismatch` code
+regardless of the recorded placement's resolution.
 
 The response `operation_id` is the durable identity used to deduplicate and
 reconcile the exchange effect. An `indeterminate` or `quarantined` response is

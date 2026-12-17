@@ -18,3 +18,20 @@ export function signalManualOrderRecoveryRefresh(): void {
 export function useManualOrderRecoveryRefreshToken() {
     return recoveryRefreshToken
 }
+
+// Re-review round-5 P2: a terminal repair/dismiss retires the journal-
+// derived failure notice server-side. The notice feed gets a dedicated
+// signal so the banner refreshes WITHOUT reloading the card — the card's
+// local action-result display ('Resolved.') stays undisturbed until the
+// operator's next explicit refresh.
+const noticeRefreshToken = ref(0)
+
+/** Signal the mounted manual-order notice feed to re-fetch. */
+export function signalManualOrderNoticeRefresh(): void {
+    noticeRefreshToken.value += 1
+}
+
+/** The in-session notice-refresh token; watch it to re-fetch the feed. */
+export function useManualOrderNoticeRefreshToken() {
+    return noticeRefreshToken
+}

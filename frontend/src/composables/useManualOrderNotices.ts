@@ -8,7 +8,10 @@ import {
     type ManualOrderNotice,
     type ManualOrderNoticeWire,
 } from '../helpers/manualOrderReceipts'
-import { useManualOrderRecoveryRefreshToken } from '../helpers/manualOrderRecoverySignal'
+import {
+    useManualOrderNoticeRefreshToken,
+    useManualOrderRecoveryRefreshToken,
+} from '../helpers/manualOrderRecoverySignal'
 
 interface ManualOrderNoticesResponse {
     notices?: unknown
@@ -84,10 +87,18 @@ export function useManualOrderNotices(symbols: () => string[]) {
     )
     // Re-review P1: an unconfirmed manual-limit arm quarantines the
     // placement; refresh the feed in place so the failure notice appears
-    // without a page reload.
-    watch(useManualOrderRecoveryRefreshToken(), () => {
-        void reload()
-    })
+    // without a page reload. Round-5 P2: the post-action notice signal
+    // refreshes the feed after a terminal repair/dismiss so the banner
+    // stops calling for action on a resolved placement.
+    watch(
+        [
+            useManualOrderRecoveryRefreshToken(),
+            useManualOrderNoticeRefreshToken(),
+        ],
+        () => {
+            void reload()
+        },
+    )
 
     return {
         notices: activeNotices,
