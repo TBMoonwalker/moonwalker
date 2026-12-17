@@ -152,6 +152,25 @@ def retry_request_matches_intent(
     )
 
 
+def replay_matches_recorded_order_type(
+    *, recorded: dict[str, Any], requested_type: str
+) -> bool:
+    """Return whether a recorded request may replay a request of one order type.
+
+    One operation id never crosses order types: a market request over a
+    recorded manual LIMIT placement (or the mirror limit request over a
+    recorded manual MARKET placement) is a payload mismatch, never a silent
+    dedup against the other order's durable result. The t2 marking contract
+    persists ``manual_order_type`` on manual buy requests; records without
+    the marker are legacy and stay type-agnostic so their replay stays
+    valid.
+    """
+    recorded_type = str(recorded.get("manual_order_type") or "").strip().lower()
+    if recorded_type not in (MANUAL_ORDER_TYPE_MARKET, MANUAL_ORDER_TYPE_LIMIT):
+        return True
+    return recorded_type == requested_type
+
+
 def _evidence_executed_cost(
     evidence: dict[str, Any],
     filled_quantity: float,

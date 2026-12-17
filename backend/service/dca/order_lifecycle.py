@@ -53,6 +53,7 @@ from service.manual_orders import (
     MANUAL_ORDER_TYPE_MARKET,
     assemble_manual_buy_receipt,
     manual_buy_admission_blocked,
+    replay_matches_recorded_order_type,
     retry_request_matches_intent,
 )
 from service.monitoring import MonitoringService
@@ -2131,14 +2132,23 @@ class DcaOrderLifecycle:
         if operation_id:
             existing = await self.routing.get_placement_intent(str(operation_id))
             if existing is not None:
-                if not retry_request_matches_intent(
+                recorded = deserialize_placement_payload(
+                    getattr(existing, "request_json", None)
+                )
+                payload_matches = retry_request_matches_intent(
                     intent=existing,
                     symbol=symbol,
                     ordersize=ordersize,
-                ):
-                    # One operation id never places a second order, but a
-                    # different payload under the same id must not read as a
-                    # silent dedup success either.
+                ) and replay_matches_recorded_order_type(
+                    recorded=recorded,
+                    requested_type=MANUAL_ORDER_TYPE_MARKET,
+                )
+                if not payload_matches:
+                    # One operation id never places a second order, and never
+                    # crosses order types: a different payload (including a
+                    # market request over a recorded manual limit placement)
+                    # under the same id must not read as a silent dedup
+                    # success either.
                     return OrderMutationResult(
                         operation_id=str(operation_id),
                         symbol=symbol,
@@ -2347,22 +2357,27 @@ class DcaOrderLifecycle:
                     symbol=normalized_symbol,
                     ordersize=requested_ordersize,
                 ):
-                    # One operation id never places a second order; a
-                    # different limit price under the same id is a payload
-                    # mismatch, never a silent dedup success.
+                    # One operation id never places a second order, and never
+                    # crosses order types: a different limit price under the
+                    # same id — or a recorded manual market placement — is a
+                    # payload mismatch, never a silent dedup success.
                     recorded = deserialize_placement_payload(existing.request_json)
-                    recorded_price = recorded.get("limit_price")
-                    replay = recorded_price is None
-                    if not replay:
-                        try:
-                            replay = math.isclose(
-                                float(recorded_price),
-                                price,
-                                rel_tol=1e-12,
-                                abs_tol=1e-12,
-                            )
-                        except (TypeError, ValueError):
-                            replay = False
+                    if replay_matches_recorded_order_type(
+                        recorded=recorded,
+                        requested_type=MANUAL_ORDER_TYPE_LIMIT,
+                    ):
+                        recorded_price = recorded.get("limit_price")
+                        replay = recorded_price is None
+                        if not replay:
+                            try:
+                                replay = math.isclose(
+                                    float(recorded_price),
+                                    price,
+                                    rel_tol=1e-12,
+                                    abs_tol=1e-12,
+                                )
+                            except (TypeError, ValueError):
+                                replay = False
                 if replay:
                     return self.routing.operator_result_from_intent(
                         intent=existing,
