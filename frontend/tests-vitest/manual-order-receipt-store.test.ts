@@ -225,9 +225,8 @@ describe('manual order receipt store — cross-tab merge (C4)', () => {
             settled,
             'the settled receipt must survive the stale tab',
         ).toBeTruthy()
-        expect(settled?.state).toBe(
+        expect(settled?.state, 'a stale tab must never roll a settled receipt back to awaiting').toBe(
             'filled',
-            'a stale tab must never roll a settled receipt back to awaiting',
         )
         expect(settled?.updatedAt).toBe(settledAt)
         // B's own receipt still persisted alongside.
