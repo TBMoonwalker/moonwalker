@@ -2055,6 +2055,10 @@ class DcaOrderLifecycle:
                         ),
                         exchange_order_id=str(existing.exchange_order_id or "") or None,
                         client_order_id=str(existing.client_order_id or "") or None,
+                        # Scoped re-verification P2: the deduplicated
+                        # replay is the journal's terminal outcome; the
+                        # indeterminate branch leaves the record unresolved.
+                        journal_resolved=(status is OrderMutationStatus.DEDUPLICATED),
                     )
             logging.error("No running trade found for manual sell of %s.", symbol)
             return OrderMutationResult(
@@ -2176,6 +2180,10 @@ class DcaOrderLifecycle:
                         ),
                         exchange_order_id=str(existing.exchange_order_id or "") or None,
                         client_order_id=str(existing.client_order_id or "") or None,
+                        # Scoped re-verification P2: only the resolved
+                        # variant is the journal's terminal outcome; the
+                        # plain variant leaves the record unresolved.
+                        journal_resolved=resolved,
                     )
                 return self.routing.operator_result_from_intent(
                     intent=existing,
@@ -2427,6 +2435,10 @@ class DcaOrderLifecycle:
                     ),
                     exchange_order_id=(str(existing.exchange_order_id or "") or None),
                     client_order_id=(str(existing.client_order_id or "") or None),
+                    # Scoped re-verification P2: only the resolved
+                    # variant is the journal's terminal outcome; the
+                    # plain variant leaves the record unresolved.
+                    journal_resolved=resolved,
                 )
         snapshot = LifecycleSnapshotIdentity.from_trade(trade, config)
         order: dict[str, Any] = {

@@ -133,23 +133,25 @@ async function authoritativeSnapshotProvesPosition(
     }
 }
 
-// Scoped-verification P2-C (P-SYNC consolidation): receipt settlement
-// requires evidence of terminal resolution — the journal holds the durable
-// outcome ('deduplicated' replay), or the rejection is terminal (a replay
-// of a resolved recorded placement, or the release-eligible resolved
-// mismatch variant). The store's dismissal is permanent (publish never
-// clears the dismissed set), so an unearned dismissal hides later
-// publications under the id: the plain operation_payload_mismatch leaves
-// the recorded placement unresolved — it may still be live — and the
-// awaiting receipt is the operator's monitoring surface for it. One
-// predicate, consulted by every settlement site.
+// Scoped re-verification P2 (T36 -> T38 consolidation): receipt
+// settlement requires EXPLICIT journal-resolution evidence — the backend
+// marker rides only where the journal holds a terminal outcome for the
+// operation id (the deduplicated replay, the replay of a resolved
+// recorded placement, the resolved-mismatch variant). The store's
+// dismissal is permanent (publish never clears the dismissed set), so an
+// unearned dismissal hides later publications under the id: the plain
+// payload mismatch (journal consulted, record unresolved), the
+// pre-journal rejections (trade-state unavailable, trade-not-found,
+// validation — the manual-limit path runs its trade-state lookup BEFORE
+// the journal replay check), and every unresolved journal state carry
+// none, and the awaiting receipt stays the operator's monitoring surface
+// for a possibly-live placement.
 function mutationCarriesSettlementEvidence(
     mutation: ManualOrderMutation,
 ): boolean {
-    if (mutation.status === 'deduplicated') return true
     return (
-        mutation.status === 'rejected' &&
-        mutation.reason_code !== 'operation_payload_mismatch'
+        mutation.status === 'deduplicated' ||
+        mutation.journal_resolved === true
     )
 }
 

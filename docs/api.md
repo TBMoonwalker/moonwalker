@@ -539,6 +539,16 @@ manual buy endpoints (market and limit) emit the resolved variant; the
 manual limit cancel path keeps the plain `operation_payload_mismatch` code
 regardless of the recorded placement's resolution.
 
+Journal-derived results carry a `journal_resolved: true` marker when the
+journal holds a terminal outcome for the operation id — the deduplicated
+replay, the replay of a recorded terminal rejection, or the
+resolved-mismatch variant — and never for pre-journal rejections (such as
+`trade_state_unavailable`, whose trade-state lookup runs before the
+journal check) or unresolved journal states. The marker is omitted when
+absent. A client settling an awaiting receipt from a rejection must
+require the marker: an unearned settlement is permanent and hides later
+publications under the same id.
+
 The response `operation_id` is the durable identity used to deduplicate and
 reconcile the exchange effect. An `indeterminate` or `quarantined` response is
 not success and must not trigger another placement. Surface the operation ID

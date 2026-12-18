@@ -208,6 +208,17 @@ class OrderLifecycleRouting:
             exchange_order_id=str(intent.exchange_order_id or "") or None,
             client_order_id=str(intent.client_order_id or "") or None,
             user_message=messages[status],
+            # Scoped re-verification P2: a terminal public status mapped
+            # from the durable journal IS the journal-resolution evidence
+            # (the deduplicated replay, a recorded terminal rejection, an
+            # applied replay); unresolved journal states map to
+            # INDETERMINATE/QUARANTINED and carry none.
+            journal_resolved=status
+            in {
+                OrderMutationStatus.APPLIED,
+                OrderMutationStatus.DEDUPLICATED,
+                OrderMutationStatus.REJECTED,
+            },
         )
 
     async def snapshot_is_current(

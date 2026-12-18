@@ -21,6 +21,12 @@ interface OrderMutationResult {
     // The t3 receipt carrier: present when the backend assembled fill
     // evidence for the order (omitted when there is no fill evidence).
     receipt?: ManualOrderReceiptCarrier | null
+    // Scoped re-verification P2: journal-resolution provenance — present
+    // (true) only where the journal holds a terminal outcome for the
+    // operation id (deduplicated replay, recorded terminal rejection,
+    // resolved-mismatch variant); omitted otherwise. The settlement
+    // predicate requires it instead of a reason-code denylist.
+    journal_resolved?: boolean
 }
 
 export interface OrderMutationResponse {

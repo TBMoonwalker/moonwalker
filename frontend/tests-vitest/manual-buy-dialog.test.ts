@@ -114,6 +114,7 @@ function mutation(
     status: OrderMutationStatus,
     reasonCode: string = status,
     userMessage = `Buy outcome: ${status}`,
+    journalResolved = false,
 ) {
     return {
         result: '',
@@ -127,6 +128,9 @@ function mutation(
             exchange_order_id: null,
             client_order_id: null,
             persisted_execution_id: null,
+            // The backend omits the marker when falsy (the receipt
+            // convention); stage it only for journal-derived outcomes.
+            ...(journalResolved ? { journal_resolved: true } : {}),
         },
     }
 }
@@ -1550,6 +1554,7 @@ describe('a deduplicated replay settles the receipt surface', () => {
                 exchange_order_id: null,
                 client_order_id: null,
                 persisted_execution_id: null,
+                journal_resolved: true,
             },
         })
 
@@ -1668,11 +1673,17 @@ describe('a durable terminal rejection settles the receipt surface', () => {
         submittedId: string,
         status: OrderMutationStatus,
         reasonCode?: string,
+        journalResolved = false,
     ) {
         return {
             result: '',
             mutation: {
-                ...mutation(status, reasonCode).mutation,
+                ...mutation(
+                    status,
+                    reasonCode,
+                    undefined,
+                    journalResolved,
+                ).mutation,
                 operation_id: submittedId,
             },
         }
@@ -1718,7 +1729,12 @@ describe('a durable terminal rejection settles the receipt surface', () => {
         // response was lost, so the retry replays the durable outcome
         // under the retained key (no recovered mark was set).
         stageEchoingAttempts((submittedId) =>
-            echoMutation(submittedId, 'rejected', 'exchange_order_canceled'),
+            echoMutation(
+                submittedId,
+                'rejected',
+                'exchange_order_canceled',
+                true,
+            ),
         )
 
         actions.handleManualOrderBuy(row)
@@ -1773,6 +1789,7 @@ describe('a durable terminal rejection settles the receipt surface', () => {
                 submittedId,
                 'rejected',
                 'operation_payload_mismatch_resolved',
+                true,
             ),
         )
 
