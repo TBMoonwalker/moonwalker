@@ -2351,4 +2351,72 @@ describe('a position-changing recovery gates the fresh-id mint', () => {
             'the reopened confirm re-ran the gate (the retained key survived)',
         ).toBe(getsBefore + 1)
     })
+
+    // Scoped re-verification #5 P2 (T46): the dismissal check must come
+    // IMMEDIATELY after the await — a dismissed dialog must not show a
+    // trade-review error when the proof then fails or shows a changed
+    // position (the T44 silent-abort contract extends to the block paths).
+    it('shows no trade-review error when a dismissed proof fails', async () => {
+        const row = capturedRow()
+        const { actions } = await stageIndeterminateFirstAttempt(row)
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        markManualOrderOperationRecovered(retainedId, {
+            positionMayHaveChanged: true,
+        })
+
+        // The proof is deferred; the operator dismisses; the proof then
+        // FAILS (the snapshot fetch rejects — unprovable position).
+        let rejectSnapshot!: (reason: unknown) => void
+        fetchJsonMock.mockImplementationOnce(
+            () =>
+                new Promise((_resolve, reject) => {
+                    rejectSnapshot = reject
+                }),
+        )
+        const pendingConfirm = (
+            latestDialog().onPositiveClick as () => Promise<unknown>
+        )()
+        ;(latestDialog().onNegativeClick as (() => void) | undefined)?.()
+        const errorsBefore = message.error.mock.calls.length
+        rejectSnapshot(new Error('snapshot unavailable'))
+        await pendingConfirm
+        await flushPromises()
+
+        expect(
+            posts(),
+            'a dismissed confirmation must never submit',
+        ).toHaveLength(1)
+        expect(
+            message.error.mock.calls.length,
+            'a dismissed proof failure must not surface the trade-review error',
+        ).toBe(errorsBefore)
+
+        // The lock released and the key retained: the reopened dialog's
+        // confirm re-runs the gate (one proof fetch) and mints.
+        fetchJsonMock.mockImplementation(
+            async (
+                _url: unknown,
+                init?: { method?: string },
+            ) =>
+                init?.method === 'POST'
+                    ? mutation('applied')
+                    : [rawDealRow()],
+        )
+        const getsBefore = fetchJsonMock.mock.calls.filter(
+            ([, init]) => init?.method !== 'POST',
+        ).length
+        currentRow = row
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        expect(posts()).toHaveLength(2)
+        expect(
+            fetchJsonMock.mock.calls.filter(
+                ([, init]) => init?.method !== 'POST',
+            ).length,
+            'the reopened confirm re-ran the gate (the retained key survived)',
+        ).toBe(getsBefore + 1)
+    })
 })
