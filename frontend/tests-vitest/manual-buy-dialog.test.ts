@@ -2210,4 +2210,70 @@ describe('a position-changing recovery gates the fresh-id mint', () => {
             'the mint proceeds under a single fresh id',
         ).not.toBe(retainedId)
     })
+
+
+// Scoped re-verification #4 P0: the venue check runs BEFORE the snapshot
+// proof's await, and the server executes under its CURRENT configuration.
+// A venue change during the proof wait (config hot-reload from another
+// tab) must abort the handler before it releases the retained id — a
+// demo-confirmed buy must never route to live trading without
+// re-confirmation.
+
+    it('resets the confirm instead of submitting when the venue flips live mid-proof', async () => {
+        const row = capturedRow()
+        await stageIndeterminateFirstAttempt(row)
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        markManualOrderOperationRecovered(retainedId, {
+            positionMayHaveChanged: true,
+        })
+
+        // The proof is deferred: the venue flips while the snapshot read
+        // is in flight (another tab activated live trading — the config
+        // hot-reloads into this client's snapshot store).
+        let resolveSnapshot!: (value: unknown) => void
+        fetchJsonMock.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveSnapshot = resolve
+                }),
+        )
+        const pendingConfirm = (
+            latestDialog().onPositiveClick as () => Promise<unknown>
+        )()
+        configState.snapshot!.value = {
+            dry_run: false,
+            sandbox: false,
+            exchange: 'binance',
+        }
+        resolveSnapshot([rawDealRow()])
+        await pendingConfirm
+        await flushPromises()
+
+        expect(
+            posts(),
+            'a venue change during the proof must block the submission',
+        ).toHaveLength(1)
+        expect(
+            spendInput().props?.value,
+            'the confirm resets for re-confirmation against the new venue (the entry check contract)',
+        ).toBeNull()
+
+        // The lock released: back on demo, the operator re-confirms and
+        // the flagged path completes.
+        configState.snapshot!.value = { ...DEMO_SNAPSHOT }
+        fetchJsonMock.mockImplementation(
+            async (
+                _url: unknown,
+                init?: { method?: string },
+            ) =>
+                init?.method === 'POST'
+                    ? mutation('applied')
+                    : [rawDealRow()],
+        )
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        expect(posts()).toHaveLength(2)
+    })
 })
