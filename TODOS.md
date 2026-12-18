@@ -193,7 +193,46 @@ class needs the request-time binding above.
 
 **Priority:** P2
 
+### Log unhandled HTTP exceptions instead of silent 500s (ISSUE-003)
+
+**Status:** Deferred from QA 2026-12-18 (feat/manual-orders). The Litestar app
+is constructed without `logging_config` and registers no custom exception
+handler, so `ExceptionHandlerMiddleware` skips exception logging and every
+unhandled exception returns a generic 500 with no traceback in any log. This is
+why the QA-run record-buy/market-buy 500s (ISSUE-001/002, fixed in 2e27c4d2)
+were hard to diagnose. App-wide change; out of minimal QA scope.
+
+**What:** Add `logging_config` (or an exception handler / after_exception hook)
+so unhandled handler exceptions log a traceback, then confirm a deliberately
+failing route leaves a log trace.
+
+**Priority:** P2
+
+### Resolve orjson 3.13.0 advisories blocking the CI dependency audit
+
+**Status:** Deferred from QA 2026-12-18. `ci.sh`'s `pip_audit --strict` fails on
+orjson==3.13.0 (PYSEC-2026-4403..4406), present in the lock on main and this
+branch. The 2026-12-12 ship-audit's "time-boxed orjson exemptions" are not wired
+into ci.sh. Per AGENTS.md a dependency update needs a dedicated PR plus the
+vulnerability/provenance research; not addressed in the QA run.
+
+**What:** Research the four orjson advisories and maintainer statements, verify
+a patched release's provenance, then bump orjson in a dedicated dependency PR
+(or restore a reviewed, time-boxed exemption in the audit gate).
+
+**Priority:** P2
+
 ## Completed
+
+### QA 2026-12-18: manual-order controller fixes (ISSUE-001/002)
+
+**Status:** Completed 2026-12-18 (commit 2e27c4d2). Record buy
+(`POST /orders/buy/manual`) now passes `config.snapshot()` instead of the Config
+service object (which raised TypeError -> 500 on every valid request), and the
+buy endpoint translates an invalid-order-size `ValueError` into the documented
+400 instead of a bare 500. Pinned by
+`backend/tests/test_manual_order_controller_regression.py` (fail pre-fix, pass
+post-fix); full CI green except the pre-existing orjson audit.
 
 ### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify
 
