@@ -150,6 +150,49 @@ own regression test.
 
 **Priority:** P3
 
+### Bind the confirmed venue and position to manual-order mutations (request-time verification)
+
+**Status:** Recorded 2026-12-19 from the manual-orders review-fix run's
+scoped re-verification #5 (base 5de39d9, head c249c144). Both findings were
+verified against the code and classified PRE-EXISTING — identical behavior
+exists on the branch base; the run's T37/T43 repairs narrowed the windows
+they touched (the post-recovery proof await) but cannot close the
+architectural class. The operator decided to ship with these documented as
+residuals rather than extend the run into a backend contract cycle.
+
+**What:** Client-side confirmations are point-in-time reads and are not
+authoritative:
+1. **Venue (P0-class):** the browser config snapshot refreshes on a 15s poll
+   (+ focus/visibility events); there is no request-time venue binding. If
+   another client activates live trading and this browser's snapshot has not
+   refreshed, a demo-confirmed manual buy executes under the server's current
+   (live) configuration — `config_service.snapshot()` at receipt
+   (`backend/controller/orders.py` buy endpoints). Pre-batch identical: the
+   entry venue check -> synchronous POST had the same property.
+2. **Position (P1-class):** the manual-buy request carries no expected deal
+   identity or position; the lifecycle builds its guard from whatever trade
+   it loads at POST time (`backend/service/dca/order_lifecycle.py` market +
+   limit entries), including a replacement deal for the same symbol. A
+   position change between the client's proof (or dialog-open confirmation)
+   and the server's POST-time read is not detected.
+
+**Fix shape:** bind the confirmed venue (and the confirmed deal identity /
+order-relevant position fingerprint) to the mutation request, and verify them
+server-side under the placement guard before executing — the server rejects
+with a typed mismatch when the confirmed intent no longer matches current
+state. This touches every manual-order path (market/limit buy, cancel, stop)
+and the mutation-result contract, so it belongs in its own feature cycle with
+its own review, not as a repair-batch extension.
+
+**Why:** The run's hard-stop rule gates on NEW P0/P1 findings; these are the
+same pre-existing architectural class the batch did not introduce (and
+narrowed where it touched). The client-side mitigations shipped in the run
+(T37 authoritative-snapshot proof, T40 confirm lock, T43 venue recheck, T44
+dismissal invalidation) close the windows the batch introduced; the residual
+class needs the request-time binding above.
+
+**Priority:** P2
+
 ## Completed
 
 ### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify
