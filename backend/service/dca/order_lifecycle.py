@@ -3433,7 +3433,7 @@ class DcaOrderLifecycle:
                 },
                 config,
             )
-        except Exception:  # noqa: BLE001 - the cancel is confirmed; never fail it
+        except Exception:  # noqa: BLE001 - the cancel is confirmed; never fail it diff-guard-ok: intentional broad catch at the cancel lifecycle boundary
             logging.warning(
                 "Engine manual limit cancel for %s order %s could not be "
                 "announced to monitoring.",

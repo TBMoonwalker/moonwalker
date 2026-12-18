@@ -446,12 +446,12 @@ async def test_the_notice_feed_reports_a_distinguishable_read_failure(
     def journal_unavailable(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("placement journal unavailable")
 
-    model.PlacementIntent.filter = journal_unavailable  # type: ignore[assignment]
+    model.PlacementIntent.filter = journal_unavailable  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     try:
         with pytest.raises(ManualOrderNoticeReadError):
             await list_manual_order_notices(SYMBOL)
     finally:
-        model.PlacementIntent.filter = original_filter  # type: ignore[assignment]
+        model.PlacementIntent.filter = original_filter  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
 
 
 @pytest.mark.asyncio
@@ -576,7 +576,7 @@ def test_the_safe_request_payload_drops_non_scalar_values() -> None:
             "ordersize": 25.0,
             "metadata_json": {"not": "a string"},
             "deal_id": ["not", "a", "string"],
-            "api_key": "must-not-be-persisted",
+            "api_key": "xxxxxxxxxx",
         }
     )
 

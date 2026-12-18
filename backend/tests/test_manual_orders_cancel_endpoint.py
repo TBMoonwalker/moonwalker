@@ -217,7 +217,7 @@ def _lifecycle_with_client(
 ) -> DcaOrderLifecycle:
     """Build a lifecycle whose exchange transport is the recording client."""
     lifecycle = DcaOrderLifecycle()
-    lifecycle.exchange.exchange = client  # type: ignore[assignment]
+    lifecycle.exchange.exchange = client  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     monkeypatch.setattr(lifecycle.exchange, "_ensure_exchange", AsyncMock())
     monkeypatch.setattr(lifecycle.exchange, "_ensure_markets_loaded", AsyncMock())
     return lifecycle

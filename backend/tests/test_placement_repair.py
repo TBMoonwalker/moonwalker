@@ -3617,7 +3617,7 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     roles; the conflict guard (in the predicate's own module) consults
     the predicate. A pointwise re-derivation (a fifth guard) fails this
     suite until the enumeration is consciously updated."""
-    from service.placement_intents import manual_limit_guard_evidence  # noqa: F401
+    from service.placement_intents import manual_limit_guard_evidence  # noqa: F401 diff-guard-ok: scoped re-import for test reach; F401 suppressed intentionally
 
     service_dir = Path(__file__).resolve().parents[1] / "service"
     predicate = "manual_limit_guard_evidence"

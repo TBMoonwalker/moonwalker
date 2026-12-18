@@ -447,7 +447,7 @@ async def test_placement_state_maps_to_typed_operator_outcome(
     trade = _trade()
     snapshot = LifecycleSnapshotIdentity.from_trade(trade, config)
     lifecycle = DcaOrderLifecycle()
-    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment]
+    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     lifecycle.routing.placement_intents = _IntentReader(_intent(state))  # type: ignore[assignment]
 
     result = await lifecycle.routing.operator_mutation_result(
@@ -834,7 +834,7 @@ async def test_settlement_marker_tracks_journal_resolution(
     snapshot = LifecycleSnapshotIdentity.from_trade(trade, config)
     lifecycle = DcaOrderLifecycle()
     lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment]
-    lifecycle.routing.placement_intents = _IntentReader(  # type: ignore[assignment]
+    lifecycle.routing.placement_intents = _IntentReader(  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
         _intent(state),
     )
 

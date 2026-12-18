@@ -349,7 +349,7 @@ def _lifecycle_with_client(
 ) -> DcaOrderLifecycle:
     """Build a lifecycle whose exchange transport is the recording client."""
     lifecycle = DcaOrderLifecycle()
-    lifecycle.exchange.exchange = client  # type: ignore[assignment]
+    lifecycle.exchange.exchange = client  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     monkeypatch.setattr(lifecycle.exchange, "_ensure_exchange", AsyncMock())
     monkeypatch.setattr(lifecycle.exchange, "_ensure_markets_loaded", AsyncMock())
     return lifecycle
@@ -743,8 +743,8 @@ async def test_scheduled_delisting_rejects_a_manual_limit_before_any_exchange_ef
     async def _no_open_trades() -> list[dict[str, Any]]:
         return []
 
-    protection.trades.get_open_trades = _no_open_trades  # type: ignore[method-assign]
-    protection.exchange = _ScheduledDelistExchange()  # type: ignore[assignment]
+    protection.trades.get_open_trades = _no_open_trades  # type: ignore[method-assign] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
+    protection.exchange = _ScheduledDelistExchange()  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     env.lifecycle.delisting_protection = protection
     await env.config_service.set(
         "delisting_protection_enabled", {"value": True, "type": "bool"}

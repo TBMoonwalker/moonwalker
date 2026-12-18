@@ -87,7 +87,7 @@ async def manual_buy_admission_blocked(
     try:
         config_service = await Config.instance()
         snapshot, _revision = await config_service.snapshot_with_revision()
-    except Exception:  # noqa: BLE001 - fail closed on unreadable config state
+    except Exception:  # noqa: BLE001 - fail closed on unreadable config state diff-guard-ok: intentional fail-closed catch on config state
         logging.warning(
             "Manual buy admission for %s failed closed: config state unreadable.",
             symbol,
@@ -103,7 +103,7 @@ async def manual_buy_admission_blocked(
         return "venue_environment_mismatch"
     try:
         denylist_tokens = parse_denylist_tokens(config_service.get("pair_denylist"))
-    except Exception:  # noqa: BLE001 - fail closed on unreadable denylist state
+    except Exception:  # noqa: BLE001 - fail closed on unreadable denylist state diff-guard-ok: intentional fail-closed catch on denylist state
         logging.warning(
             "Manual buy admission for %s failed closed: denylist unreadable.",
             symbol,

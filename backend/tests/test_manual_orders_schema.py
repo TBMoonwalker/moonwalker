@@ -239,7 +239,7 @@ async def test_legacy_database_upgrade_applies_migration_025(
 @pytest.mark.asyncio
 async def test_real_manual_market_buy_persists_manual_order_role(
     _manual_order_database,
-) -> None:  # noqa: E501
+) -> None:  # noqa: E501 diff-guard-ok: long wrapped signature; E501 suppressed intentionally
     """Criterion 2: a real manual market buy persists role + order type."""
     symbol = "BTC/USDC"
     deal_id = str(uuid4())
@@ -258,7 +258,7 @@ async def test_real_manual_market_buy_persists_manual_order_role(
 @pytest.mark.asyncio
 async def test_real_manual_limit_buy_persists_manual_order_role(
     _manual_order_database,
-) -> None:  # noqa: E501
+) -> None:  # noqa: E501 diff-guard-ok: long wrapped signature; E501 suppressed intentionally
     """Criterion 3: a real manual limit buy persists role + order type."""
     symbol = "ETH/USDC"
     deal_id = str(uuid4())
