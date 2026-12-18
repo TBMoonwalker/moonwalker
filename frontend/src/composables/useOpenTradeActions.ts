@@ -1032,6 +1032,22 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                             )
                             return false
                         }
+                        // Scoped re-verification #4 P0 (T43): the venue
+                        // can change while the proof is in flight (the
+                        // config hot-reloads from another tab) and the
+                        // server executes under its CURRENT configuration.
+                        // Recheck the venue after the await and before
+                        // releasing the retained id: a venue change resets
+                        // the confirm (the entry check's contract) so the
+                        // operator re-confirms against the new venue — a
+                        // demo-confirmed buy never routes to live trading.
+                        if (environmentChanged()) {
+                            inFlight.value = false
+                            spend.value = null
+                            limitPrice.value = null
+                            deviationAcknowledged.value = false
+                            return false
+                        }
                     }
                     operationRegistry.release(operationKey)
                 }
