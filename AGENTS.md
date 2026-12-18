@@ -70,19 +70,23 @@ Codex, and OpenCode) when working with code in this repository.
 
 ### Backend (Python)
 
+Dev-tool commands run from the stable `.venvs/dev` environment (bootstrap:
+Health Stack); `./run.sh start` repoints `.venv` at the runtime-only release
+venv, so runtime commands use `.venv`.
+
 - **Run application:** `cd backend && ../.venv/bin/python app.py`
   (or use `./run.sh start`)
-- **Install dependencies (from repository root):**
+- **Install runtime dependencies (from repository root):**
   `./scripts/install_python_dependencies.sh "$PWD/.venv/bin/python" "$PWD/backend/requirements.txt"`
 - **Install development tools (from repository root):**
-  `./scripts/install_python_dependencies.sh "$PWD/.venv/bin/python" "$PWD/backend/requirements-dev.txt"`
-- **Format code:** `./.venv/bin/python -m ruff format backend/`
-- **Check formatting:** `./.venv/bin/python -m ruff format --check backend/`
-- **Lint code:** `./.venv/bin/python -m ruff check backend/`
-- **Import sort:** `./.venv/bin/python -m isort backend/` (run before Ruff
+  `./scripts/install_python_dependencies.sh "$PWD/.venvs/dev/bin/python" "$PWD/backend/requirements-dev.txt"`
+- **Format code:** `./.venvs/dev/bin/python -m ruff format backend/`
+- **Check formatting:** `./.venvs/dev/bin/python -m ruff format --check backend/`
+- **Lint code:** `./.venvs/dev/bin/python -m ruff check backend/`
+- **Import sort:** `./.venvs/dev/bin/python -m isort backend/` (run before Ruff
   formatting)
 - **Type check:**
-  `env MYPYPATH=backend ./.venv/bin/python -m mypy --config-file mypy.ini backend/`
+  `env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/`
 - **Run tests:** use the isolated pytest command in the Health Stack below;
   `ci.sh` runs the full suite with coverage.
 
