@@ -99,8 +99,10 @@ Codex, and OpenCode) when working with code in this repository.
 ### Build & Run the Full Project
 
 `./run.sh start` builds and launches everything; stop with `./run.sh stop`.
-Flags: `-d|--debug`, `-t|--trace`, `-p|--port PORT` (default port 8130, also
-configurable via the `MOONWALKER_PORT` env var). The script:
+Flags: `-d|--debug`, `-t|--trace`, `-p|--port PORT` (default port 8130).
+run.sh always exports `MOONWALKER_PORT` to the app it starts, so set the port
+with `-p`; a directly launched backend reads `MOONWALKER_PORT` (default 8130).
+The script:
 
 1. Installs frontend dependencies (`npm ci --ignore-scripts`) and builds the
    Vue app (with low-memory build fallbacks)
