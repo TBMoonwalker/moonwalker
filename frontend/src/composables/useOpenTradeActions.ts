@@ -1027,6 +1027,18 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                             data,
                             capturedFingerprint,
                         )
+                        // Scoped re-verification #4 P1 (T44) + #5 P2
+                        // (T46): the dismissal check comes IMMEDIATELY
+                        // after the await — a dismissed dialog aborts
+                        // silently regardless of the proof's outcome
+                        // (the block paths' trade-review errors would be
+                        // noise on a surface the operator already left).
+                        // The retained key stays retained for the next
+                        // attempt, and the lock releases.
+                        if (confirmationInvalidated) {
+                            inFlight.value = false
+                            return false
+                        }
                         if (!proven) {
                             inFlight.value = false
                             options.message.error(
@@ -1046,17 +1058,6 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                             options.message.error(
                                 'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
                             )
-                            return false
-                        }
-                        // Scoped re-verification #4 P1 (T44): the
-                        // operator dismissed the dialog while the proof
-                        // was in flight — the confirmation is
-                        // invalidated; abort without submitting (silent:
-                        // the dismissal was deliberate and the dialog is
-                        // gone). The retained key stays retained for the
-                        // next attempt, and the lock releases.
-                        if (confirmationInvalidated) {
-                            inFlight.value = false
                             return false
                         }
                         // Scoped re-verification #4 P0 (T43): the venue
