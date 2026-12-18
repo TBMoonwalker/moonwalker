@@ -222,26 +222,31 @@ a patched release's provenance, then bump orjson in a dedicated dependency PR
 
 **Priority:** P2
 
-### Design-review 2026-12-18 deferred follow-ups (mobile table, touch targets, reasons wrap)
-
-**Status:** Deferred from /design-review 2026-12-18 (feat/manual-orders). Three
-findings were not fixed in that run: FINDING-001 (HIGH) the open-trades table
-clips its ACTION/OPENED columns at 768px and collapses to a 2-column layout with
-excessive row height at 375px (Sell/Stop/More unreachable on mobile; note
-OpenTrades.vue already has an isMobile tap-to-open details modal, so a proper
-fix should reconcile with that rather than blind-restructure); FINDING-003 (MED)
-sub-44px touch targets (theme toggles 30x30, timeframe 42x28, text links 17px);
-FINDING-005 (MED) the Statistics REASONS column wraps monospace mid-token
-(global overflow-wrap:anywhere) leaving dangling commas.
-
-**What:** make the trades table usable below ~1024px (horizontal scroll or a
-stacked layout reconciled with the existing mobile modal); raise the small touch
-targets to >=44px on mobile; wrap the reasons cell at commas instead of
-mid-token.
-
-**Priority:** P1 (001), P2 (003/005)
-
 ## Completed
+
+### Design-review 2026-12-18 follow-ups: mobile table, touch targets, reasons wrap
+
+**Status:** Resolved 2026-12-18 (feat/manual-orders), rendered-verified.
+
+- FINDING-001 (mobile trades table): **Not reproducible — audit harness
+  artifact.** The `responsive` captures were taken before the 120ms viewport
+  breakpoint debounce (`useViewport.ts`) committed, so the desktop column set
+  rendered at phone width. Live measurement after the debounce commits: at
+  375px the table renders the mobile column set (SYMBOL/PNL/ACTION/OPEN, 325px
+  total, no clipping, 44px rows); at 768px the tablet set fits with no
+  overflow. The mobile ACTION cell is intentionally compact (Sell + overflow
+  menu in 64px; Stop moves into the dropdown). No code change needed.
+  Evidence: `.gstack/design-review-tmp/verify-mobile-375.png`,
+  `verify-tablet-768.png`.
+- FINDING-003 (touch targets): resolved. Theme toggles 30x30 -> 44x44, range
+  buttons min-height 36 -> 44, brand link 42 -> 44, and status links gain a
+  ::after hit-area expansion to a 44px tap height (<=767px scope, mirroring
+  the pagination 44px precedent). Rendered-verified at 375px.
+- FINDING-005 (reasons wrap): resolved. The reasons cell overrides the
+  global `overflow-wrap: anywhere` with `break-word` (wraps at commas), the
+  column widened to 280px, and a 13px mono cell font (compact-ledger
+  exception) keeps the longest observed 32-char token on one line.
+  Rendered-verified.
 
 ### QA 2026-12-18: manual-order controller fixes (ISSUE-001/002)
 
