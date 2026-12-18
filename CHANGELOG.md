@@ -38,6 +38,10 @@ All notable changes to Moonwalker are documented in this file.
   partial fills, live-limit monitoring continues through mission pauses, repair
   and reconciliation paths stay reachable, and routine price updates no longer
   invalidate an open buy confirmation.
+- **Partial-fill money accounting is exact.** A cancel on a partially filled
+  manual limit books the fill instead of dropping it, booked fills carry the
+  evidence cost (never the full requested quote), and the close-while-armed
+  guard fails closed when the placement journal cannot be read.
 - **Statistics reasons stay readable.** The reasons column wraps at commas
   instead of breaking words mid-token, and small captions meet the 12px floor.
 
