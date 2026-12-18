@@ -529,7 +529,10 @@ function getAiTrustColumns(): DataTableColumns<AiTrustPrediction> {
       {
        title: 'Reasons',
        key: 'reason_codes',
-       width: 220,
+       /* 280px + the 13px mono cell font keep the longest observed reason
+          token (32 chars ≈ 250px) on one line; narrower columns or the 14px
+          table default split tokens mid-word. */
+       width: 280,
        className: 'reason-codes-cell',
         render(row) {
          return row.reason_codes.length ? row.reason_codes.join(', ') : row.provider_status
@@ -1213,6 +1216,9 @@ function getAiTrustColumns(): DataTableColumns<AiTrustPrediction> {
    token when it cannot fit a line by itself (overflow-wrap: anywhere broke
    mid-token and left dangling fragments). */
 :deep(.n-data-table-td.reason-codes-cell) {
+  /* 13px mono (compact-ledger exception) keeps 32-char reason tokens on one
+     line inside the 280px column; 14px split them mid-word. */
+  font-size: 13px;
   overflow-wrap: break-word;
 }
 
