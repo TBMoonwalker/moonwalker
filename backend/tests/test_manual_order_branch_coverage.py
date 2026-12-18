@@ -2480,3 +2480,97 @@ async def test_arming_is_refused_when_the_tp_limit_filled_before_the_cancel(
     journaled = await model.PlacementIntent.get(operation_id=derived)
     assert str(journaled.state) == PlacementIntentState.REJECTED.value
     assert journaled.reason_code == "order_filled_before_cancel"
+
+
+@pytest.mark.asyncio
+async def test_the_mismatch_split_carries_the_settlement_marker(
+    env,
+) -> None:
+    """Scoped re-verification P2: the resolved mismatch variant is the
+    durable terminal outcome of the recorded placement — its result
+    carries the journal-resolution marker; the plain (unresolved) variant
+    does not. The client's settlement predicate requires the marker, so
+    an unresolved mismatch can never earn a permanent receipt dismissal.
+    Both construction sites are pinned: the manual-limit entry and the
+    market entry (a cross-type retry over the resolved record)."""
+    await model.PlacementIntent.create(
+        operation_id="op-marker-resolved",
+        exchange_name="binance",
+        symbol=SYMBOL,
+        action=PlacementAction.BUY.value,
+        side="buy",
+        order_type="limit",
+        state=PlacementIntentState.COMPLETED.value,
+        deal_id=env.deal_id,
+        request_json=json.dumps(
+            {
+                "symbol": SYMBOL,
+                "ordersize": ORDERSIZE,
+                "manual_order_type": "limit",
+                "limit_price": "not-a-number",
+            },
+            sort_keys=True,
+        ),
+        completed_at=datetime.now(timezone.utc),
+    )
+    await model.PlacementIntent.create(
+        operation_id="op-marker-unresolved",
+        exchange_name="binance",
+        symbol=SYMBOL,
+        action=PlacementAction.BUY.value,
+        side="buy",
+        order_type="limit",
+        state=PlacementIntentState.QUARANTINED.value,
+        deal_id=env.deal_id,
+        request_json=json.dumps(
+            {
+                "symbol": SYMBOL,
+                "ordersize": ORDERSIZE,
+                "manual_order_type": "limit",
+                "limit_price": LIMIT_PRICE_FLOAT,
+            },
+            sort_keys=True,
+        ),
+        reason_code="buy_fill_evidence_missing",
+        completed_at=datetime.now(timezone.utc),
+    )
+    config = env.config_service.snapshot()
+
+    # The limit entry's mismatch split: resolved record -> marked;
+    # unresolved record -> unmarked (the retry's price differs from the
+    # recorded one, so both are payload mismatches).
+    resolved = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL,
+        ORDERSIZE,
+        config,
+        price_raw=str(LIMIT_PRICE_FLOAT),
+        operation_id="op-marker-resolved",
+    )
+    assert resolved.status is OrderMutationStatus.REJECTED
+    assert resolved.reason_code == "operation_payload_mismatch_resolved"
+    assert resolved.journal_resolved is True
+
+    unresolved = await env.lifecycle.receive_manual_limit_buy_result(
+        SYMBOL,
+        ORDERSIZE,
+        config,
+        price_raw=str(LIMIT_PRICE_FLOAT + 1),
+        operation_id="op-marker-unresolved",
+    )
+    assert unresolved.status is OrderMutationStatus.REJECTED
+    assert unresolved.reason_code == "operation_payload_mismatch"
+    assert unresolved.journal_resolved is False
+
+    # The market entry's resolved variant carries the marker too (a
+    # cross-type retry over the resolved record is a mismatch, never a
+    # silent dedup).
+    market_resolved = await env.lifecycle.receive_buy_signal_result(
+        SYMBOL,
+        ORDERSIZE,
+        config,
+        operation_id="op-marker-resolved",
+    )
+    assert market_resolved.status is OrderMutationStatus.REJECTED
+    assert market_resolved.reason_code == "operation_payload_mismatch_resolved"
+    assert market_resolved.journal_resolved is True
+    assert env.client.submissions == [], "the marker pins must never place an order"

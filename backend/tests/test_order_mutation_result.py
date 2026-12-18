@@ -770,3 +770,87 @@ async def test_typed_stop_result_covers_invalid_missing_applied_and_stale(
     assert applied.status is OrderMutationStatus.APPLIED
     assert applied.operation_id == "stop-1"
     assert stale.status is OrderMutationStatus.STALE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "expected_status", "expected_marker"),
+    [
+        (
+            PlacementIntentState.COMPLETED,
+            OrderMutationStatus.DEDUPLICATED,
+            True,
+        ),
+        (
+            PlacementIntentState.REJECTED,
+            OrderMutationStatus.REJECTED,
+            True,
+        ),
+        (
+            PlacementIntentState.INDETERMINATE,
+            OrderMutationStatus.INDETERMINATE,
+            False,
+        ),
+        (
+            PlacementIntentState.QUARANTINED,
+            OrderMutationStatus.QUARANTINED,
+            False,
+        ),
+        (
+            PlacementIntentState.ACCEPTED,
+            OrderMutationStatus.INDETERMINATE,
+            False,
+        ),
+    ],
+)
+async def test_settlement_marker_tracks_journal_resolution(
+    state: PlacementIntentState,
+    expected_status: OrderMutationStatus,
+    expected_marker: bool,
+) -> None:
+    """Scoped re-verification P2: the journal-resolution marker rides on
+    results where the journal holds a TERMINAL outcome — the deduplicated
+    replay or a recorded terminal rejection — and never on unresolved
+    journal states. Pre-journal rejections never reach this constructor
+    (they fail before the journal check), so the client's settlement
+    predicate can require the marker instead of a reason-code denylist."""
+    config = {"dry_run": True}
+    trade = _trade()
+    snapshot = LifecycleSnapshotIdentity.from_trade(trade, config)
+    lifecycle = DcaOrderLifecycle()
+    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment]
+    lifecycle.routing.placement_intents = _IntentReader(  # type: ignore[assignment]
+        _intent(state),
+    )
+
+    result = await lifecycle.routing.operator_mutation_result(
+        order={"symbol": "BTC/USDC", "operation_id": "operation-1"},
+        action="manual_sell",
+        applied=state is PlacementIntentState.COMPLETED,
+        preexisting_operation=True,
+        expected_snapshot=snapshot,
+        config=config,
+    )
+
+    assert result.status is expected_status
+    assert result.journal_resolved is expected_marker
+    payload = result.to_dict()
+    if expected_marker:
+        assert payload["journal_resolved"] is True
+    else:
+        # The receipt convention: the marker is omitted when falsy.
+        assert "journal_resolved" not in payload
+
+
+def test_pre_journal_rejection_never_carries_the_settlement_marker() -> None:
+    """trade_state_unavailable is built before the journal is read: its
+    result must not carry the settlement marker (the manual-limit path's
+    trade-state lookup runs before the journal replay check)."""
+    lifecycle = DcaOrderLifecycle()
+    result = lifecycle.routing.trade_state_unavailable_result(
+        operation_id="op-1",
+        symbol="BTC/USDC",
+        action="manual_limit_buy",
+    )
+    assert result.journal_resolved is False
+    assert "journal_resolved" not in result.to_dict()

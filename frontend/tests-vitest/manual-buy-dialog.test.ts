@@ -1825,6 +1825,61 @@ describe('a durable terminal rejection settles the receipt surface', () => {
         ).toBe(before)
     })
 
+    // Scoped re-verification P2: the manual-limit path's trade-state
+    // lookup runs BEFORE the journal replay check — a retry under a
+    // retained id can receive trade_state_unavailable without the
+    // journal ever being consulted. That rejection carries no
+    // journal-resolution marker, so it must not earn a permanent receipt
+    // dismissal: the original order may still be live, and the awaiting
+    // receipt is the operator's monitoring surface for it.
+    it('keeps the awaiting receipt on a pre-journal rejection', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+        stageEchoingAttempts((submittedId) =>
+            echoMutation(submittedId, 'rejected', 'trade_state_unavailable'),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [submittedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(submittedId).toBeTruthy()
+        expect(
+            manualOrderReceiptStore()
+                .list()
+                .some(
+                    (receipt) =>
+                        receipt.operationId === submittedId &&
+                        receipt.state === 'awaiting',
+                ),
+            'the first attempt must publish the awaiting receipt under the submitted id',
+        ).toBe(true)
+
+        // The retry receives the pre-journal rejection.
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            manualOrderReceiptStore().isDismissed(submittedId),
+            'a pre-journal rejection must not dismiss the awaiting receipt',
+        ).toBe(false)
+        expect(
+            manualOrderReceiptStore()
+                .list()
+                .some((receipt) => receipt.operationId === submittedId),
+            'the awaiting receipt stays the monitoring surface',
+        ).toBe(true)
+        expect(
+            token.value,
+            'a pre-journal rejection leaves the recovery surfaces alone',
+        ).toBe(before)
+    })
+
     // Scoped-verification P2-C contract: receipt settlement requires
     // evidence of terminal resolution. The store's dismissal is permanent
     // (publish never clears the dismissed set), so an unearned dismissal
