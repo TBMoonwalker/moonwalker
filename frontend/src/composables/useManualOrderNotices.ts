@@ -1,4 +1,4 @@
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import { fetchJson } from '../api/client'
 import {
@@ -26,7 +26,7 @@ export function useManualOrderNotices(symbols: () => string[]) {
     const notices = ref<ManualOrderNotice[]>([])
     const dismissedIds = ref<string[]>(readDismissedManualOrderNoticeIds())
     let requestSequence = 0
-    // Scoped re-verification #4 P2 (T45): a failed refresh retains the
+    // Scoped re-verification #5 P2 (T45): a failed refresh retains the
     // symbol's last successful result — blanking an active quarantine
     // banner on a transient failure hides it until some later signal
     // retries, and with the card's converged baseline a failed
@@ -35,6 +35,34 @@ export function useManualOrderNotices(symbols: () => string[]) {
     // successful reload replaces it (the card's own load error remains
     // visible on its surface).
     const lastSuccessfulNotices = new Map<string, ManualOrderNotice[]>()
+    // Scoped re-verification #5 P2 (T48): a failed read must not wait for
+    // the next signal to be retried — the feed retries on its own bounded
+    // delayed schedule, independent of card-list changes (with the card's
+    // converged signature, a signal-driven retry might never come).
+    const RETRY_DELAY_MS = 5000
+    const MAX_RETRY_ATTEMPTS = 3
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let retryAttempts = 0
+
+    function clearRetry(): void {
+        if (retryTimer !== null) {
+            clearTimeout(retryTimer)
+            retryTimer = null
+        }
+    }
+
+    function scheduleRetry(): void {
+        if (retryTimer !== null || retryAttempts >= MAX_RETRY_ATTEMPTS) return
+        retryTimer = setTimeout(() => {
+            retryTimer = null
+            retryAttempts += 1
+            void reload()
+        }, RETRY_DELAY_MS)
+    }
+
+    onUnmounted(() => {
+        clearRetry()
+    })
 
     const activeNotices = computed(() =>
         notices.value.filter(
@@ -87,6 +115,17 @@ export function useManualOrderNotices(symbols: () => string[]) {
             right.createdAt.localeCompare(left.createdAt),
         )
         notices.value = records
+        // Failure tracking (T48): a failed page schedules the bounded
+        // retry; a fully successful reload resets the attempt budget and
+        // clears any pending timer (no stale timer fires after
+        // convergence). The staleness guard above means only the winning
+        // reload tracks.
+        if (pages.some((page) => page.status !== 'fulfilled')) {
+            scheduleRetry()
+        } else {
+            retryAttempts = 0
+            clearRetry()
+        }
     }
 
     function dismiss(notice: ManualOrderNotice): void {
