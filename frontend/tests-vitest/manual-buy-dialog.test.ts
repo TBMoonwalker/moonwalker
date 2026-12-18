@@ -1823,6 +1823,72 @@ describe('a durable terminal rejection settles the receipt surface', () => {
             'a pre-submission denial leaves the recovery surfaces alone',
         ).toBe(before)
     })
+
+    // Scoped-verification P2-C contract: receipt settlement requires
+    // evidence of terminal resolution. The store's dismissal is permanent
+    // (publish never clears the dismissed set), so an unearned dismissal
+    // hides later publications under the id — the plain
+    // operation_payload_mismatch (the recorded placement may still be
+    // unresolved) must keep the awaiting receipt: it is the operator's
+    // monitoring surface for a live placement.
+    it('keeps the awaiting receipt on the plain unresolved payload mismatch', async () => {
+        const row = trade()
+        currentRow = row
+        const { actions } = setupActions()
+        const token = useManualOrderRecoveryRefreshToken()
+        const before = token.value
+        // The first attempt is uncertain (the awaiting receipt publishes
+        // under the echoed id); the retry changes the spend under the same
+        // id while the recorded placement is still unresolved — the backend
+        // reports the plain retention code.
+        stageEchoingAttempts((submittedId) =>
+            echoMutation(submittedId, 'rejected', 'operation_payload_mismatch'),
+        )
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [submittedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(submittedId).toBeTruthy()
+
+        // The changed-payload retry under the retained id.
+        setNumberInput(spendInput(), 400)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            manualOrderReceiptStore().isDismissed(submittedId),
+            'an unresolved payload mismatch must not dismiss the awaiting receipt',
+        ).toBe(false)
+        expect(
+            manualOrderReceiptStore()
+                .list()
+                .some(
+                    (receipt) =>
+                        receipt.operationId === submittedId &&
+                        receipt.state === 'awaiting',
+                ),
+            'the awaiting receipt stays the monitoring surface for the unresolved placement',
+        ).toBe(true)
+        expect(
+            token.value,
+            'an unresolved mismatch leaves the recovery surfaces alone',
+        ).toBe(before)
+
+        // The retry key stays retained: the next confirm reuses the id
+        // (a fresh mint would race the possibly-live original attempt).
+        fetchJsonMock.mockResolvedValueOnce(
+            echoMutation(submittedId, 'indeterminate'),
+        )
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        const thirdId = posts()[2]?.[1]?.headers?.[MOONWALKER_OPERATION_HEADER]
+        expect(
+            thirdId,
+            'the retained key must survive the unresolved mismatch',
+        ).toBe(submittedId)
+    })
 })
 
 // Re-review scoped-verification P1-A contract: a position-changing
