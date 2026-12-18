@@ -1,5 +1,5 @@
 {
-  "runner": "cd scripts && PATH=\"/opt/homebrew/opt/node@24/bin:$PATH\" ./ci.sh {files}",
+  "runner": "cd scripts && ./ci.sh {files}",
   "allowlist": [
     {
       "finding": "env.kv",

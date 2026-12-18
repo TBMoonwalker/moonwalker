@@ -1,6 +1,7 @@
 # AGENTS.md
 
-This file provides guidance to agentic coding agents (such as Claude Code) when working with code in this repository.
+This file provides guidance to agentic coding agents (such as Claude Code,
+Codex, and OpenCode) when working with code in this repository.
 
 ## Documentation Placement
 
@@ -17,81 +18,142 @@ This file provides guidance to agentic coding agents (such as Claude Code) when 
 ## Build, Lint, and Test Commands
 
 ### Mandatory CI Check
-- After every code change, run CI from the scripts directory directly: `cd scripts && ./ci.sh`
-- Frontend CI on OSX runs against Homebrew `node` (26.x)/`npm`; if it is not on the default PATH, prefix the run with `PATH="/opt/homebrew/opt/node/bin:$PATH"` (binary at `/opt/homebrew/Cellar/node/*/bin`).
-- Lock regeneration (`scripts/compile_requirements.sh`) requires `uv` (its pip-compile runs via `uvx`, and the final lock policy gate runs through `uv run --no-project`). Never run `uv run` in project context in this repo: it treats the tooling-only `pyproject.toml` as the project, syncs `.venv` from it (destroying the locked venv), and writes a `uv.lock`. Always use `--no-project` (or plain `uvx`).
-- The **Python dependency audit** step in `ci.sh` runs a strict vulnerability audit of the development lock. Investigate audit failures; do not dismiss them as outdated-package hygiene. Run the separate outdated checks and classify their results under Dependency Hygiene below.
+
+- After every code change, run CI from the scripts directory directly:
+  `cd scripts && ./ci.sh`
+- `ci.sh` and `run.sh` discover the pinned Node.js (26.x)/npm (11.x) runtime
+  automatically, including Homebrew-installed Node on macOS. For direct `npm`
+  invocations outside those scripts, put Homebrew `node` on PATH first when it
+  is not the default: `PATH="/opt/homebrew/opt/node/bin:$PATH" npm ...`
+- Lock regeneration (`scripts/compile_requirements.sh`) requires `uv` (its
+  pip-compile runs via `uvx`, and the final lock policy gate runs through
+  `uv run --no-project`). Never run `uv run` in project context in this repo:
+  it treats the tooling-only `pyproject.toml` as the project, syncs `.venv`
+  from it (destroying the locked venv), and writes a `uv.lock`. Always use
+  `--no-project` (or plain `uvx`).
+- The **Python dependency audit** step in `ci.sh` runs a strict vulnerability
+  audit of the development lock. Investigate audit failures; do not dismiss
+  them as outdated-package hygiene. Run the separate outdated checks and
+  classify their results under Dependency Hygiene below.
+- Documentation-only changes: verify relative links, source-backed claims, and
+  `git diff --check` (see [docs/development.md](docs/development.md)).
 
 ### Dependency Hygiene (Mandatory)
-- Run dependency outdated checks at least weekly and before each release candidate.
-- Backend outdated check: `./.venv/bin/python -m pip list --outdated --format=json`
-- Frontend outdated check: `cd frontend && npm outdated --json`
-- If updates are found, record them in the task summary and explicitly classify each as:
-  - patch/minor (safe candidate)
-  - major (needs compatibility review)
-- Before updating any direct or transitive dependency, research the web for known vulnerabilities, malicious releases, compromised repositories or registries, and maintainer account incidents affecting the package and exact proposed version. Check official maintainer statements, registry notices, and security advisories; follow credible incident reports to primary sources.
-- A clean vulnerability audit, a patch/minor version number, or a valid registry signature alone does not establish that a release is trustworthy. When a compromise is reported, verify the actual release artifact against its expected source commit and signed build provenance where available, inspect lifecycle hooks and reported malicious indicators, and prefer a verified post-incident release. Keep package lifecycle scripts disabled during inspection and initial installation.
-- Do not install or classify a release as updateable while its involvement in a reported compromise remains unresolved. Record the research links, exact target version, verification evidence, and update/hold decision in the task summary.
-- Apply dependency updates (only if safe) only in dedicated dependency PRs/changesets unless the task explicitly asks for version upgrades.
+
+- Run dependency outdated checks at least weekly and before each release
+  candidate:
+  - Backend: `./.venv/bin/python -m pip list --outdated --format=json`
+  - Frontend: `cd frontend && npm outdated --json`
+- Record every update found in the task summary and classify each as patch/
+  minor (safe candidate), major (needs compatibility review), or
+  unsafe/unresolved (hold).
+- Before updating any direct or transitive dependency, research the web for
+  known vulnerabilities, malicious releases, compromised repositories or
+  registries, and maintainer account incidents affecting the package and exact
+  proposed version. Check official maintainer statements, registry notices,
+  and security advisories; follow credible incident reports to primary sources.
+- A clean vulnerability audit, a patch/minor version number, or a valid
+  registry signature alone does not establish that a release is trustworthy.
+  When a compromise is reported, verify the actual release artifact against
+  its expected source commit and signed build provenance where available,
+  inspect lifecycle hooks and reported malicious indicators, and prefer a
+  verified post-incident release. Keep package lifecycle scripts disabled
+  during inspection and initial installation.
+- Do not install or classify a release as updateable while its involvement in
+  a reported compromise remains unresolved. Record the research links, exact
+  target version, verification evidence, and update/hold decision in the task
+  summary.
+- Apply dependency updates (only if safe) only in dedicated dependency
+  PRs/changesets unless the task explicitly asks for version upgrades.
+- Full procedure: [docs/dependencies.md](docs/dependencies.md) and
+  [docs/howto-update-dependencies.md](docs/howto-update-dependencies.md).
 
 ### Backend (Python)
-- **Run application:** `cd backend && python app.py` or use the `./run.sh` script
-- **Install dependencies (from repository root):** `./scripts/install_python_dependencies.sh "$PWD/.venv/bin/python" "$PWD/backend/requirements.txt"`
-- **Install development tools (from repository root):** `./scripts/install_python_dependencies.sh "$PWD/.venv/bin/python" "$PWD/backend/requirements-dev.txt"`
-- **Format code (from repository root):** `./.venv/bin/python -m ruff format backend/`
-- **Check formatting:** `./.venv/bin/python -m ruff format --check backend/`
-- **Lint code:** `./.venv/bin/python -m ruff check backend/`
-- **Type check:** `mypy backend/`
-- **Import sort:** `./.venv/bin/python -m isort backend/` (run before Ruff formatting)
-- **Run tests:** `pytest` (when tests are added)
 
-Note: Backend tests live in `backend/tests/` and are tracked in the repository
-(`.gitignore` negations keep them). Use pytest for testing; `cd scripts && ./ci.sh`
-runs the full suite with coverage.
+Dev-tool commands run from the stable `.venvs/dev` environment (bootstrap:
+Health Stack); `./run.sh start` repoints `.venv` at the runtime-only release
+venv, so runtime commands use `.venv`.
 
-### Formatter defaults for agents and OpenCode Desktop/CLI
-- `pyproject.toml` is the source of truth for Python formatting: Ruff, Python 3.11-compatible syntax, 88-character lines, four-space indentation, double quotes, LF line endings, and magic trailing commas. Preview formatting and docstring code rewriting are disabled.
-- Use the Ruff version pinned in `backend/requirements-dev.txt` through `./.venv/bin/python -m ruff`; desktop apps do not necessarily inherit an activated virtual environment or shell PATH.
-- After writing a Python file, run `./.venv/bin/python -m ruff format path/to/file.py` from the repository root if automatic formatting did not run. Run the mandatory CI check after code changes.
-- Use isort for import ordering, then Ruff for formatting. Do not run Black; competing formatters can produce repeated changes.
+- **Run application:** `cd backend && ../.venv/bin/python app.py`
+  (or use `./run.sh start`)
+- **Install runtime dependencies (from repository root):**
+  `./scripts/install_python_dependencies.sh "$PWD/.venv/bin/python" "$PWD/backend/requirements.txt"`
+- **Install development tools (from repository root):**
+  `./scripts/install_python_dependencies.sh "$PWD/.venvs/dev/bin/python" "$PWD/backend/requirements-dev.txt"`
+- **Format code:** `./.venvs/dev/bin/python -m ruff format backend/`
+- **Check formatting:** `./.venvs/dev/bin/python -m ruff format --check backend/`
+- **Lint code:** `./.venvs/dev/bin/python -m ruff check backend/`
+- **Import sort:** `./.venvs/dev/bin/python -m isort backend/` (run before Ruff
+  formatting)
+- **Type check:**
+  `env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/`
+- **Run tests:** use the isolated pytest command in the Health Stack below;
+  `ci.sh` runs the full suite with coverage.
 
 ### Frontend (Vue.js)
+
 - **Install dependencies:** `cd frontend && npm install`
 - **Build:** `cd frontend && npm run build`
 - **Development server:** `cd frontend && npm run dev`
 - **Type check:** `cd frontend && npm run type-check`
 - **Run tests:** `cd frontend && npm test` (legacy `node --test` regressions +
-  Vitest units; `npm run test:coverage` enforces the coverage ratchet; Playwright
-  E2E is opt-in via `npm run test:e2e` / `MOONWALKER_RUN_E2E=1`)
+  Vitest units; `npm run test:coverage` enforces the coverage ratchet;
+  Playwright E2E is opt-in via `npm run test:e2e` / `MOONWALKER_RUN_E2E=1`)
 
-### Full Project Build
-Use the run.sh script to build and run the entire project:
+### Build & Run the Full Project
+
+`./run.sh start` builds and launches everything; stop with `./run.sh stop`.
+Flags: `-d|--debug`, `-t|--trace`, `-p|--port PORT` (default port 8130).
+run.sh always exports `MOONWALKER_PORT` to the app it starts, so set the port
+with `-p`; a directly launched backend reads `MOONWALKER_PORT` (default 8130).
+The script:
+
+1. Installs frontend dependencies (`npm ci --ignore-scripts`) and builds the
+   Vue app (with low-memory build fallbacks)
+2. Copies built assets to `backend/static/` and `backend/templates/` and
+   verifies the staging is complete
+3. Creates a runtime-only Python venv in a `.venvs/slot-a`/`slot-b` slot and
+   points `.venv` at it (the previous slot stays at `.venv.previous`)
+4. Installs the runtime Python dependencies, verifies the app imports, and
+   starts the Litestar application in the background (logs to `run.log`)
+
+Runtime configuration is DB-persisted; there is no config file to copy.
+Frontend configuration is committed at `frontend/src/config.ts`.
+
+Manual alternative:
+
 ```bash
-./run.sh
+cd frontend && npm run build && cd ..
+cp -R frontend/dist/assets backend/static/
+cp frontend/dist/index.html backend/templates/
+cd backend && ../.venv/bin/python app.py
 ```
-
-This script:
-1. Copies config files to backend and frontend
-2. Installs frontend dependencies and builds Vue app
-3. Copies built assets to backend/static/
-4. Creates Python virtual environment
-5. Installs Python dependencies
-6. Starts the Litestar application
 
 ## Health Stack
 
-Per-dimension health checks for quick verification. This is a subset of the
-mandatory gate: after every code change, `cd scripts && ./ci.sh` remains
-required (it carries the coverage ratchet, the strict dependency audit, and
-supersedes the commands below).
+Per-dimension health checks for quick verification. After every code change,
+`cd scripts && ./ci.sh` remains the mandatory gate and supersedes the commands
+below for everything it covers (it carries the coverage ratchet and the strict
+dependency audit). `shellcheck` and `gbrain doctor` are additional local checks
+that are not part of `ci.sh`.
 
-Note: after `./run.sh start`, `.venv` points at the runtime-only release
-venv; reinstall the dev lock before running these dev commands.
+The `- key: command` rows below are parsed by gstack (`gstack-checks`); see
+**Skill routing → gstack integration points** before editing them.
 
-- lint: ./.venv/bin/python -m ruff check backend/
-- typecheck: env MYPYPATH=backend ./.venv/bin/python -m mypy --config-file mypy.ini backend/
+Note: the Python rows target the stable `.venvs/dev` development environment
+recommended in [docs/development.md](docs/development.md), because
+`./run.sh start` repoints `.venv` at the runtime-only release venv. Create the
+dev environment once per machine:
+
+```bash
+python3.14 -m venv .venvs/dev
+./scripts/install_python_dependencies.sh "$PWD/.venvs/dev/bin/python" "$PWD/backend/requirements-dev.txt"
+```
+
+- lint: ./.venvs/dev/bin/python -m ruff check backend/
+- typecheck: env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 - typecheck: cd frontend && npm run type-check
-- test: T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") && env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venv/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin backend/tests/
+- test: T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") && env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin backend/tests/
 - test: cd frontend && npm test
 - deadcode: cd frontend && npm run knip
 - shell: shellcheck run.sh scripts/*.sh
@@ -99,33 +161,49 @@ venv; reinstall the dev lock before running these dev commands.
 
 ## Project Overview
 
-Moonwalker is a cryptocurrency trading bot that connects to exchanges (like Binance) and executes trades based on signals from various plugins. It supports:
+Moonwalker is a cryptocurrency trading bot that connects to exchanges (like
+Binance) and executes trades based on signals from various plugins. It
+supports:
+
 - Dynamic DCA (Dollar Cost Averaging) deals
 - Accumulation with strategy-driven spot purchases and explicit operator sales
 - Multiple signal plugins (ASAP, SymSignals, CSV Signal, WebSocket Signal)
-- Strategy Builder graphs with built-in strategies (EMA swings, Bollinger
-  buy, regime accumulation); see `docs/strategies.md`
+- Strategy Builder graphs with built-in strategies; see `docs/strategies.md`
 - Autopilot mode for automatic portfolio management
 - REST API and WebSocket interface
 - Web-based UI built with Vue.js
 
 ## Deployment Model
 
-- Moonwalker is intentionally designed to run as a **single-node, single-instance** application.
-- A running Moonwalker instance owns its own database, configuration, watcher/runtime state, and trading engine.
-- It is normal for **multiple dashboard clients** to connect to the same instance concurrently (for example desktop, mobile phone, or multiple browser tabs).
-- Separate Moonwalker installations are **intentionally isolated** from each other. Do not assume clustering, leader election, cross-instance coordination, or shared state between installations unless a task explicitly adds that.
-- When reviewing architecture or proposing changes, optimize for **single-instance reliability and safe multi-client access**, not distributed-system scale by default.
+- Moonwalker is intentionally designed to run as a **single-node,
+  single-instance** application.
+- A running Moonwalker instance owns its own database, configuration,
+  watcher/runtime state, and trading engine.
+- It is normal for **multiple dashboard clients** to connect to the same
+  instance concurrently (for example desktop, mobile phone, or multiple
+  browser tabs).
+- Separate Moonwalker installations are **intentionally isolated** from each
+  other. Do not assume clustering, leader election, cross-instance
+  coordination, or shared state between installations unless a task explicitly
+  adds that.
+- When reviewing architecture or proposing changes, optimize for
+  **single-instance reliability and safe multi-client access**, not
+  distributed-system scale by default.
 
 ## Review And Code Smell Analysis
 
-- When the user asks for a **review**, **engineering analysis**, **project analysis**, or **code smell** check, treat the standards in this file as **review criteria**, not only as implementation guidance.
-- Do not stop at architecture or correctness findings alone. Also inspect lower-severity hygiene categories that are explicitly covered by this file.
-- If a review category is checked and no issues are found, say that explicitly instead of silently skipping the category.
+- When the user asks for a **review**, **engineering analysis**, **project
+  analysis**, or **code smell** check, treat the standards in this file as
+  **review criteria**, not only as implementation guidance.
+- Do not stop at architecture or correctness findings alone. Also inspect
+  lower-severity hygiene categories that are explicitly covered by this file.
+- If a review category is checked and no issues are found, say that explicitly
+  instead of silently skipping the category.
 
 ### Code Smell Review Checklist
 
-When performing a code smell analysis or engineering-style review, inspect and report findings across all of these categories:
+When performing a code smell analysis or engineering-style review, inspect and
+report findings across all of these categories:
 
 - Architecture and responsibility boundaries
 - Hidden coupling and mutable shared state
@@ -136,11 +214,13 @@ When performing a code smell analysis or engineering-style review, inspect and r
 - Type safety and schema clarity
 - Test coverage gaps and CI enforcement
 - Documentation drift
-- Performance hotspots that matter for Moonwalker's single-instance deployment model
+- Performance hotspots that matter for Moonwalker's single-instance deployment
+  model
 
 Logging review must explicitly include:
 
-- f-string logging or other eager string interpolation instead of parameterized logging
+- f-string logging or other eager string interpolation instead of
+  parameterized logging
 - inconsistent exception logging patterns
 - use of `exc_info=True` where stack traces are needed
 - possible logging of secrets, credentials, or sensitive payloads
@@ -148,93 +228,57 @@ Logging review must explicitly include:
 
 Async I/O review must explicitly include:
 
-- blocking I/O on the event loop (`requests`, file I/O, subprocess waits, `time.sleep`, etc.)
-- synchronous I/O hidden behind `asyncio.to_thread()` or executors when a native async library is already available
-- repeated thread offloading in hot paths where async-native I/O would be clearer and cheaper
-- any use of sync libraries in async services/plugins must be called out unless there is a documented compatibility reason
+- blocking I/O on the event loop (`requests`, file I/O, subprocess waits,
+  `time.sleep`, etc.)
+- synchronous I/O hidden behind `asyncio.to_thread()` or executors when a
+  native async library is already available
+- repeated thread offloading in hot paths where async-native I/O would be
+  clearer and cheaper
+- any use of sync libraries in async services/plugins must be called out
+  unless there is a documented compatibility reason
 
 ## Architecture
 
-### Backend (Python - Litestar/Async)
-The backend is a Python application using Litestar with the following structure:
+High-level map only; the maintained ownership tables and flow explanations
+live in the repository docs (links below). Do not duplicate them here.
 
-**Main Entry Point:** `backend/app.py`
-- Initializes configuration, database, signal plugins, watcher, and housekeeper
-- Sets up the Litestar app with route handlers from the controller package
-- Starts background tasks for watching symbols/tickers and running signal plugins
+- `backend/app.py` — Litestar entry point: lifespan, config/database init,
+  signal plugins, watcher, housekeeper, background tasks, and route handlers
+  from `controller/`.
+- `backend/controller/` — REST API and WebSocket endpoints.
+- `backend/service/` — application services. Major areas: configuration
+  (`config*.py`), exchange execution (`exchange*.py` plus the `dca/` and
+  `accumulation/` mode packages), order placement and recovery
+  (`placement_*.py`, `lifecycle_*.py`), market data (`watcher*.py`), signal
+  admission (`signal*.py`), strategies (`strategy_*.py`), AI trust (`ai_*.py`),
+  risk and admission controls (`trading_controls.py`,
+  `trading_maintenance.py`, `delisting_protection.py`, `capital_budget*.py`),
+  analytics/replay/backtest, and the schema migration ledger
+  (`schema_migrations.py`).
+- `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
+  WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.
+- `backend/model/` — Tortoise ORM models (SQLite, configurable via
+  `MOONWALKER_DB_URL`).
+- `backend/helper/` — logging, caching, datetime, and async helpers.
+- `frontend/src/` — Vue 3 + Vite dashboard (Naive UI, Pinia); built assets are
+  served by the backend at `/static/`.
 
-**Key Components:**
-1. **Controller** (`backend/controller/`)
-   - REST API endpoints for frontend interaction
-   - WebSocket endpoints for real-time updates
-   - Handles orders, trades, statistics, and data endpoints
+Where to read next:
 
-2. **Services** (`backend/service/`)
-    - `config.py` - Singleton configuration manager backed by DB (`AppConfig`), hot-reload via Redis pub/sub
-    - `exchange.py` - Async CCXT wrapper: buy/sell lifecycle, precision, balance, retry logic
-    - `dca/engine.py` - Core DCA engine: processes tickers, evaluates TP/SO triggers, places orders
-    - `accumulation/runtime.py` - Lifespan-owned accumulation orchestration, entry recovery, strategy evaluation and operator commands
-    - `watcher.py` - Real-time OHLCV/trade streaming via CCXT Pro WebSockets with auto-reconnect
-    - `trades.py` - Trade persistence layer: CRUD for open/closed trades, aggregation
-    - `dca/order_lifecycle.py` - DCA order execution lifecycle: buy/sell receipt, TP limit arm/cancel/reconcile, stop signals, manual operations
-    - `order_routing.py` - Mode-neutral lifecycle routing: ownership guard, snapshot validation, operator mutation-result contract
-    - `placement_recovery_entry.py` - Startup placement-intent recovery entry, operator repair builder, and the `accumulation_recovery` seam
-    - `database.py` - Tortoise ORM database connection and management
-    - `housekeeper.py` - Periodic cleanup of old ticker data and uPNL history
-    - `statistic.py` - Portfolio stats, uPNL tracking, profit calculations
-    - `autopilot.py` - Dynamic trading parameter adjustment based on locked-fund thresholds
-    - `monitoring.py` - Telegram notifications via Telethon for buy/sell events
-    - `indicators.py` - TA-Lib wrappers for EMA, RSI, ATR regimes, BTC pulse, and volume calculations
-    - `signal.py` - Signal plugin loader and lifecycle management
-    - `data.py` - Data endpoints and helpers for the controller layer
-    - `filter.py` - Symbol filtering (volume, market cap, pair age)
-    - `ath.py` - All-Time-High lookups with caching for dynamic SO scaling
-    - `redis.py` - Redis client setup and pub/sub helpers
-    - `strategy_capability.py` - Strategy availability validation
-    - `analytics.py` - On-demand closed-trade analytics: KPIs, heatmaps, drawdown, profit distribution
-    - `feedback_accounting.py` - Normalize CCXT execution fees in order metadata
-    - `backtest.py` - Candle-by-candle Dynamic DCA backtest engine (warmup, next-candle-open entries, TP>SL>SO collision rule)
-    - `replay_candles.py` / `trade_replay_indicators.py` - Closed-trade replay candle archives and indicator overlays
-    - `capital_budget.py` - Global capital budget admission with lease/reservation protocol
-    - `autopilot_memory.py` - Per-symbol trust learning for adaptive TP and entry sizing
-    - `delisting_protection.py` - Exchange-aware delisting/inactive-market buy gate
-    - `trading_controls.py` / `trading_maintenance.py` - Pause and denylist admission gates; maintenance drain barrier
-    - `schema_migrations.py` - Ordered, resumable schema/data migration ledger
-
-3. **Signal Plugins** (`backend/signals/`)
-   - `asap.py` - Signal plugin for ASAP signals
-   - `csv_signal.py` - Signal plugin for importing open trades from CSV source
-   - `sym_signals.py` - Signal plugin for 3CQS SymSignals
-   - `websocket_signal.py` - Signal plugin for plain WebSocket JSON trade-decision feeds
-   - Each plugin implements `SignalPlugin` class with `run()` and `shutdown()` methods
-
-4. **Strategies** (`backend/service/strategy_*.py`)
-   - Strategy Builder graph IR, catalog, conditions, and runtime evaluation
-     (`strategy_ir.py`, `strategy_catalog.py`, `strategy_conditions.py`,
-     `strategy_runtime.py`)
-   - Built-in slugs: `regime_accumulation`, `ema_down`, `ema20_swing`,
-     `ema20_swing_reverse`, `ema_low`, `ema_swing`, `bollinger_buy`
-   - See `docs/strategies.md`
-
-5. **Models** (`backend/model/`)
-   - Tortoise ORM models include `AppConfig`, `AthCache`, `Autopilot`, `Trades`, `OpenTrades`, `ClosedTrades`, `Tickers`, `Listings`, `UpnlHistory`
-   - `accumulation.py` adds activation, strategy observations, opportunities, attempts, lifecycle operations, fill checkpoints and derived return caches
-   - Database: SQLite (configurable via `MOONWALKER_DB_URL`)
-
-6. **Helper** (`backend/helper/`)
-   - `logger.py` - Logging factory with different log levels
-   - `utils.py` - Utility functions
-   - `async_cache.py` - Async-compatible caching decorator
-
-### Frontend (Vue.js)
-The frontend is a Vue.js application built with Vite:
-- Location: `frontend/`
-- Built assets are served by the backend at `/static/`
-- Uses Naive UI component library
-- Includes Pinia for state management
-- Provides trading dashboard, statistics, and configuration interface
+- [docs/development.md](docs/development.md) — runtime/data boundaries and
+  shared order-execution ownership
+- [docs/api.md](docs/api.md) — REST and WebSocket reference
+- [docs/explanation-market-data.md](docs/explanation-market-data.md),
+  [docs/explanation-dca-trading.md](docs/explanation-dca-trading.md),
+  [docs/explanation-signal-admission.md](docs/explanation-signal-admission.md),
+  [docs/explanation-accumulation-lifecycle.md](docs/explanation-accumulation-lifecycle.md)
+  — how data and orders flow
+- [docs/strategies.md](docs/strategies.md) — Strategy Builder graphs and
+  built-in strategy slugs; [docs/signals.md](docs/signals.md) — signal plugin
+  setup
 
 ## Design System
+
 Always read DESIGN.md before making any visual or UI decisions.
 All font choices, colors, spacing, and aesthetic direction are defined there.
 Do not deviate without explicit user approval.
@@ -243,109 +287,67 @@ In QA mode, flag any code that doesn't match DESIGN.md.
 ## Development Setup
 
 ### Prerequisites
+
 - Python 3.14.x (verified patch in `.python-version`)
-- Node.js 26.x and npm 11.x (verified Node patch in `.nvmrc`)
-- TA-Lib (install separately - see https://ta-lib.org/install/)
+- Node.js 26.x and npm 11.x (verified Node patch in `.nvmrc`; enforced by the
+  `engines` field in `frontend/package.json`)
+- TA-Lib: the Python wheel is pinned in the backend lock; the system TA-Lib
+  library remains an OS prerequisite only where a compatible wheel is
+  unavailable (see [docs/dependencies.md](docs/dependencies.md))
 
 ### Installation
 
-1. **Backend dependencies:**
-   ```bash
-   ./scripts/install_python_dependencies.sh "$PWD/.venv/bin/python" "$PWD/backend/requirements.txt"
-   ```
-
-2. **Frontend dependencies:**
-   ```bash
-   cd frontend
-   npm install
-   ```
-
-3. **TA-Lib** (required for technical indicators):
-   - Follow OS-specific instructions at https://ta-lib.org/install/
+1. **Backend:** install `backend/requirements.txt` (runtime) and/or
+   `backend/requirements-dev.txt` (development tools) with the
+   `install_python_dependencies.sh` commands under
+   "Build, Lint, and Test Commands".
+2. **Frontend:** `cd frontend && npm install`
 
 ### Running the Application
 
-**Option 1: Using run.sh script**
-```bash
-./run.sh
-```
-This script:
-1. Copies config files to backend and frontend
-2. Installs frontend dependencies and builds Vue app
-3. Copies built assets to backend/static/
-4. Creates Python virtual environment
-5. Installs Python dependencies
-6. Starts the Litestar application
-
-**Option 2: Manual setup**
-```bash
-# Runtime configuration is DB-persisted; there is no config file to copy.
-# Frontend configuration is committed at frontend/src/config.ts.
-
-# Build frontend
-cd frontend
-npm run build
-cd ..
-
-# Copy built assets to backend
-cp -R frontend/dist/assets backend/static/
-cp frontend/dist/index.html backend/templates/
-
-# Run backend
-cd backend
-python app.py
-```
-
-The app runs on port 8130 (configurable via `MOONWALKER_PORT` env var or `./run.sh start -p <port>`) by default.
+See "Build & Run the Full Project" under "Build, Lint, and Test Commands".
 
 ### Configuration
 
-Runtime configuration is **DB-persisted** (`AppConfig` table) and managed via the `Config` singleton in `backend/service/config.py`. Changes propagate across processes via **Redis pub/sub**. The web UI provides a visual config editor; the full key table is documented in `docs/configuration.md`.
-
-Key configuration sections:
-- **general**: Timezone, debug mode, port
-- **signal**: Signal plugin selection and settings
-- **exchange**: Exchange API keys, currency, dry-run mode
-- **dca**: DCA settings, max bots, base order size, take profit, stop loss
-- **autopilot**: Autopilot mode configuration
-
-
-
+Runtime configuration is **DB-persisted** (`AppConfig` table) and managed via
+the `Config` singleton in `backend/service/config.py`. Changes propagate
+across processes via **Redis pub/sub**. The web UI provides a visual config
+editor. The full, maintained key table is
+[docs/configuration.md](docs/configuration.md) — consult it before changing
+configuration behavior.
 
 ### Log File Location
-- All service log files are anchored to one directory, independent of the process
-  CWD: ``<repo_root>/backend/logs`` by default, overridable via the
-  ``MOONWALKER_LOG_DIR`` environment variable.
-- The anchor lives in ``backend/helper/logger.py`` (``LOG_DIR``); the monitoring
-  viewer (``backend/service/log_viewer.py``) reads the same ``LOG_DIR`` so the two
+
+- All service log files are anchored to one directory, independent of the
+  process CWD: `<repo_root>/backend/logs` by default, overridable via the
+  `MOONWALKER_LOG_DIR` environment variable.
+- The anchor lives in `backend/helper/logger.py` (`LOG_DIR`); the monitoring
+  viewer (`backend/service/log_viewer.py`) reads the same `LOG_DIR` so the two
   can never drift apart.
-- Stray ``logs/`` dirs created by launching with a different CWD (for example the
-  repo root or ``scripts/``) are no longer produced; do not recreate them.
+- Stray `logs/` dirs created by launching with a different CWD (for example
+  the repo root or `scripts/`) are no longer produced; do not recreate them.
 
 ## Testing
 
-The project uses standard Python and JavaScript testing approaches:
-
-**Python testing:**
-- `backend/tests/` contains regression coverage for config, data/history sync,
-  DCA, exchange execution, filters, monitoring, orders, signal plugins, stats,
-  strategies, trades, watcher runtime, websocket fan-out, and related services.
-- Run tests: `cd scripts && ./ci.sh` (runs pytest with all checks) or
-  `pytest backend/tests/` directly
-
-**Frontend testing (three enforced layers):**
-- Legacy regressions: `node --test tests/*.test.cjs`
-- Unit/integration: Vitest (`tests-vitest/`), with a coverage ratchet
-- E2E: Playwright (`tests-e2e/`), opt-in
-- Run: `cd frontend && npm test` (legacy + unit); see
-  `docs/explanation-frontend-architecture.md`
+- **Backend:** `backend/tests/` is tracked in the repository (`.gitignore`
+  negations keep it) and covers config, market data, DCA, accumulation,
+  exchange execution, filters, monitoring, orders, signal plugins, strategies,
+  stats, trades, watcher runtime, and websocket fan-out. Run it via `ci.sh`
+  (full suite + coverage ratchet) or the isolated pytest command in the Health
+  Stack.
+- **Frontend (three enforced layers):** legacy `node --test` regressions
+  (`frontend/tests/`), Vitest unit/integration tests
+  (`frontend/tests-vitest/`, coverage ratchet), and opt-in Playwright E2E
+  (`frontend/tests-e2e/`). Run `cd frontend && npm test` (legacy + unit); see
+  [docs/explanation-frontend-architecture.md](docs/explanation-frontend-architecture.md).
 
 ## Live-mode guard (opencode)
 
-`impeccable live` requires a foreground poll loop to service steer/generate events.
-opencode has no background-task primitive, so a live session cannot stay alive
-across tool calls and every invocation becomes a dead session. Do NOT chase "live
-mode" as functional in opencode; it is not the end-state of the tool here.
+`impeccable live` requires a foreground poll loop to service steer/generate
+events. opencode has no background-task primitive, so a live session cannot
+stay alive across tool calls and every invocation becomes a dead session. Do
+NOT chase "live mode" as functional in opencode; it is not the end-state of
+the tool here.
 
 To clean a live session, run `impeccable live-server stop` (idempotent; runs
 `live-inject --remove`). The commit-time guard that previously scrubbed
@@ -354,56 +356,70 @@ To clean a live session, run `impeccable live-server stop` (idempotent; runs
 
 ## Skill routing
 
-When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
+When gstack skills are installed, the **gstack router skill is the authority**
+on which gstack skill to invoke: it owns the full routing table, the
+per-harness skill names (OpenCode skill IDs like `gstack-qa`; Claude Code
+slash commands like `/qa`), and the user's proactive-invoke setting. Route
+through the router when the request matches a gstack skill's purpose, and only
+to skills listed in the harness's available-skills list.
 
-Key routing rules:
-- Product ideas/brainstorming → invoke /office-hours
-- Strategy/scope → invoke /plan-ceo-review
-- Architecture → invoke /plan-eng-review
-- Design system/plan review → invoke /design-consultation or /plan-design-review
-- Full review pipeline → invoke /autoplan
-- Bugs/errors → invoke /investigate
-- QA/testing site behavior → invoke /qa or /qa-only
-- Code review/diff check → invoke /review
-- Visual polish → invoke /design-review
-- Ship/deploy/PR → invoke /ship or /land-and-deploy
-- Save progress → invoke /context-save
-- Resume context → invoke /context-restore
+High-frequency mappings for this repo:
 
-## Key Files
+- Bugs/errors → /qa (diagnose and fix; report-only → /qa-only)
+- Code review/diff check → /review (apply the "Review And Code Smell Analysis"
+  criteria above)
+- Run checks / make green → /build-check
+- Ship/push/PR → /gstack-ship (merge + deploy + verify → /land-and-deploy;
+  never merge or deploy by hand)
+- Docs sync after shipping → /document-release (follow Documentation Placement
+  and the docs/README.md index)
 
-- `backend/app.py` - Main application entry point
-- `backend/controller/` - API endpoints
-- `backend/service/watcher.py` - Ticker and signal watching
-- `backend/service/housekeeper.py` - Database maintenance
-- `backend/signals/` - Signal plugin implementations
-- `backend/service/strategy_*.py` - Strategy Builder IR, catalog, and runtime
-- `frontend/src/` - Vue.js frontend source
-- `docs/README.md` - Maintained documentation index
-- `run.sh` - Build and run script
+### gstack integration points
+
+- **Health Stack contract:** the `## Health Stack` heading and its
+  `- key: command` rows are parsed by gstack (`gstack-checks`); `/health`
+  scores the rows and `/build-check` runs them as declared checks. Keep the
+  row format and the stable `.venvs/dev` interpreter. The command set (Health
+  Stack rows + the pregate runner) is trusted per repo: any edit requires
+  re-consent on the next `/build-check`.
+- **Ship config:** `/gstack-ship` reads `.gstack/ship-policy.json` (version
+  bump policy) and `.gstack/pregate.json` (pregate runner + test-selection
+  manifest). Both are tracked in git; the ship-policy shape is pinned by
+  `backend/tests/test_ship_policy.py`.
+- **Docs skills:** `/document-release` and `/document-generate` must follow
+  the Documentation Placement policy and the Diataxis structure of `docs/`
+  (index: `docs/README.md`).
 
 ## Python Development Standards
 
 ### Supported Python Versions
 
-- Target **Python 3.11+** unless stated otherwise.
-- Use standard library features when available before adding dependencies.
-- Avoid deprecated APIs and syntax.
+- Runtime: **Python 3.14** (`.python-version` pins the verified patch;
+  `mypy.ini` targets 3.14).
+- Syntax compatibility: **3.11+** — Ruff's `target-version = "py311"` in
+  `pyproject.toml` is the compatibility floor for written code.
+- Use standard-library features when available before adding dependencies.
+  Avoid deprecated APIs and syntax.
 
 ### Code Style & Formatting
 
-- Follow **PEP 8**.
-- Use **Ruff formatter** with the repository's `pyproject.toml` settings.
-- Target line length: **88 characters** (Ruff may retain longer strings or comments).
-- Indentation: **4 spaces**, never tabs.
-- Use **double quotes** and **LF** line endings; preserve magic trailing commas.
-- One logical statement per line.
-
-Example:
-```python
-def calculate_total(prices: list[float]) -> float:
-    return sum(prices)
-```
+- Follow PEP 8. Ruff is the formatter and linter, configured in
+  `pyproject.toml`: 88-character lines, four-space indentation, double quotes,
+  LF line endings, magic trailing commas preserved. Preview formatting and
+  docstring code rewriting are disabled; do not enable them.
+- Order imports with isort (black profile), then format with Ruff. Never run
+  Black; competing formatters produce repeated changes.
+- `pyproject.toml` configures Ruff, isort, coverage, and vulture; mypy is
+  configured in `mypy.ini`.
+- Use the tool versions pinned in `backend/requirements-dev.txt` through
+  `./.venv/bin/python -m <tool>`; desktop apps and shells do not necessarily
+  inherit an activated virtual environment or PATH.
+- After writing a Python file, run
+  `./.venv/bin/python -m ruff format path/to/file.py` from the repository root
+  if automatic formatting did not run, then run the mandatory CI check.
+- Keep imports ordered (standard library, third-party, local application), one
+  per line; avoid wildcard imports.
+- One logical statement per line. Avoid abbreviations unless widely understood.
 
 ### Naming Conventions
 
@@ -417,265 +433,112 @@ def calculate_total(prices: list[float]) -> float:
 | Constants | `UPPER_SNAKE_CASE` |
 | Private Members | `_leading_underscore` |
 
-Avoid abbreviations unless they are widely understood.
-
----
-
 ### Type Hints & Static Typing
 
-- Use **type hints by default**.
-- Prefer built‑in generics (`list[str]`) over `typing.List`.
-- Use `Optional[T]` or `T | None` explicitly.
-- Validate types with **mypy** or **Pyright**.
-
-Example:
-```python
-from typing import Iterable
-
-def mean(values: Iterable[float]) -> float | None:
-    values = list(values)
-    if not values:
-        return None
-    return sum(values) / len(values)
-```
-
----
+- Use type hints by default; prefer built-in generics (`list[str]`) over
+  `typing.List`; use `T | None` explicitly.
+- Type-check with mypy using the CI invocation above. `mypy.ini` disables
+  several error codes for legacy code; keep new code typed so the checks can
+  be tightened over time.
 
 ### Docstrings & Comments
 
-- Follow **PEP 257**.
-- Use **Google‑style docstrings**.
-- Docstrings are required for all public modules, classes, and functions.
+- Follow PEP 257 with Google-style docstrings; they are required for public
+  modules, classes, and functions (Args/Returns/Raises as appropriate).
+- Comments explain *why*, not *what*; avoid redundant or obvious comments.
 
-Example:
-```python
-def normalize_username(username: str) -> str:
-    """Normalize a username for consistent comparison.
+### Functions, Classes & Design
 
-    Args:
-        username: Raw user‑provided name.
-
-    Returns:
-        A normalized, lowercase username.
-    """
-    return username.strip().lower()
-```
-
-**Comments**
-- Explain *why*, not *what*.
-- Avoid redundant or obvious comments.
-
----
-
-### Functions & Methods
-
-- Keep functions small and focused.
-- Prefer pure functions when possible.
-- Avoid hidden side effects.
-- Explicit is better than clever.
-
-Bad:
-```python
-def process(x): return x.strip().lower() if x else None
-```
-
-Good:
-```python
-def process(value: str | None) -> str | None:
-    if value is None:
-        return None
-    return value.strip().lower()
-```
-
----
-
-### Classes & Design
-
-- Follow **Single Responsibility Principle**.
-- Prefer composition over inheritance.
-- Keep public APIs small and explicit.
-- Use `@dataclass` when appropriate.
-
-Example:
-```python
-from dataclasses import dataclass
-
-@dataclass(frozen=True)
-class User:
-    id: int
-    email: str
-```
-
----
+- Keep functions small and focused; prefer pure functions; avoid hidden side
+  effects; explicit is better than clever.
+- Follow the Single Responsibility Principle; prefer composition over
+  inheritance; keep public APIs small and explicit.
+- Use `@dataclass` (often `frozen=True`) when appropriate; use constants for
+  fixed values and prefer immutable data structures.
 
 ### Error Handling
 
-- Catch **specific exceptions only**.
-- Never use bare `except:`.
-- Raise meaningful, domain‑specific errors.
-
-Example:
-```python
-class ConfigError(Exception):
-    pass
-
-
-def load_config(path: str) -> dict:
-    try:
-        with open(path) as file:
-            return json.load(file)
-    except FileNotFoundError as exc:
-        raise ConfigError(f"Missing config: {path}") from exc
-```
-
----
-
-### Immutability & Constants
-
-- Use constants for fixed values.
-- Prefer immutable data structures.
-
-```python
-MAX_RETRIES = 3
-SUPPORTED_FORMATS = ("json", "yaml")
-```
-
----
-
-### Imports & Modules
-
-- Order imports:
-  1. Standard library
-  2. Third‑party
-  3. Local application
-- One import per line.
-- Avoid wildcard imports.
-
-Example:
-```python
-import json
-from pathlib import Path
-
-import requests
-
-from app.settings import Settings
-```
-
----
+- Catch specific exceptions only; never use bare `except:`.
+- Raise meaningful, domain-specific errors and chain them with `from exc`.
 
 ### Logging
 
-- Use the `logging` module.
-- Never use `print` for production code.
-- Do not log secrets or personal data.
-
-```python
-import logging
-
-logger = logging.getLogger(__name__)
-logger.info("Job started")
-```
-
----
+- Use the `logging` module (factory in `backend/helper/logger.py`); never use
+  `print` for production code.
+- Do not log secrets, credentials, or personal data.
+- Prefer parameterized logging over eager f-string interpolation; use
+  `exc_info=True` only where a stack trace is needed (see the review
+  checklist above for the full logging criteria).
 
 ### Asynchronous Code
 
-- Use `async`/`await` for I/O‑bound work.
-- Do not block the event loop.
-- Prefer `asyncio`, `httpx`, and native async libraries.
-- Prefer native async I/O over wrapping synchronous libraries in `asyncio.to_thread()`.
-- `asyncio.to_thread()` is acceptable for CPU-bound helpers or narrow compatibility bridges, but it is not the preferred end state for network or filesystem I/O when an async-native library already exists.
-- During code smell reviews, treat “non-blocking because it runs in a thread” and “async-native I/O” as different quality levels and call out the latter when it matters.
+- Use `async`/`await` for I/O-bound work; never block the event loop
+  (`requests`, file I/O, subprocess waits, `time.sleep`, and similar).
+- Prefer native async libraries (`asyncio`, `httpx`) over wrapping synchronous
+  libraries in `asyncio.to_thread()`. `to_thread()` is acceptable for
+  CPU-bound helpers or narrow compatibility bridges, but it is not the
+  preferred end state for network or filesystem I/O when an async-native
+  library already exists.
 
-```python
-async def fetch_data(client: httpx.AsyncClient, url: str) -> str:
-    response = await client.get(url)
-    response.raise_for_status()
-    return response.text
-```
+### Testing Standards
 
----
-
-### Testing
-
-- Use **pytest**.
-- Write unit tests for all critical logic.
-- Tests should be deterministic and isolated.
-
-Example:
-```python
-def test_mean_empty():
-    assert mean([]) is None
-```
-
----
+- Use pytest; tests must be deterministic and isolated. Write unit tests for
+  all critical logic. Backend tests use a per-run temporary SQLite database
+  (see `ci.sh` and `backend/tests/conftest.py`).
 
 ### Security Best Practices
 
 - Treat all external input as untrusted.
 - Use parameterized queries for databases.
-- Store secrets in environment variables or secret managers.
-- Avoid hard‑coding credentials.
-
----
+- Store secrets in environment variables or the DB-backed, redacted
+  configuration store; avoid hard-coding credentials.
 
 ### Performance Guidelines
 
-- Prefer generators for large data sets.
-- Use built‑in functions and libraries.
+- Prefer generators for large data sets; use built-in functions and libraries.
 - Optimize for readability first; measure before optimizing.
 
-```python
-squares = (x * x for x in range(10_000))
-```
+### Tooling
 
----
-
-### Tooling & Automation
-
-Use the following tools:
-
-| Tool | Purpose |
-|-----|--------|
-| Ruff | Formatting and linting |
-| mypy / Pyright | Type checking |
-| pytest | Testing |
-| isort | Import sorting |
-
-All tools should be configured in `pyproject.toml`.
-
----
+| Tool | Purpose | Configuration |
+|-----|--------|-------------|
+| Ruff | Formatting and linting | `pyproject.toml` |
+| isort | Import ordering | `pyproject.toml` |
+| mypy | Type checking | `mypy.ini` |
+| pytest | Testing | `backend/tests/`, `scripts/run_pytest.py` |
+| pip-audit | Vulnerability audit (CI) | `ci.sh` |
+| vulture | Python dead-code scan (on demand) | `pyproject.toml`, docs/development.md |
+| knip | Frontend dead-code scan (on demand) | `frontend/knip.ts` |
 
 ### Dependency Management
 
-- Use virtual environments.
-- Prefer **Poetry** or **pip‑tools**.
-- Lock dependency versions.
-- Avoid unused dependencies.
-
----
+- Python: edit `backend/requirements.in` / `backend/requirements-dev.in`,
+  then regenerate the hash-locked `requirements.txt` / `requirements-dev.txt`
+  with `./scripts/compile_requirements.sh` (uvx + pinned pip-tools). Never
+  edit the generated locks by hand.
+- Frontend: keep every direct version exact in `frontend/package.json`, then
+  regenerate with `npm install --package-lock-only --ignore-scripts` and
+  install with `npm ci --ignore-scripts`.
+- Lock policy, supply-chain review, and the update workflow:
+  [docs/dependencies.md](docs/dependencies.md).
 
 ### Version Control Practices
 
-- Write clear, imperative commit messages.
-- Keep commits small and focused.
-- Use feature branches.
-- Require code review before merging.
+- Write clear, imperative commit messages. Keep commits small and focused.
+  Use feature branches. Require code review before merging.
+- VERSION/CHANGELOG bumps belong to the release flow (`/gstack-ship` reads
+  `.gstack/ship-policy.json`); do not hand-bump the version outside it.
 
----
+### Pre-Merge Gate
 
-### Pre‑Merge Checklist
-
-Before merging any change:
-
-- [ ] Code formatted (`./.venv/bin/python -m ruff format --check backend/`)
-- [ ] Linting passes
-- [ ] Type checks pass
-- [ ] Tests added and passing
-- [ ] No secrets or sensitive data committed
-- [ ] Documentation updated
+The mandatory `cd scripts && ./ci.sh` check is the pre-merge gate: format,
+lint, import sort, type check, backend guardrails, dependency-lock policy,
+backend tests with the coverage ratchet, frontend type check/tests/coverage/
+build, and dependency audits. Documentation-only changes: link verification
+and `git diff --check`.
 
 ---
 
 **Guiding Principle:**
+
 > *Code is read far more often than it is written. Optimize for the reader.*
