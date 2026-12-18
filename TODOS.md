@@ -222,6 +222,25 @@ a patched release's provenance, then bump orjson in a dedicated dependency PR
 
 **Priority:** P2
 
+### Design-review 2026-12-18 deferred follow-ups (mobile table, touch targets, reasons wrap)
+
+**Status:** Deferred from /design-review 2026-12-18 (feat/manual-orders). Three
+findings were not fixed in that run: FINDING-001 (HIGH) the open-trades table
+clips its ACTION/OPENED columns at 768px and collapses to a 2-column layout with
+excessive row height at 375px (Sell/Stop/More unreachable on mobile; note
+OpenTrades.vue already has an isMobile tap-to-open details modal, so a proper
+fix should reconcile with that rather than blind-restructure); FINDING-003 (MED)
+sub-44px touch targets (theme toggles 30x30, timeframe 42x28, text links 17px);
+FINDING-005 (MED) the Statistics REASONS column wraps monospace mid-token
+(global overflow-wrap:anywhere) leaving dangling commas.
+
+**What:** make the trades table usable below ~1024px (horizontal scroll or a
+stacked layout reconciled with the existing mobile modal); raise the small touch
+targets to >=44px on mobile; wrap the reasons cell at commas instead of
+mid-token.
+
+**Priority:** P1 (001), P2 (003/005)
+
 ## Completed
 
 ### QA 2026-12-18: manual-order controller fixes (ISSUE-001/002)
