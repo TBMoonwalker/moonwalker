@@ -631,9 +631,11 @@ describe('durable poll syncs the notice feed on observed change', () => {
     it('signals the notice feed when the poll observes the intent resolved, with both surfaces mounted', async () => {
         const operationId = 'manual_limit_buy-t39-release'
         // The notice feed shows the journal-derived failure notice on its
-        // mount fetch; the signal-driven refresh comes back empty (the
-        // journal retired the notice server-side).
+        // mount fetch; the first-load convergence signal (T42) and the
+        // change signal both refresh it — only the LAST read (after the
+        // resolution) comes back empty.
         api.fetchJson
+            .mockResolvedValueOnce({ notices: [t39Notice()] })
             .mockResolvedValueOnce({ notices: [t39Notice()] })
             .mockResolvedValue({ notices: [] })
         // The card's first load observes the quarantined intent; the
@@ -668,8 +670,8 @@ describe('durable poll syncs the notice feed on observed change', () => {
         ).toBe(tokenBefore + 1)
         expect(
             api.fetchJson.mock.calls.length,
-            'the notice feed refreshed exactly once on the signal',
-        ).toBe(2)
+            'the notice feed refreshed on mount, on the first-load convergence, and on the change signal',
+        ).toBe(3)
         expect(
             notices.find('.manual-order-notices').exists(),
             'the banner must retire with the card',
@@ -698,5 +700,67 @@ describe('durable poll syncs the notice feed on observed change', () => {
             token.value,
             'an unchanged list must not consume the signal budget',
         ).toBe(tokenBefore)
+    })
+
+    // Scoped re-verification #2 P2 (T42): the crossed reads — the notice
+    // feed reads the quarantine failure notice, and another dashboard
+    // resolves the placement BEFORE the card's first successful read.
+    // The card baselines the empty list; without a first-load signal the
+    // banner would keep asking for a repair of an already-resolved order
+    // (later polls see the same empty list). The first successful load
+    // converges the two surfaces; the feed's requestSequence guard
+    // discards the stale crossed read.
+    it('converges the crossed reads on the first successful card load', async () => {
+        recoveryApi.fetchPlacementRecoveryIntents.mockResolvedValue({
+            intents: [],
+            recovery_mode: null,
+        })
+        // The notice feed's mount read caught the quarantine failure
+        // notice (kind 'failure' — the repair-calling banner); the
+        // post-convergence re-read comes back empty (resolved elsewhere).
+        api.fetchJson
+            .mockResolvedValueOnce({
+                notices: [
+                    {
+                        id: 't42-quarantine-failure',
+                        symbol: 'BTC/USDC',
+                        kind: 'failure',
+                        engine_sell_context: null,
+                        condition: 'manual_limit_arming_unconfirmed',
+                        unblock_label: null,
+                        exchange_order_id: null,
+                        created_at: '2026-12-18T12:00:00Z',
+                    },
+                ],
+            })
+            .mockResolvedValue({ notices: [] })
+
+        const notices = mount(ManualOrderNotices, {
+            props: { symbols: ['BTC/USDC'] },
+        })
+        mount(PlacementRecoveryCard)
+        await flushPromises()
+
+        const token = useManualOrderNoticeRefreshToken()
+        expect(
+            token.value,
+            'the first successful card load must signal the notice feed (crossed-read convergence)',
+        ).toBeGreaterThan(0)
+        expect(
+            api.fetchJson.mock.calls.length,
+            'the notice feed re-read exactly once on the convergence signal',
+        ).toBe(2)
+        expect(
+            notices.find('.manual-order-notices').exists(),
+            'the crossed-read banner must clear on the first load',
+        ).toBe(false)
+
+        // The converged state is the baseline: the next poll observes no
+        // change and signals nothing.
+        const tokenBefore = token.value
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+        expect(token.value).toBe(tokenBefore)
+        expect(api.fetchJson.mock.calls.length).toBe(2)
     })
 })
