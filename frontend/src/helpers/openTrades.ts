@@ -52,6 +52,14 @@ export type OpenTradeRow = {
     unsellable_reason?: string | null
     unsellable_min_notional?: number | null
     unsellable_estimated_notional?: number | null
+    // The durable armed manual-limit projection: while a manual limit is
+    // armed on the deal, the row payload carries these fields (the same
+    // ManualLimitOrderProjection shape the receipt helper reads).
+    manual_limit_order_id?: string | null
+    manual_limit_order_price?: number | null
+    manual_limit_order_amount?: number | null
+    manual_limit_order_armed_at?: string | null
+    manual_limit_order_filled?: number | null
 }
 
 export const TIMEFRAME_CHOICES: TimeframeChoice[] = [

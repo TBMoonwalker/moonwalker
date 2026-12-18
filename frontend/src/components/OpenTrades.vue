@@ -31,6 +31,7 @@
         :title="mobileTradeDetailsTitle"
         :bordered="false"
         content-scrollable
+        display-directive="show"
         :style="mobileTradeDetailsStyle"
         @after-leave="clearMobileTradeDetails"
     >
@@ -39,6 +40,7 @@
             :row-data="mobileTradeDetailsRow"
             :min-timeframe="configuredMinTimeframe"
             :on-add-order-manually="handleMobileAddOrderManually"
+            :on-cancel-manual-limit="handleMobileCancelManualLimit"
             :manual-action-disabled="!dcaDataFresh"
             :accumulation-intent="accumulationIntent?.symbol === mobileTradeDetailsRow.symbol ? accumulationIntent : null"
         />
@@ -79,6 +81,7 @@ import {
     sortTradeRows,
     type TradeTableSortState,
 } from '../helpers/tradeTable'
+import { createArmedSlotObserver } from '../helpers/manualOrderRecoverySignal'
 import OpenTradeExpandedRow from './OpenTradeExpandedRow.vue'
 
 const props = withDefaults(
@@ -130,6 +133,11 @@ const mobileTradeDetailsStyle: CSSProperties = {
     maxHeight: 'calc(100dvh - 24px)',
 }
 
+// Re-review round-9 P1: the row feed is the observation surface for the
+// armed slot — when the engine clears it (the watcher's quarantine,
+// retire, or fill booking), the recovery surfaces refresh in place
+// instead of leaving an open dashboard with an empty recovery list.
+const observeArmedSlots = createArmedSlotObserver()
 const {
     rows: open_trades,
     isTableLoading,
@@ -140,6 +148,7 @@ const {
     emptyText: 'No open trades',
     normalizeRows: (rawRows) => {
         trades_store.setOpenTrades(rawRows as any[])
+        observeArmedSlots(trades_store.openTrades as OpenTradeRow[])
         return trades_store.openTrades as OpenTradeRow[]
     },
 })
@@ -172,6 +181,25 @@ const availableFunds = computed(() => {
     const payload = statistics_data.data.value as Record<string, unknown> | null
     return toFiniteNonNegative(payload?.funds_available)
 })
+// The manual buy dialog sources its spendable figure from funds_tradable
+// (spendable after reservations); a missing feed stays null so the dialog
+// renders an explicit unknown state instead of inventing a figure.
+const tradableFunds = computed<number | null>(() => {
+    const payload = statistics_data.data.value as Record<string, unknown> | null
+    if (
+        !payload ||
+        payload.funds_tradable === undefined ||
+        payload.funds_tradable === null
+    ) {
+        return null
+    }
+    const reported = Number(payload.funds_tradable)
+    if (!Number.isFinite(reported) || reported < 0) {
+        return null
+    }
+    const available = toFiniteNonNegative(payload.funds_available)
+    return Math.min(Math.max(0, available), reported)
+})
 const dcaDataFresh = computed(() => openTradeSocket.fresh && statistics_store.fresh)
 const maxSafetyOrders = computed(() =>
     Math.trunc(toFiniteNonNegative(configSnapshotStore.snapshot.value?.mstc)),
@@ -186,9 +214,12 @@ const {
     handleDealSell,
     handleDealStop,
     handleDealDeny,
+    handleManualOrderBuy,
+    handleCancelManualLimit,
     canRetry,
 } = useOpenTradeActions({
     availableFunds,
+    tradableFunds,
     dialog,
     message,
     isFresh: () => dcaDataFresh.value,
@@ -228,6 +259,8 @@ const {
         if (!isOpenTradeRowExpanded(rowData)) toggleOpenTradeRow(rowData, true)
     },
     onAddManualBuy: handleAddManualBuy,
+    onManualOrderBuy: handleManualOrderBuy,
+    onCancelManualLimit: handleCancelManualLimit,
     onDealSell: handleDealSell,
     onDealStop: handleDealStop,
     onDealDeny: handleDealDeny,
@@ -317,13 +350,22 @@ function isOpenTradeRowExpanded(rowData: OpenTradeRow): boolean {
 }
 
 function clearMobileTradeDetails(): void {
-    mobileTradeDetailsRow.value = null
+    // The modal keeps its row mounted while hidden (display-directive
+    // "show"), so the row's manual-order surfaces stay present after the
+    // panel closes; only the accumulation intent is transient across
+    // opens.
     accumulationIntent.value = null
 }
 
 function handleMobileAddOrderManually(): void {
     if (mobileTradeDetailsRow.value) {
         handleAddManualBuy(mobileTradeDetailsRow.value)
+    }
+}
+
+function handleMobileCancelManualLimit(): void {
+    if (mobileTradeDetailsRow.value) {
+        void handleCancelManualLimit(mobileTradeDetailsRow.value)
     }
 }
 

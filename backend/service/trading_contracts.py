@@ -32,6 +32,9 @@ class BuyIntent(TypedDict):
     operation_id: NotRequired[str]
     client_order_id: NotRequired[str]
     lifecycle_snapshot: NotRequired[dict[str, Any]]
+    # The frozen t2 marking contract: real manual buys carry the exchange
+    # order type as the top-level marker; strategy buys omit it.
+    manual_order_type: NotRequired[str | None]
     _ai_entry_evaluation: NotRequired[Any]
 
 
@@ -55,5 +58,9 @@ class SellIntent(TypedDict):
     lifecycle_snapshot: NotRequired[dict[str, Any]]
     skip_tp_limit_cancel: NotRequired[bool]
     _exit_guard_canceled_zero_fill: NotRequired[bool]
+    # Operator-exit close-while-armed guard markers (internal): the entry
+    # requests the under-lock guard, the guard records a typed refusal.
+    _operator_exit_guard: NotRequired[bool]
+    _operator_close_block: NotRequired[tuple[str, str]]
     total_amount: NotRequired[float]
     requested_total_amount: NotRequired[float]

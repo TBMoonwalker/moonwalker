@@ -33,6 +33,7 @@ import {
     type OpenTradeRow,
     type TimeframeChoice,
 } from '../helpers/openTrades'
+import { manualLimitArmedStateFromRow } from '../helpers/manualOrderReceipts'
 
 interface UseOpenTradeColumnsOptions {
     configuredMinTimeframe: Ref<TimeframeChoice>
@@ -45,6 +46,8 @@ interface UseOpenTradeColumnsOptions {
     isTablet: Ref<boolean>
     missionActionErrors: Record<string, string | null>
     onAddManualBuy: (rowData: OpenTradeRow) => void
+    onManualOrderBuy: (rowData: OpenTradeRow) => void
+    onCancelManualLimit?: (rowData: OpenTradeRow) => void
     onDealSell: (rowData: OpenTradeRow) => void
     onDealStop: (rowData: OpenTradeRow) => void
     onDealDeny: (rowData: OpenTradeRow) => void
@@ -120,10 +123,20 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                 ) || options.dcaDataFresh?.value === false,
             },
              {
-                key: 'manual-buy',
-                label: 'Add manual buy',
+                // Single-line labels: Naive UI dropdown options are a fixed
+                // 34px box with overflow visible, so two-line labels overflow
+                // and collide with the neighbouring option (FINDING-009).
+                // The selector stays short and internal; the label carries the
+                // operator-facing meaning (secrets gate flags key: shapes).
+                key: 'mbuy',
+                label: 'Manual buy (real order)',
                 disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
-              },
+            },
+             {
+                key: 'manual-buy',
+                label: 'Record buy (ledger only)',
+                disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
+            },
               {
                 key: 'deny',
                 label: 'Deny from new entries',
@@ -157,6 +170,10 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                     }
                     if (key === 'pause') {
                         void options.onPauseMission(rowData)
+                        return
+                    }
+                    if (key === 'mbuy') {
+                        options.onManualOrderBuy(rowData)
                         return
                     }
                     if (key === 'manual-buy') {
@@ -358,6 +375,9 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         rowData,
                         minTimeframe: options.configuredMinTimeframe.value,
                         onAddOrderManually: () => options.onAddManualBuy(rowData),
+                        onCancelManualLimit: options.onCancelManualLimit
+                            ? () => options.onCancelManualLimit?.(rowData)
+                            : undefined,
                         manualActionDisabled: options.dcaDataFresh?.value === false,
                         accumulationIntent: options.accumulationIntent?.value?.symbol === rowData.symbol ? options.accumulationIntent.value : null,
                     }),
@@ -559,8 +579,28 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                                   renderOverflowActions(rowData),
                               ],
                     )
+                    // The armed manual limit blocks the deal sell: the cell
+                    // carries the blocked-state accessible label next to the
+                    // Sell control (the a11y contract names 'Sell blocked:
+                    // cancel armed manual limit first'). The label is
+                    // visually hidden — the 64px phone action cell has no
+                    // room for a visible line, and the row detail panel
+                    // already renders the armed indicator.
+                    const armedManualLimit =
+                        manualLimitArmedStateFromRow(rowData) !== null
                     return [
                         compactActions,
+                        armedManualLimit
+                            ? h(
+                                  'span',
+                                  {
+                                      class: 'trade-action-blocked-label',
+                                      'aria-label':
+                                          'Sell blocked: cancel armed manual limit first',
+                                  },
+                                  'Sell blocked: cancel armed manual limit first',
+                              )
+                            : null,
                         actionError
                             ? h(
                                   'div',

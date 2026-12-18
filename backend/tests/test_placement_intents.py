@@ -548,6 +548,188 @@ async def test_pending_exposure_blocks_other_action_types(
 
 
 @pytest.mark.asyncio
+# Value: protects=the deal's journal guard while a quarantined manual-limit
+# venue order is unresolved — a fresh arm or an engine sell would otherwise
+# race the live order;
+# fails_when=the pending query skips terminal quarantined rows;
+# why_new=existing conflict coverage stages non-terminal pending rows only;
+# seam=none
+async def test_quarantined_manual_limit_buy_keeps_blocking_competing_placements(
+    tmp_path,
+) -> None:
+    """Re-review P0: the arming-failure quarantine keeps the journal guard.
+
+    Pre-quarantine the unmonitored order's row was non-terminal and the
+    pending query blocked competing placements; the quarantine transition
+    must not silently drop that guard. A quarantined manual-limit BUY row
+    keeps blocking fresh buys and sells until repair/dismiss releases it;
+    CANCEL placements never conflicted with buy rows and stay unblocked.
+    """
+    await _init_database(tmp_path)
+    try:
+        service = PlacementIntentService()
+        config = {"exchange": "binance", "dry_run": False}
+        # The t2 marking contract: manual limit buys persist the
+        # manual_order_type marker; the round-4 scoping keys on it.
+        quarantined = await service.prepare(
+            {
+                "operation_id": "quarantined-limit-arm",
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+                "manual_order_type": "limit",
+            },
+            config,
+            action=PlacementAction.BUY,
+            side="buy",
+            order_type="limit",
+            requested_quote=25.0,
+            reserved_quote=25.0,
+        )
+        await service.transition(
+            quarantined.operation_id,
+            PlacementIntentState.QUARANTINED,
+            reason_code="manual_limit_arming_unconfirmed",
+        )
+
+        fresh_buy = await service.prepare(
+            {
+                "operation_id": "fresh-limit-buy",
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+            },
+            config,
+            action=PlacementAction.BUY,
+            side="buy",
+            order_type="limit",
+            requested_quote=25.0,
+            reserved_quote=25.0,
+        )
+        assert fresh_buy.blocked_by_conflict is True
+        assert fresh_buy.operation_id == "quarantined-limit-arm"
+
+        engine_sell = await service.prepare(
+            {"operation_id": "fresh-engine-sell", "symbol": "BTC/USDC"},
+            config,
+            action=PlacementAction.SELL,
+            side="sell",
+            order_type="market",
+        )
+        assert engine_sell.blocked_by_conflict is True
+        assert engine_sell.operation_id == "quarantined-limit-arm"
+
+        cancel = await service.prepare(
+            {"operation_id": "fresh-cancel", "symbol": "BTC/USDC"},
+            config,
+            action=PlacementAction.CANCEL,
+            side="buy",
+            order_type="market",
+        )
+        assert cancel.blocked_by_conflict is False, (
+            "cancels never conflicted with buy placements; parity preserved"
+        )
+
+        # The operator repair/dismiss exit lifts the guard.
+        await service.release_quarantine(
+            "quarantined-limit-arm",
+            PlacementIntentState.REJECTED,
+            reason_code="operator_dismissed",
+        )
+        after_release = await service.prepare(
+            {
+                "operation_id": "after-release-buy",
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+            },
+            config,
+            action=PlacementAction.BUY,
+            side="buy",
+            order_type="limit",
+            requested_quote=25.0,
+            reserved_quote=25.0,
+        )
+        assert after_release.blocked_by_conflict is False
+        assert after_release.operation_id == "after-release-buy"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+# Value: protects=engine exits after an automated safety-buy quarantine stay
+# unblocked (the pre-existing quarantine no-block design);
+# fails_when=the conflict guard scopes on journal fields alone — the
+# buy/buy/limit shape is shared with price-capped automated buys;
+# why_new=T7 coverage stages only the manual row;
+# seam=none
+async def test_quarantined_automated_buy_does_not_block_competing_placements(
+    tmp_path,
+) -> None:
+    """Re-review round-4 P1: automated safety buys keep the no-block design.
+
+    Price-capped automated safety buys share the buy/buy/limit journal
+    shape with manual limits (order_lifecycle sets order_type='limit' for
+    maximum_buy_price>0) but carry no manual_order_type marking. A
+    quarantined automated row must NOT block engine exits (stop-loss/TP)
+    or fresh placements; only marked manual-limit rows keep the T7 guard.
+    """
+    await _init_database(tmp_path)
+    try:
+        service = PlacementIntentService()
+        config = {"exchange": "binance", "dry_run": False}
+        automated = await service.prepare(
+            {
+                "operation_id": "quarantined-automated-buy",
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+                "maximum_buy_price": 95.0,
+            },
+            config,
+            action=PlacementAction.BUY,
+            side="buy",
+            order_type="limit",
+            requested_quote=25.0,
+            reserved_quote=25.0,
+        )
+        await service.transition(
+            automated.operation_id,
+            PlacementIntentState.QUARANTINED,
+            reason_code="buy_fill_evidence_missing",
+        )
+
+        engine_sell = await service.prepare(
+            {"operation_id": "engine-sell-after-automated", "symbol": "BTC/USDC"},
+            config,
+            action=PlacementAction.SELL,
+            side="sell",
+            order_type="market",
+        )
+        assert engine_sell.blocked_by_conflict is False
+        assert engine_sell.operation_id == "engine-sell-after-automated"
+        # Retire the sell row so the fresh-buy check below sees only
+        # terminal rows (the sell prepare created a PREPARED row).
+        await service.transition(
+            engine_sell.operation_id, PlacementIntentState.REJECTED
+        )
+
+        fresh_buy = await service.prepare(
+            {
+                "operation_id": "fresh-buy-after-automated",
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+            },
+            config,
+            action=PlacementAction.BUY,
+            side="buy",
+            order_type="limit",
+            requested_quote=25.0,
+            reserved_quote=25.0,
+        )
+        assert fresh_buy.blocked_by_conflict is False
+        assert fresh_buy.operation_id == "fresh-buy-after-automated"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_prepared_cross_action_conflict_cannot_be_claimed(tmp_path) -> None:
     """A caller for another action must never claim the prepared blocker."""
     await _init_database(tmp_path)

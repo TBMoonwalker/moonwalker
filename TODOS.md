@@ -150,7 +150,176 @@ own regression test.
 
 **Priority:** P3
 
+### Bind the confirmed venue and position to manual-order mutations (request-time verification)
+
+**Status:** Recorded 2026-12-19 from the manual-orders review-fix run's
+scoped re-verification #5 (base 5de39d9, head c249c144). Both findings were
+verified against the code and classified PRE-EXISTING — identical behavior
+exists on the branch base; the run's T37/T43 repairs narrowed the windows
+they touched (the post-recovery proof await) but cannot close the
+architectural class. The operator decided to ship with these documented as
+residuals rather than extend the run into a backend contract cycle.
+
+**What:** Client-side confirmations are point-in-time reads and are not
+authoritative:
+1. **Venue (P0-class):** the browser config snapshot refreshes on a 15s poll
+   (+ focus/visibility events); there is no request-time venue binding. If
+   another client activates live trading and this browser's snapshot has not
+   refreshed, a demo-confirmed manual buy executes under the server's current
+   (live) configuration — `config_service.snapshot()` at receipt
+   (`backend/controller/orders.py` buy endpoints). Pre-batch identical: the
+   entry venue check -> synchronous POST had the same property.
+2. **Position (P1-class):** the manual-buy request carries no expected deal
+   identity or position; the lifecycle builds its guard from whatever trade
+   it loads at POST time (`backend/service/dca/order_lifecycle.py` market +
+   limit entries), including a replacement deal for the same symbol. A
+   position change between the client's proof (or dialog-open confirmation)
+   and the server's POST-time read is not detected.
+
+**Fix shape:** bind the confirmed venue (and the confirmed deal identity /
+order-relevant position fingerprint) to the mutation request, and verify them
+server-side under the placement guard before executing — the server rejects
+with a typed mismatch when the confirmed intent no longer matches current
+state. This touches every manual-order path (market/limit buy, cancel, stop)
+and the mutation-result contract, so it belongs in its own feature cycle with
+its own review, not as a repair-batch extension.
+
+**Why:** The run's hard-stop rule gates on NEW P0/P1 findings; these are the
+same pre-existing architectural class the batch did not introduce (and
+narrowed where it touched). The client-side mitigations shipped in the run
+(T37 authoritative-snapshot proof, T40 confirm lock, T43 venue recheck, T44
+dismissal invalidation) close the windows the batch introduced; the residual
+class needs the request-time binding above.
+
+**Priority:** P2
+
+### Log unhandled HTTP exceptions instead of silent 500s (ISSUE-003)
+
+**Status:** Deferred from QA 2026-12-18 (feat/manual-orders). The Litestar app
+is constructed without `logging_config` and registers no custom exception
+handler, so `ExceptionHandlerMiddleware` skips exception logging and every
+unhandled exception returns a generic 500 with no traceback in any log. This is
+why the QA-run record-buy/market-buy 500s (ISSUE-001/002, fixed in 2e27c4d2)
+were hard to diagnose. App-wide change; out of minimal QA scope.
+
+**What:** Add `logging_config` (or an exception handler / after_exception hook)
+so unhandled handler exceptions log a traceback, then confirm a deliberately
+failing route leaves a log trace.
+
+**Priority:** P2
+
+### Manual buy increment for accumulation mode (deferred from plan)
+
+**Status:** Deferred from plan: docs/designs/manual-order-both-modes.md. The
+plan defers the accumulation increment to a later increment; the DCA side
+shipped on feat/manual-orders. The plan claimed this entry tracked the
+increment; it was added 2026-12-18 during the ship run to restore that claim.
+
+**What:** AccumulationAction.MANUAL_BUY lifecycle command (lifecycle-owned
+PlacementIntent, tagged manual, excluded from strategy observations /
+performance / spacing), tagged accounting, analytics separation, accumulation
+panel UI, and the attribution proof.
+
+**Priority:** P2
+
+### Test place_spot_limit_buy exchange-rejection -> typed-rejection branches
+
+**Status:** Recorded from the 2026-12-18 ship coverage audit (weak gap).
+
+**What:** backend/service/dca/exchange.py place_spot_limit_buy maps ccxt
+InvalidOrder / BaseError to typed rejections; no branch-level test exists (a
+regression would turn an exchange-side rejection into a 500). Convergent
+no-arm / no-double-order safety is protected by tested lifecycle guards; add a
+focused test when the file is next touched.
+
+**Priority:** P3
+
+### Test the TradesView openTradeSymbols notice-scope wiring
+
+**Status:** Recorded from the 2026-12-18 ship coverage audit (weak gap).
+
+**What:** The one-line derived wiring in frontend/src/views/TradesView.vue
+(openTradeSymbols scopes ManualOrderNotices to open-trade symbols) has no
+direct unit test; the component surface is tested and the opt-in Playwright E2E
+covers the rendered surface. Add a unit test only if the wiring grows logic.
+
+**Priority:** P3
+
+### Scope the close-while-armed guard to manual-limit markings
+
+**Status:** Disclosed from the 2026-12-18 ship targeted review (final head;
+informational, confidence 7).
+
+**What:** `_manual_limit_close_block` (backend/service/dca/order_lifecycle.py)
+matches any potentially-live or quarantined buy/buy/limit placement row —
+accumulation limit entries and price-capped automated safety buys share that
+shape, so while such a row is non-terminal an operator stop/close is refused
+with the misleading "manual limit order" message. Fail-closed (no money
+loss), but over-blocking with a wrong-subject message. Sibling guards are
+marking-scoped (placement_intents.prepare uses
+manual_limit_guard_evidence(candidate).marked; the notice feed excludes
+accumulation). Scope the query to manually marked rows or label the rejection
+from the row's actual marking.
+
+### Fail closed when a manual-limit fill evidence lacks cost and price
+
+**Status:** Disclosed from the 2026-12-18 ship targeted review (final head;
+informational, confidence 4).
+
+**What:** `_book_manual_limit_fill` falls back to the full recorded requested
+quote as the booked cost when the evidence carries neither cost nor
+average/price (corner case — filled orders essentially always carry
+price/cost). For a proven fill (filled > 0) without evidence figures, fail
+closed (keep armed / quarantine with a reason code) instead of booking the
+full requested quote, or clamp the fallback to evidence-only arithmetic.
+
 ## Completed
+
+### Resolve orjson 3.13.0 advisories blocking the CI dependency audit
+
+**Completed:** 2026-12-18 (PR #224 merged to main; ship policy bump=never, no
+version write).
+
+**Resolution:** No fixed upstream orjson release exists (PYSEC-2026-4403..4406
+unfixed as of 3.13.0, the newest release). ccxt 4.5.98 moves orjson to an
+optional extra, so the regenerated locks drop orjson and the dependency-audit
+gate goes green; ccxt falls back to stdlib json (verified in the 4.5.98 wheel
+source). Research record, artifact hashes and transitive-pin notes live in the
+PR #224 body.
+
+### Design-review 2026-12-18 follow-ups: mobile table, touch targets, reasons wrap
+
+**Status:** Resolved 2026-12-18 (feat/manual-orders), rendered-verified.
+
+- FINDING-001 (mobile trades table): **Not reproducible — audit harness
+  artifact.** The `responsive` captures were taken before the 120ms viewport
+  breakpoint debounce (`useViewport.ts`) committed, so the desktop column set
+  rendered at phone width. Live measurement after the debounce commits: at
+  375px the table renders the mobile column set (SYMBOL/PNL/ACTION/OPEN, 325px
+  total, no clipping, 44px rows); at 768px the tablet set fits with no
+  overflow. The mobile ACTION cell is intentionally compact (Sell + overflow
+  menu in 64px; Stop moves into the dropdown). No code change needed.
+  Evidence: `.gstack/design-review-tmp/verify-mobile-375.png`,
+  `verify-tablet-768.png`.
+- FINDING-003 (touch targets): resolved. Theme toggles 30x30 -> 44x44, range
+  buttons min-height 36 -> 44, brand link 42 -> 44, and status links gain a
+  ::after hit-area expansion to a 44px tap height (<=767px scope, mirroring
+  the pagination 44px precedent). Rendered-verified at 375px.
+- FINDING-005 (reasons wrap): resolved. The reasons cell overrides the
+  global `overflow-wrap: anywhere` with `break-word` (wraps at commas), the
+  column widened to 280px, and a 13px mono cell font (compact-ledger
+  exception) keeps the longest observed 32-char token on one line.
+  Rendered-verified.
+
+### QA 2026-12-18: manual-order controller fixes (ISSUE-001/002)
+
+**Status:** Completed 2026-12-18 (commit 2e27c4d2). Record buy
+(`POST /orders/buy/manual`) now passes `config.snapshot()` instead of the Config
+service object (which raised TypeError -> 500 on every valid request), and the
+buy endpoint translates an invalid-order-size `ValueError` into the documented
+400 instead of a bare 500. Pinned by
+`backend/tests/test_manual_order_controller_regression.py` (fail pre-fix, pass
+post-fix); full CI green except the pre-existing orjson audit.
 
 ### QA 2026-12-09 follow-ups: sort_key semantics, redeploy verify
 

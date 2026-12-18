@@ -8,6 +8,7 @@ from litestar.connection import Request
 from litestar.exceptions import SerializationException
 from litestar.handlers import get, post
 from litestar.params import FromPath
+from service import manual_orders, placement_intents
 from service.config import Config
 from service.placement_repair import (
     PlacementRepairConflict,
@@ -32,6 +33,50 @@ def _operation_id_from_request(request: Request[Any, Any, Any]) -> str | None:
             "X-Moonwalker-Operation-Id must be 1-64 letters, numbers, or ._:-"
         )
     return operation_id
+
+
+async def _requested_manual_order_type(
+    request: Request[Any, Any, Any],
+) -> str | None:
+    """Read the optional manual order type from query parameters or body.
+
+    An absent type keeps the historical market behavior. The shared
+    manual-order service validates the value.
+    """
+    raw_type = request.query_params.get("type")
+    if raw_type is not None:
+        return str(raw_type)
+    try:
+        payload = await request.json()
+    except SerializationException:
+        return None
+    if isinstance(payload, dict):
+        raw_type = payload.get("type")
+        if raw_type is not None:
+            return str(raw_type)
+    return None
+
+
+async def _requested_manual_limit_price(
+    request: Request[Any, Any, Any],
+) -> Any | None:
+    """Read the manual limit price from query parameters or body.
+
+    The raw value is passed to the lifecycle untouched; a manual limit buy
+    without a price is a typed rejection there, never a silent fallback.
+    """
+    raw_price = request.query_params.get("price")
+    if raw_price is not None:
+        return raw_price
+    try:
+        payload = await request.json()
+    except SerializationException:
+        return None
+    if isinstance(payload, dict):
+        raw_price = payload.get("price")
+        if raw_price is not None:
+            return raw_price
+    return None
 
 
 @post(path="/orders/sell/{symbol:str}", status_code=200)
@@ -75,10 +120,17 @@ async def buy_order(
 ) -> Any:
     """Create a buy order for the specified symbol and size.
 
+    The optional ``type`` selects the manual order type: an absent type or
+    ``market`` places the market buy; ``limit`` arms a resting manual limit
+    buy whose ``price`` (query or body) must conform to exchange precision.
+    The lifecycle receives a plain config snapshot, so the capital-admission
+    contract sees a mapping rather than the Config singleton.
+
     Args:
         symbol: Trading pair symbol (e.g., "BTCUSDT").
         ordersize: Order size in quote currency.
-        request: HTTP request carrying an optional durable operation ID.
+        request: HTTP request carrying an optional durable operation ID,
+            optional manual order type, and the limit price for type=limit.
 
     Returns:
         Legacy result status plus the typed mutation result.
@@ -86,17 +138,40 @@ async def buy_order(
     Example:
         {"result": "new_so", "mutation": {"status": "applied", ...}}
     """
-    config = await Config.instance()
+    config_service = await Config.instance()
     try:
         operation_id = _operation_id_from_request(request)
     except ValueError as exc:
         return json_response({"result": "", "error": str(exc)}, 400)
-    mutation = await order_lifecycle.receive_buy_signal_result(
-        symbol,
-        ordersize,
-        config,
-        operation_id=operation_id,
-    )
+    requested_type = await _requested_manual_order_type(request)
+    order_type = manual_orders.resolve_manual_order_type(requested_type)
+    if order_type is None:
+        return json_response(
+            {"result": "", "error": f"Unsupported manual order type: {requested_type}"},
+            400,
+        )
+    try:
+        if order_type == manual_orders.MANUAL_ORDER_TYPE_LIMIT:
+            price_raw = await _requested_manual_limit_price(request)
+            mutation = await order_lifecycle.receive_manual_limit_buy_result(
+                symbol,
+                ordersize,
+                config_service.snapshot(),
+                price_raw=price_raw,
+                operation_id=operation_id,
+            )
+        else:
+            mutation = await order_lifecycle.receive_buy_signal_result(
+                symbol,
+                ordersize,
+                config_service.snapshot(),
+                operation_id=operation_id,
+            )
+    except ValueError as exc:
+        # Documented input contract: numeric coercion failures (e.g. a
+        # non-numeric order size reaching float(ordersize)) are 400s, not
+        # unhandled 500s.
+        return json_response({"result": "", "error": str(exc)}, 400)
     return {
         "result": "new_so" if mutation.applied else "",
         "mutation": mutation.to_dict(),
@@ -120,6 +195,45 @@ async def stop_order(symbol: FromPath[str]) -> dict[str, Any]:
     mutation = await order_lifecycle.receive_stop_signal_result(symbol, config)
     return {
         "result": "stop" if mutation.applied else "",
+        "mutation": mutation.to_dict(),
+    }
+
+
+@post(path="/orders/cancel-manual-limit/{symbol:str}", status_code=200)
+async def cancel_manual_limit_order(
+    symbol: FromPath[str],
+    request: Request[Any, Any, Any],
+) -> Any:
+    """Cancel the deal's armed manual limit buy (explicit operator command).
+
+    The cancel runs through the lifecycle's confirmed-cancel path: a
+    confirmed cancel clears the armed slot and releases the reserved quote;
+    an uncertain outcome stays indeterminate or quarantined (fail-closed).
+    The optional durable operation id deduplicates replays of the same
+    cancel request; a different payload under one id is a typed mismatch.
+
+    Args:
+        symbol: Trading pair symbol (e.g., "BTCUSDT").
+        request: HTTP request carrying an optional durable operation ID.
+
+    Returns:
+        Legacy result status plus the typed mutation result.
+
+    Example:
+        {"result": "cancel", "mutation": {"status": "applied", ...}}
+    """
+    config_service = await Config.instance()
+    try:
+        operation_id = _operation_id_from_request(request)
+    except ValueError as exc:
+        return json_response({"result": "", "error": str(exc)}, 400)
+    mutation = await order_lifecycle.cancel_manual_limit_order(
+        symbol,
+        config_service.snapshot(),
+        operation_id=operation_id,
+    )
+    return {
+        "result": "cancel" if mutation.applied else "",
         "mutation": mutation.to_dict(),
     }
 
@@ -154,7 +268,7 @@ async def add_manual_buy(request: Request[Any, Any, Any]) -> Any:
             date_input=payload.get("date"),
             price_raw=payload.get("price"),
             amount_raw=payload.get("amount"),
-            config=config,
+            config=config.snapshot(),
         )
     except ValueError as exc:
         return json_response({"result": "", "error": str(exc)}, 400)
@@ -271,12 +385,59 @@ async def dismiss_placement_intent(
         return _placement_repair_error_response(PlacementRepairConflict(str(exc)))
 
 
+@get(path="/orders/manual-order-notices/{symbol:path}")
+async def list_manual_order_notices(symbol: FromPath[str]) -> dict[str, Any]:
+    """List the journal-derived manual-order notices for one symbol.
+
+    The t7 banner contract's feed: ManualOrderNotice records for confirmed
+    engine cancels (``engine_cancel``, naming the TP/SL/autopilot engine
+    sell context) and fail-closed manual-order placements or cancels
+    (``failure``, naming the condition plus its unblock action), scoped to
+    the requested symbol. The placement-recovery listing does not surface
+    these: successful engine cancels retire their journal row and aborted
+    engine cancels leave unlisted INDETERMINATE/RECONCILING rows.
+
+    Args:
+        symbol: Trading pair symbol (e.g., "BTCUSDT" or "BTC/USDC").
+
+    Returns:
+        The scoped notice records, newest first.
+
+    Example:
+        {"notices": [{"id": "cancel-...", "symbol": "BTC/USDC", "kind":
+        "engine_cancel", "engine_sell_context": "TP", ...}]}
+    """
+    # Litestar 2.25's path converter delivers a slash-bearing symbol to the
+    # handler WITH a leading slash ('/BTC/USDC' - the routing trie
+    # normalizes the remainder); the journal stores the intact symbol, so
+    # normalize here. The direct-call form ('BTC/USDC') and slash-free
+    # symbols pass through untouched.
+    if symbol.startswith("/"):
+        symbol = symbol[1:]
+    try:
+        notices = await placement_intents.list_manual_order_notices(symbol)
+    except placement_intents.ManualOrderNoticeReadError:
+        # Scoped re-verification #5 P2 (T47): a journal read failure is a
+        # distinguishable HTTP failure — never 200 + empty (the client
+        # would cache the erroneous empty as a successful read). The
+        # client retains its last successful banner and retries.
+        return json_response(
+            {
+                "error": "Manual order notice feed temporarily unavailable.",
+            },
+            503,
+        )
+    return {"notices": notices}
+
+
 route_handlers = [
     sell_order,
     buy_order,
     stop_order,
+    cancel_manual_limit_order,
     add_manual_buy,
     list_placement_recovery,
     repair_placement_intent,
     dismiss_placement_intent,
+    list_manual_order_notices,
 ]

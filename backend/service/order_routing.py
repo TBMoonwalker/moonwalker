@@ -15,6 +15,7 @@ from service.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
     snapshots_match,
 )
+from service.manual_orders import recorded_placement_is_resolved
 from service.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
@@ -208,6 +209,14 @@ class OrderLifecycleRouting:
             exchange_order_id=str(intent.exchange_order_id or "") or None,
             client_order_id=str(intent.client_order_id or "") or None,
             user_message=messages[status],
+            # Scoped re-verification #2 P2 (T41): the marker derives from
+            # the DURABLE STATES, not the mapped status — PREPARED and
+            # SUBMITTING fall through operator_status_from_intent's
+            # default (REJECTED/APPLIED), and a fallback status must never
+            # read as journal resolution while the order is still in
+            # flight. The derivation shares the mismatch split's
+            # resolved-state set (one source of truth).
+            journal_resolved=recorded_placement_is_resolved(intent),
         )
 
     async def snapshot_is_current(

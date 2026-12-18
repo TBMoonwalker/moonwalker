@@ -18,7 +18,7 @@ orders and how exits are decided, see
 | --- | --- | --- | --- |
 | `trades` | [Trades](../backend/model/trades.py) | One row per execution event | Raw execution rows: timestamp, ordersize, fee, amount, price, order id, `deal_id`, `baseorder`/`safetyorder` flags, `so_percentage`. |
 | `tradeexecutions` | [TradeExecutions](../backend/model/tradeexecutions.py) | One append-only row per execution, role-tagged | The durable execution ledger that feeds replay markers and analytics. |
-| `opentrades` | [OpenTrades](../backend/model/opentrades.py) | One row per symbol/deal | Live position state: cost, average price, TP price, sold totals, unsellable remnants, TP-limit metadata, DCA policy snapshot, diagnostics. |
+| `opentrades` | [OpenTrades](../backend/model/opentrades.py) | One row per symbol/deal | Live position state: cost, average price, TP price, sold totals, unsellable remnants, TP-limit metadata, manual-limit single slot, DCA policy snapshot, diagnostics. |
 | `closedtrades` | [ClosedTrades](../backend/model/closedtrades.py) | One terminal summary row per closed deal | Final P&L summary with `close_reason`, duration, and valuation fields. |
 | `unsellabletrades` | [UnsellableTrades](../backend/model/unsellabletrades.py) | One archive row per dust remainder | Verified-unsellable remnants removed from managed exposure. |
 
@@ -48,8 +48,9 @@ are the audit trail.
 | Role | Meaning |
 | --- | --- |
 | `base_order` | The deal's initial purchase. |
-| `safety_order` | A dynamic-DCA safety order (SO). |
-| `manual_buy` | An operator's ledger-only buy-add. |
+| `safety_order` | A dynamic-DCA safety order (SO). Strategy-driven buys only: real manual market/limit buys carry the `manual_order_type` marking and resolve to `manual_order` instead. |
+| `manual_order` | A real operator manual buy. The execution history renders it as **Manual buy (market)** or **Manual buy (limit)** from the row's order type — the "Manual buy (market/limit)" suffix notation that distinguishes it from the ledger record and from strategy safety orders. |
+| `manual_buy` | An operator's ledger-only Record buy add (the "Record buy" action); rendered **Recorded buy**. |
 | `partial_sell` | A partial sell that leaves inventory open. |
 | `final_sell` | The terminal sell leg that closes the deal. |
 

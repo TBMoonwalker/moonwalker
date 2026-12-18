@@ -636,6 +636,59 @@ class Trades:
         await self._clear_order_cache()
         return True
 
+    async def set_manual_limit_order(
+        self,
+        symbol: str,
+        *,
+        order_id: str,
+        price: float,
+        amount: float,
+    ) -> bool:
+        """Persist the deal's armed manual-limit buy single slot.
+
+        Returns whether the slot was durably written. The persisted fill
+        evidence starts at 0: the armed resting order has proven no fill
+        quantity yet. The arming flow reports the confirmed-arm result only
+        after a verified write — a silent failure would leave a live
+        exchange order that nothing monitors.
+        """
+
+        async def _set_manual_limit_order() -> int:
+            return await model.OpenTrades.filter(symbol=symbol).update(
+                manual_limit_order_id=order_id,
+                manual_limit_order_price=float(price),
+                manual_limit_order_amount=float(amount),
+                manual_limit_order_armed_at=datetime.now(timezone.utc).isoformat(),
+                manual_limit_order_filled=0.0,
+            )
+
+        try:
+            updated_count = await run_sqlite_write_with_retry(
+                _set_manual_limit_order,
+                f"setting manual limit order for {symbol}",
+            )
+        except BaseORMException:
+            # The single incident log for this failure (re-review P3):
+            # symbol + exchange order id + the ORM traceback, parameterized.
+            # Callers must not duplicate it.
+            logging.error(
+                "Could not persist the armed manual limit order %s for %s; "
+                "the armed slot was not written.",
+                order_id,
+                symbol,
+                exc_info=True,
+            )
+            return False
+        if updated_count <= 0:
+            logging.error(
+                "Could not persist manual limit order %s for %s: open trade missing.",
+                order_id,
+                symbol,
+            )
+            return False
+        await self._clear_order_cache()
+        return True
+
     async def clear_tp_limit_order(
         self,
         symbol: str,
@@ -933,6 +986,23 @@ class Trades:
                 ),
                 "tp_limit_order_armed_at": (
                     open_trade.get("tp_limit_order_armed_at") if open_trade else None
+                ),
+                "manual_limit_order_id": (
+                    open_trade.get("manual_limit_order_id") if open_trade else None
+                ),
+                "manual_limit_order_price": (
+                    open_trade.get("manual_limit_order_price") if open_trade else None
+                ),
+                "manual_limit_order_amount": (
+                    open_trade.get("manual_limit_order_amount") if open_trade else None
+                ),
+                "manual_limit_order_armed_at": (
+                    open_trade.get("manual_limit_order_armed_at")
+                    if open_trade
+                    else None
+                ),
+                "manual_limit_order_filled": (
+                    open_trade.get("manual_limit_order_filled") if open_trade else None
                 ),
                 "dca_sizing_mode": (
                     str(open_trade.get("dca_sizing_mode") or "legacy_factors")

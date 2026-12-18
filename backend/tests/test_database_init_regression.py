@@ -299,6 +299,13 @@ async def test_database_init_surfaces_actionable_sqlite_corruption(
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_columns", _noop)
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_recognized_fees", _noop)
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_review_revision", _noop)
+    monkeypatch.setattr(Database, "_ensure_manual_limit_order_columns", _noop)
+    # The 026 exposure migration callback (pinned by
+    # test_manual_orders_exposure.py); the raising=False stub keeps this
+    # regression green until the registry carries 026.
+    monkeypatch.setattr(
+        Database, "_ensure_manual_limit_order_filled_column", _noop, raising=False
+    )
     monkeypatch.setattr(Database, "_repair_index_only_corruption_if_needed", _noop)
     monkeypatch.setattr(Database, "_backfill_trade_ledger_rows", raise_malformed)
     monkeypatch.setattr(Database, "_backfill_trade_replay_candles", _noop)
@@ -356,6 +363,13 @@ async def test_database_init_reraises_non_corruption_failures(
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_columns", _noop)
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_recognized_fees", _noop)
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_review_revision", _noop)
+    monkeypatch.setattr(Database, "_ensure_manual_limit_order_columns", _noop)
+    # The 026 exposure migration callback (pinned by
+    # test_manual_orders_exposure.py); the raising=False stub keeps this
+    # regression green until the registry carries 026.
+    monkeypatch.setattr(
+        Database, "_ensure_manual_limit_order_filled_column", _noop, raising=False
+    )
     monkeypatch.setattr(Database, "_repair_index_only_corruption_if_needed", _noop)
     monkeypatch.setattr(Database, "_backfill_trade_ledger_rows", raise_generic)
     monkeypatch.setattr(Database, "_backfill_trade_replay_candles", _noop)
@@ -416,6 +430,13 @@ async def test_database_init_surfaces_index_rebuild_guidance_for_index_only_corr
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_columns", _noop)
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_recognized_fees", _noop)
     monkeypatch.setattr(Database, "_ensure_accumulation_custody_review_revision", _noop)
+    monkeypatch.setattr(Database, "_ensure_manual_limit_order_columns", _noop)
+    # The 026 exposure migration callback (pinned by
+    # test_manual_orders_exposure.py); the raising=False stub keeps this
+    # regression green until the registry carries 026.
+    monkeypatch.setattr(
+        Database, "_ensure_manual_limit_order_filled_column", _noop, raising=False
+    )
     monkeypatch.setattr(Database, "_repair_index_only_corruption_if_needed", _noop)
     monkeypatch.setattr(Database, "_backfill_trade_ledger_rows", raise_malformed)
     monkeypatch.setattr(Database, "_backfill_trade_replay_candles", _noop)
@@ -573,6 +594,21 @@ async def test_database_init_runs_schema_steps_before_trade_ledger_backfill(
     )
     monkeypatch.setattr(
         Database,
+        "_ensure_manual_limit_order_columns",
+        _record("ensure_manual_limit_order_columns"),
+    )
+    # The 026 exposure migration callback (pinned by
+    # test_manual_orders_exposure.py): the raising=False stub is inert until
+    # the registry carries 026, so this pinned sequence is the expected RED
+    # until the IMPL hat registers the callback.
+    monkeypatch.setattr(
+        Database,
+        "_ensure_manual_limit_order_filled_column",
+        _record("ensure_manual_limit_order_filled_column"),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        Database,
         "_attribute_legacy_closed_trade_modes",
         _record("attribute_legacy_closed_trade_modes"),
     )
@@ -612,6 +648,8 @@ async def test_database_init_runs_schema_steps_before_trade_ledger_backfill(
         "ensure_accumulation_custody_columns",
         "ensure_accumulation_custody_recognized_fees",
         "ensure_accumulation_custody_review_revision",
+        "ensure_manual_limit_order_columns",
+        "ensure_manual_limit_order_filled_column",
         "repair_index_only_corruption_if_needed",
         "backfill_trade_ledger_rows",
         "attribute_legacy_closed_trade_modes",

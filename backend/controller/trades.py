@@ -66,12 +66,24 @@ async def _build_open_trades_payload() -> str:
     return _json_dumps(delisting_protection.enrich_open_trades(output))
 
 
-async def _build_open_trades_fresh_payload() -> str:
-    """Build an authoritative open-trade snapshot for recovery clients."""
+async def _authoritative_open_trades_rows() -> list[dict[str, Any]]:
+    """Read the authoritative (no-cache) open-trades state.
+
+    The request/response round-trip makes the result provably reflect
+    state committed before the read — a wall-clock feed-frame receipt
+    cannot prove that (a frame the server built before a repair can be
+    delivered after the repair response). Shared by the recovery
+    fresh-producer and the snapshot route.
+    """
     output = await finish_before_cancellation(
         trades.get_open_trades(raise_on_error=True), name="fresh-open-trades"
     )
-    return _json_dumps(delisting_protection.enrich_open_trades(output))
+    return delisting_protection.enrich_open_trades(output)
+
+
+async def _build_open_trades_fresh_payload() -> str:
+    """Build an authoritative open-trade snapshot for recovery clients."""
+    return _json_dumps(await _authoritative_open_trades_rows())
 
 
 async def _build_closed_trades_payload() -> str:
@@ -132,6 +144,18 @@ async def open_trades(recovery: FromQuery[bool] = False) -> AsyncGenerator[str, 
     except (asyncio.CancelledError, WebSocketDisconnect):
         logging.info("Client disconnected from open trades WebSocket")
         return
+
+
+@get(path="/trades/open/snapshot")
+async def open_trades_snapshot() -> list[dict[str, Any]]:
+    """Authoritative open-trades snapshot for post-recovery confirmation.
+
+    The manual-buy dialog's flagged fresh-id mint consults this route to
+    prove the deal's current position: the request is issued after the
+    repair response, so the no-cache read provably reflects committed
+    state (a stream frame's receipt time cannot prove that).
+    """
+    return await _authoritative_open_trades_rows()
 
 
 @websocket_stream(path="/trades/closed", warn_on_data_discard=False)
@@ -316,6 +340,7 @@ async def mission_resume(symbol: FromPath[str]) -> Any:
 
 route_handlers = [
     open_trades,
+    open_trades_snapshot,
     closed_trades,
     unsellable_trades,
     closed_trades_length,

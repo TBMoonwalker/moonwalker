@@ -60,6 +60,23 @@ def _clean_up_temp_log_dir():
     shutil.rmtree(_LOG_TMP, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_lifecycle_mutation_locks():
+    """Give every test fresh per-symbol mutation locks.
+
+    The coordinator caches process-wide asyncio.Locks, and a contended
+    acquisition binds a lock to the acquiring test's event loop. Tests that
+    stage lock contention (queued buys, a deny landing during the lock wait)
+    would otherwise inherit a lock bound to a previous test's dead loop and
+    fail with a cross-loop RuntimeError.
+    """
+    from service.lifecycle_mutation import lifecycle_mutation_coordinator
+
+    lifecycle_mutation_coordinator._locks.clear()
+    yield
+    lifecycle_mutation_coordinator._locks.clear()
+
+
 @pytest.fixture
 def classic_lifecycle_route(monkeypatch):
     """Supply DCA ownership for unit tests that already fake trade persistence.

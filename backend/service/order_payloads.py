@@ -209,6 +209,7 @@ def build_buy_trade_payload(
     order_status: ExchangeOrderPayload,
 ) -> TradePersistenceRecord:
     """Build the trade-row payload for a filled exchange buy."""
+    raw_manual_order_type = order_status.get("manual_order_type")
     return {
         "timestamp": order_status["timestamp"],
         "ordersize": order_status["ordersize"],
@@ -233,6 +234,11 @@ def build_buy_trade_payload(
         "strategy_version": order_status.get("strategy_version"),
         "timeframe": order_status.get("timeframe"),
         "metadata_json": order_status.get("metadata_json"),
+        # The frozen t2 marking contract rides through to the persistence
+        # boundary so the execution ledger resolves the manual_order role.
+        "manual_order_type": (
+            raw_manual_order_type if isinstance(raw_manual_order_type, str) else None
+        ),
     }
 
 

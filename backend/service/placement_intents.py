@@ -12,13 +12,16 @@ from enum import StrEnum
 from typing import Any
 from uuid import uuid4
 
+import helper
 import model
 from service.database import run_sqlite_write_with_retry
 from service.exchange_capabilities import (
     build_client_order_id,
     exchange_execution_scope,
 )
-from tortoise.exceptions import IntegrityError
+from tortoise.exceptions import BaseORMException, ConfigurationError, IntegrityError
+
+logging = helper.LoggerFactory.get_logger("logs/orders.log", "orders")
 
 
 class PlacementIntentState(StrEnum):
@@ -101,6 +104,19 @@ EXPOSURE_PLACEMENT_ACTIONS = frozenset(
     }
 )
 
+# Re-review P0: a quarantined manual-limit BUY row keeps blocking competing
+# placements until repair/dismiss resolves it. Pre-quarantine the row was
+# non-terminal and the pending query below flagged it; the quarantine
+# transition must not silently drop that guard while the venue order is
+# unresolved. QUARANTINED_STATES lives in placement_repair, which imports
+# this module — the set is deliberately duplicated here, not imported.
+_QUARANTINED_MANUAL_LIMIT_STATES = frozenset(
+    {
+        PlacementIntentState.QUARANTINED.value,
+        PlacementIntentState.RESTORED_QUARANTINED.value,
+    }
+)
+
 _VALID_TRANSITIONS: dict[str, frozenset[str]] = {
     PlacementIntentState.PREPARED.value: frozenset(
         {
@@ -176,6 +192,12 @@ _SAFE_REQUEST_KEYS = BUY_RECOVERY_CONTEXT_KEYS | frozenset(
         "symbol",
         "side",
         "ordertype",
+        # The t2 manual-order marking contract (market|limit): startup
+        # recovery replays this durable request to book a recovered fill,
+        # and the booking path resolves the ledger role from this marker;
+        # exchange lookup evidence cannot carry it. Only manual buy
+        # submissions set it; engine and accumulation requests never do.
+        "manual_order_type",
         "ordersize",
         "amount",
         "total_amount",
@@ -307,6 +329,43 @@ def deserialize_placement_payload(raw_value: Any) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+@dataclass(frozen=True)
+class ManualLimitGuardEvidence:
+    """The single evidence determination every manual-limit guard path consults.
+
+    Re-review round-9 P2 consolidation: T15/T18/T22's pointwise inline
+    derivations are replaced by this one predicate — every path that can
+    release/retry/quarantine/settle a marked row consults it, so the
+    marking and the acknowledgment evidence can never diverge between
+    paths.
+    """
+
+    marked: bool
+    """True when the row carries the t2 manual-limit marking: the
+    buy/buy/limit shape + manual_order_type='limit' in the recorded
+    request (the round-4 P1 scoping — only manual submissions set it)."""
+
+    acknowledged: bool
+    """True when the journal holds durable acknowledgment evidence — the
+    exchange order id recorded at the acknowledgment transition."""
+
+
+def manual_limit_guard_evidence(intent: Any) -> ManualLimitGuardEvidence:
+    """Determine one placement row's guard evidence (marking + acknowledgment)."""
+    recorded_request = deserialize_placement_payload(intent.request_json)
+    marked = (
+        str(intent.action) == PlacementAction.BUY.value
+        and str(intent.side) == "buy"
+        and str(intent.order_type) == "limit"
+        and str(recorded_request.get("manual_order_type") or "").strip().lower()
+        == "limit"
+    )
+    return ManualLimitGuardEvidence(
+        marked=marked,
+        acknowledged=bool(intent.exchange_order_id),
+    )
+
+
 def _placement_identity_payload(raw_value: Any) -> dict[str, Any]:
     """Return the stable economic identity of one persisted request."""
     payload = (
@@ -425,6 +484,36 @@ class PlacementIntentService:
                             operation_id=source_operation_id
                         )
                 pending = await pending_query.order_by("created_at").first()
+                if pending is None and PlacementAction.BUY.value in conflicting_actions:
+                    # Re-review P0: a quarantined manual-limit buy keeps
+                    # blocking until repair/dismiss resolves it (parity
+                    # with the pre-quarantine non-terminal state); only
+                    # exposure actions run this check — CANCEL placements
+                    # never conflicted with buy rows. Round-4 P1 scoping:
+                    # price-capped automated safety buys share the
+                    # buy/buy/limit shape and can quarantine at runtime;
+                    # they keep the pre-existing no-block design, so only
+                    # rows carrying the t2 manual-limit marking (only
+                    # manual buy submissions set manual_order_type) keep
+                    # the guard — engine exits stay unblocked by them.
+                    candidates = (
+                        await model.PlacementIntent.filter(
+                            exchange_name=exchange_name,
+                            symbol=symbol,
+                            action=PlacementAction.BUY.value,
+                            side="buy",
+                            order_type="limit",
+                            state__in=sorted(_QUARANTINED_MANUAL_LIMIT_STATES),
+                        )
+                        .order_by("created_at")
+                        .all()
+                    )
+                    for candidate in candidates:
+                        # Re-review round-9 P2: the marking check consults
+                        # the consolidated predicate — no inline derivation.
+                        if manual_limit_guard_evidence(candidate).marked:
+                            pending = candidate
+                            break
                 if pending is not None:
                     return pending
                 try:
@@ -928,6 +1017,286 @@ async def mark_placements_persisted_in_transaction(
 def is_terminal_placement_state(value: Any) -> bool:
     """Return whether a persisted intent is safe as portable audit history."""
     return str(value or "").strip() in TERMINAL_PLACEMENT_STATES
+
+
+# -- Manual-order notice feed (the t7 frontend contract) ---------------------
+#
+# Journal-derived ManualOrderNotice records for the operator banner. The
+# placement-recovery listing does not surface these: a successful engine
+# cancel retires its journal row, and an aborted engine cancel leaves an
+# unlisted INDETERMINATE/RECONCILING row.
+
+# The frozen notice kind vocabulary.
+MANUAL_ORDER_NOTICE_KIND_ENGINE_CANCEL = "engine_cancel"
+MANUAL_ORDER_NOTICE_KIND_FAILURE = "failure"
+
+# The frontend's frozen engine-sell-context vocabulary, rendered verbatim in
+# the banner text. The engine's raw sell_reason maps onto it; the raw value
+# never reaches a notice record. The mapped vocabulary values map to
+# themselves so the mapping is idempotent for pre-mapped durable values.
+_ENGINE_SELL_CONTEXT_BY_REASON: dict[str, str] = {
+    "take_profit": "TP",
+    "trailing_take_profit": "TP",
+    "stop_loss": "SL",
+    "autopilot_timeout": "autopilot",
+    "tp": "TP",
+    "sl": "SL",
+    "autopilot": "autopilot",
+}
+
+# Fail-closed manual-limit cancel dispositions (the aborted-cancel window:
+# the cancel outcome is unresolved, so the armed order may still be live)
+# and the durable quarantine dispositions of a manual-limit placement.
+_MANUAL_ORDER_NOTICE_CANCEL_UNRESOLVED_STATES = frozenset(
+    {
+        PlacementIntentState.INDETERMINATE.value,
+        PlacementIntentState.RECONCILING.value,
+    }
+)
+_MANUAL_ORDER_NOTICE_QUARANTINE_STATES = frozenset(
+    {
+        PlacementIntentState.QUARANTINED.value,
+        PlacementIntentState.RESTORED_QUARANTINED.value,
+    }
+)
+
+# Operator-facing condition text per fail-closed reason code the journal
+# durably records. Unknown codes fall back to a generic condition naming
+# the code.
+_MANUAL_ORDER_NOTICE_CONDITIONS: dict[str, str] = {
+    "cancel_response_lost": (
+        "The exchange cancel response was lost; the armed manual limit "
+        "may still be live."
+    ),
+    "cancel_not_confirmed": "The exchange did not confirm the manual limit cancel.",
+    "cancel_status_still_open": (
+        "The exchange still reports the manual limit order as open."
+    ),
+    "buy_fill_evidence_missing": "Terminal order evidence proved no fill quantity.",
+    "manual_limit_arming_unconfirmed": (
+        "The manual limit order was placed on the exchange, but its armed "
+        "monitor could not be persisted."
+    ),
+}
+_ENGINE_CANCEL_CONDITION = (
+    "An engine-driven sell canceled the armed manual limit order."
+)
+_MANUAL_ORDER_CANCEL_UNBLOCK_LABEL = "Reconcile the unresolved manual limit cancel"
+_MANUAL_ORDER_QUARANTINE_UNBLOCK_LABEL = (
+    "Review and repair the quarantined manual limit placement"
+)
+
+
+def map_engine_sell_context(raw: Any) -> str | None:
+    """Map one engine sell reason onto the frontend's context vocabulary.
+
+    Args:
+        raw: The engine's raw sell_reason (or an already-mapped frontend
+            vocabulary value, which maps to itself).
+
+    Returns:
+        'TP', 'SL', or 'autopilot', or None when the reason does not map.
+    """
+    normalized = str(raw or "").strip().lower()
+    if not normalized:
+        return None
+    return _ENGINE_SELL_CONTEXT_BY_REASON.get(normalized)
+
+
+def _manual_limit_cancel_metadata(row: Any) -> dict[str, Any] | None:
+    """Return one journal row's manual-limit cancel metadata, or None.
+
+    The derived CANCEL journal write carries the metadata under the request
+    payload's ``metadata_json``; the operator replay record carries the
+    marker at the request payload's top level. Both shapes are recognized.
+    """
+    request = deserialize_placement_payload(row.request_json)
+    if request.get("manual_limit_cancel") is True:
+        return request
+    metadata: Any = request.get("metadata_json")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("manual_limit_cancel") is not True
+    ):
+        return None
+    return metadata
+
+
+def _is_accumulation_placement(row: Any) -> bool:
+    """Return whether one journal row belongs to the accumulation route.
+
+    Accumulation limit entries share the buy/limit journal shape but belong
+    to the accumulation surface, never the manual-order banner.
+    """
+    request = deserialize_placement_payload(row.request_json)
+    if request.get("accumulation_operation_id"):
+        return True
+    metadata: Any = request.get("metadata_json")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    return isinstance(metadata, dict) and "accumulation" in metadata
+
+
+def _manual_order_notice_condition(reason_code: Any) -> str:
+    """Return the operator-facing condition text for one fail-closed row."""
+    code = str(reason_code or "").strip()
+    text = _MANUAL_ORDER_NOTICE_CONDITIONS.get(code)
+    if text is not None:
+        return text
+    if code:
+        return f"The manual limit placement ended unresolved ({code})."
+    return "The manual limit placement ended unresolved."
+
+
+def _manual_order_notice_timestamp(row: Any) -> str:
+    """Return the ISO-8601 moment one journal row became a notice."""
+    moment = row.completed_at or row.updated_at or row.created_at
+    if moment is None:
+        return datetime.now(timezone.utc).isoformat()
+    return moment.isoformat()
+
+
+def _manual_order_notice_record(
+    row: Any,
+    *,
+    kind: str,
+    engine_sell_context: str | None,
+    condition: str,
+    unblock_label: str | None,
+) -> dict[str, Any]:
+    """Assemble one frozen ManualOrderNotice record from a journal row."""
+    return {
+        "id": str(row.operation_id),
+        "symbol": str(row.symbol),
+        "kind": kind,
+        "engine_sell_context": engine_sell_context,
+        "condition": condition,
+        "unblock_label": unblock_label,
+        "exchange_order_id": (
+            str(row.exchange_order_id) if row.exchange_order_id else None
+        ),
+        "created_at": _manual_order_notice_timestamp(row),
+    }
+
+
+def _manual_order_notice_from_row(row: Any) -> dict[str, Any] | None:
+    """Project one journal row onto a ManualOrderNotice record, or None.
+
+    A confirmed engine cancel (a COMPLETED CANCEL row carrying the
+    manual-limit cancel metadata) becomes an 'engine_cancel' record naming
+    the mapped engine-sell context. An unresolved manual-limit cancel
+    (INDETERMINATE/RECONCILING CANCEL row) and a quarantined manual-limit
+    placement (QUARANTINED/RESTORED_QUARANTINED buy/limit row) each become
+    a 'failure' record naming its condition and unblock action. Every other
+    row surfaces nothing.
+    """
+    state = str(row.state or "")
+    action = str(row.action or "")
+    if action == PlacementAction.CANCEL.value:
+        metadata = _manual_limit_cancel_metadata(row)
+        if metadata is None:
+            return None
+        engine_sell_context = map_engine_sell_context(
+            metadata.get("engine_sell_reason")
+        )
+        if (
+            str(metadata.get("canceled_by") or "") == "engine"
+            and state == PlacementIntentState.COMPLETED.value
+        ):
+            return _manual_order_notice_record(
+                row,
+                kind=MANUAL_ORDER_NOTICE_KIND_ENGINE_CANCEL,
+                engine_sell_context=engine_sell_context,
+                condition=_ENGINE_CANCEL_CONDITION,
+                unblock_label=None,
+            )
+        if state in _MANUAL_ORDER_NOTICE_CANCEL_UNRESOLVED_STATES:
+            return _manual_order_notice_record(
+                row,
+                kind=MANUAL_ORDER_NOTICE_KIND_FAILURE,
+                engine_sell_context=engine_sell_context,
+                condition=_manual_order_notice_condition(row.reason_code),
+                unblock_label=_MANUAL_ORDER_CANCEL_UNBLOCK_LABEL,
+            )
+        return None
+    if (
+        action == PlacementAction.BUY.value
+        and str(row.side or "") == "buy"
+        and str(row.order_type or "") == "limit"
+        and state in _MANUAL_ORDER_NOTICE_QUARANTINE_STATES
+        and not _is_accumulation_placement(row)
+    ):
+        return _manual_order_notice_record(
+            row,
+            kind=MANUAL_ORDER_NOTICE_KIND_FAILURE,
+            engine_sell_context=None,
+            condition=_manual_order_notice_condition(row.reason_code),
+            unblock_label=_MANUAL_ORDER_QUARANTINE_UNBLOCK_LABEL,
+        )
+    return None
+
+
+class ManualOrderNoticeReadError(Exception):
+    """The placement journal could not be read for one symbol's notice feed.
+
+    Scoped re-verification #5 P2 (T47): a journal read failure must be
+    distinguishable from 'no notices' — a 200 + empty list would let the
+    client cache an erroneous empty result as a successful read (and the
+    banner feed's retention would stick to it while a quarantine may
+    still be active). The controller maps this error to a distinguishable
+    HTTP failure; the client retains its last successful banner and
+    retries.
+    """
+
+
+async def list_manual_order_notices(symbol: str) -> list[dict[str, Any]]:
+    """Return the journal-derived ManualOrderNotice records for one symbol.
+
+    Args:
+        symbol: Trading pair symbol to scope the feed to; rows of other
+            symbols never leak into the result.
+
+    Returns:
+        The notice records (newest first), each carrying the frozen
+        ManualOrderNotice shape (id, symbol, kind, engine_sell_context,
+        condition, unblock_label, exchange_order_id, created_at). Empty
+        when the symbol has no surfaced manual-order journal state.
+
+    Raises:
+        ManualOrderNoticeReadError: the placement journal could not be
+            read (scoped re-verification #5 P2: a read failure must be
+            distinguishable from 'no notices' — a silent empty list would
+            let the client cache an erroneous empty as a successful read).
+    """
+    normalized = str(symbol or "").strip()
+    if not normalized:
+        return []
+    try:
+        rows = await model.PlacementIntent.filter(symbol=normalized).order_by(
+            "created_at", "id"
+        )
+    except (BaseORMException, RuntimeError, ConfigurationError) as exc:
+        logging.error(
+            "Manual order notice feed for %s could not read the placement journal.",
+            normalized,
+            exc_info=True,
+        )
+        raise ManualOrderNoticeReadError(normalized) from exc
+    notices: list[dict[str, Any]] = []
+    for row in rows:
+        notice = _manual_order_notice_from_row(row)
+        if notice is not None:
+            notices.append(notice)
+    notices.sort(key=lambda record: (record["created_at"], record["id"]), reverse=True)
+    return notices
 
 
 def quarantine_restored_intent(row: dict[str, Any]) -> dict[str, Any]:

@@ -121,4 +121,13 @@ function select(next: ThemeMode): void {
   width: 1em;
   height: 1em;
 }
+
+/* DESIGN.md: minimum 44px touch targets on mobile (phone-width scope,
+   mirroring the pagination 44px resolution). */
+@media (max-width: 767px) {
+  .theme-toggle__button {
+    width: 44px;
+    height: 44px;
+  }
+}
 </style>

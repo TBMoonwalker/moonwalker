@@ -19,6 +19,7 @@ const OpenTrades = defineAsyncComponent(() => import('../components/OpenTrades.v
 const ClosedTrades = defineAsyncComponent(() => import('../components/ClosedTrades.vue'))
 const UnsellableTrades = defineAsyncComponent(() => import('../components/UnsellableTrades.vue'))
 const PlacementRecoveryCard = defineAsyncComponent(() => import('../components/PlacementRecoveryCard.vue'))
+const ManualOrderNotices = defineAsyncComponent(() => import('../components/ManualOrderNotices.vue'))
 const UpnlChart = defineAsyncComponent(() => import('@/components/UpnlChart.vue'))
 const Charts = defineAsyncComponent(() => import('@/components/Charts.vue'))
 
@@ -117,6 +118,14 @@ const delistingWarnings = computed(() => {
   return (openTradesState.data.value as DelistingWarningRow[]).filter(
     (row) => Boolean(row.delisting_warning),
   )
+})
+// The manual-order notice feed is scoped to the open trades: the engine
+// cancel and fail-closed announcements concern positions being held.
+const openTradeSymbols = computed(() => {
+  if (!Array.isArray(openTradesState.data.value)) return []
+  return (openTradesState.data.value as { symbol?: string }[])
+    .map((row) => String(row.symbol ?? '').trim())
+    .filter(Boolean)
 })
 const delistingWarningCopy = computed(() => {
   const affected = delistingWarnings.value.map((row) => {
@@ -232,6 +241,8 @@ const admissionToneClass = computed(() =>
     </header>
 
     <PlacementRecoveryCard />
+
+    <ManualOrderNotices :symbols="openTradeSymbols" />
 
     <n-alert
       v-if="delistingWarnings.length > 0"
@@ -411,7 +422,7 @@ const admissionToneClass = computed(() =>
 .status-state { display: flex; align-items: center; gap: 12px; }
 .status-heading { justify-content: space-between; margin-bottom: 8px; }
 .status-heading h2 { margin: 0; color: var(--mw-color-text-primary); font-size: 14px; font-weight: 600; }
-.status-heading a { color: var(--mw-color-primary); font-size: 11px; font-weight: 600; text-decoration: none; }
+.status-heading a { color: var(--mw-color-primary); font-size: 12px; font-weight: 600; text-decoration: none; }
 .status-state { align-items: flex-start; flex-wrap: wrap; }
 .admission-copy { flex: 1 1 220px; color: var(--mw-color-text-muted); font-size: 12px; line-height: 1.45; }
 .status-autopilot { min-width: 0; padding-left: 18px; border-left: 1px solid var(--mw-color-border); }
@@ -421,9 +432,11 @@ const admissionToneClass = computed(() =>
 .status-autopilot-value.orange { color: var(--mw-color-warning); }
 .status-autopilot-value.red { color: var(--mw-color-error); }
 .status-autopilot-value.muted { color: var(--mw-color-text-muted); }
-.status-autopilot p { margin: 5px 0 0; color: var(--mw-color-text-muted); font-size: 11px; line-height: 1.3; }
-.status-autopilot a { display: inline-block; margin-top: 5px; color: var(--mw-color-primary); font-size: 11px; font-weight: 600; text-decoration: none; }
+.status-autopilot p { margin: 5px 0 0; color: var(--mw-color-text-muted); font-size: 12px; line-height: 1.3; }
+.status-autopilot a { display: inline-block; margin-top: 5px; color: var(--mw-color-primary); font-size: 12px; font-weight: 600; text-decoration: none; }
 .status-autopilot a:focus-visible { outline: 2px solid var(--mw-color-primary); outline-offset: 3px; }
+.overview-action:hover { background: var(--mw-color-primary-strong); }
+.status-heading a:hover, .status-autopilot a:hover { color: var(--mw-color-primary-strong); text-decoration: underline; }
 
 .trades-metrics {
   width: 100%;
@@ -464,7 +477,7 @@ const admissionToneClass = computed(() =>
   border-radius: 4px;
   background: transparent;
   color: var(--mw-color-text-muted);
-  font: 600 11px var(--mw-font-body);
+  font: 600 12px var(--mw-font-body);
   cursor: pointer;
 }
 
@@ -487,7 +500,7 @@ const admissionToneClass = computed(() =>
 .overview-panel-heading p {
   margin: 5px 0 0;
   color: var(--mw-color-text-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .overview-trades {
@@ -532,7 +545,7 @@ const admissionToneClass = computed(() =>
 .trade-table-panel :deep(.n-data-table-th) {
   border-bottom-color: var(--mw-color-border);
   font-family: var(--mw-font-body);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .overview-section-heading {
@@ -681,6 +694,19 @@ const admissionToneClass = computed(() =>
   color: var(--mw-color-primary);
 }
 
+/* The armed manual-limit blocked state: the accessible label for the Sell
+ * control stays visually hidden at every width (the phone action cell has
+ * no room for a visible line; the row detail panel renders the armed
+ * indicator). */
+.ledger-panel :deep(.trade-action-blocked-label) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 @media (max-width: 700px) {
   .admission-strip { grid-template-columns: minmax(0, 1fr); }
   .status-autopilot { padding-left: 0; padding-top: 12px; border-left: 0; border-top: 1px solid var(--mw-color-border); }
@@ -711,9 +737,19 @@ const admissionToneClass = computed(() =>
   }
 
   .range-switcher { width: 100%; }
-  .range-switcher button { flex: 1; min-height: 36px; }
+  .range-switcher button { flex: 1; min-height: 44px; }
   .trade-table-panel { padding: 8px 10px 10px; }
 
+  /* Inline status links render ~18px tall; expand the tap area to the 44px
+     mobile minimum without altering the visual layout (DESIGN.md touch rule). */
+  .status-heading a,
+  .status-autopilot a { position: relative; }
+  .status-heading a::after,
+  .status-autopilot a::after {
+    content: '';
+    position: absolute;
+    inset: -13px 0;
+  }
 }
 
 @media (max-width: 520px) {

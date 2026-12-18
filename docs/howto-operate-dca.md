@@ -1,9 +1,10 @@
 # How to operate a Dynamic DCA trade manually
 
-Sell inventory, stop a deal without selling, add a manual buy row, pause one
-mission, and react correctly when an order action comes back `indeterminate`,
-`quarantined`, or `stale`. These are the day-to-day operator actions for
-classic-DCA deals; the automatic behavior behind them is explained in
+Sell inventory, stop a deal without selling, record a buy you made outside
+Moonwalker, place a manual market or limit buy, pause one mission, and react
+correctly when an order action comes back `indeterminate`, `quarantined`, or
+`stale`. These are the day-to-day operator actions for classic-DCA deals; the
+automatic behavior behind them is explained in
 [how a ticker becomes a DCA order](explanation-dca-trading.md).
 
 ## Prerequisites
@@ -34,7 +35,11 @@ the valuation. If the TP-limit cancellation fails, the stop is refused and the
 trade stays open (the `tp_cancel_failed` status is the mission-pause variant;
 see below).
 
-## Add a manual buy row
+## Record buy (ledger only)
+
+The row's More menu → **Record buy** ("ledger only, no order") opens the
+record dialog, whose confirm button reads **Record buy**. The name keeps the
+ledger-only action distinct from the real-order **Manual buy** below.
 
 `POST /orders/buy/manual` with JSON `{"symbol", "date", "price", "amount"}`
 appends a ledger-only buy — **no exchange order is placed**. Use it to record
@@ -46,13 +51,59 @@ it.
 - Over-budget manual buys **warn but persist** (`capital_budget_warning`):
   ledger rows are not exchange exposure, so the capital budget does not
   hard-fail them the way it does live buys.
-- The row appears in the deal's execution history as a `manual_buy` role.
+- The row appears in the deal's execution history as a `manual_buy` role,
+  rendered **Recorded buy**.
 
-## Add a safety-order-sized buy
+## Manual buy (real order: market or limit)
 
-`POST /orders/buy/{symbol}/{ordersize}` (`ordersize` in quote currency) adds a
-manual safety-order buy to an open deal. It passes the same capital lease,
-delisting gate, and placement journal as engine-placed SOs.
+The row's More menu → **Manual buy** ("places a real order") opens the manual
+buy confirm dialog. It starts with a blank spend field under a persistent
+label, shows the spendable funds figure, a three-state environment badge, and
+the Market|Limit toggle. The confirm button is amount-bearing — "Place
+{amount} {quote} market buy" — so the confirmed spend is always visible.
+
+- **Market** places a market buy immediately (the API default: an absent
+  `type` keeps the historical market behavior).
+- **Limit** arms a resting manual limit buy at your limit price; the price
+  input must conform to exchange precision. A limit price deviating more than
+  20% from the current mark shows the amber deviation warning and requires
+  the "Acknowledge the deviation" checkbox before you can confirm.
+
+The API equivalent is `POST /orders/buy/{symbol}/{ordersize}` (`ordersize` in
+quote currency) with `type=market` or `type=limit` plus the `price`; it adds
+the manual safety-order-sized buy to the open deal and passes the same
+capital lease, delisting gate, and placement journal as engine-placed SOs.
+Typed rejections (global/mission pause, denylist, venue mismatch,
+`manual_limit_armed`) render inline in the dialog with their unblock action;
+see the [API reference](api.md) for the full contract.
+
+## Monitor an armed manual limit
+
+A limit manual buy arms the deal's manual limit: the row shows the armed
+monitor — "Monitoring {filled}/{requested}" with the limit price, and the
+note that the remaining quote stays reserved until the order fills or you
+cancel it. Cancel it explicitly with the **Cancel remainder** button (the
+`POST /orders/cancel-manual-limit/{symbol}` endpoint); a confirmed cancel
+clears the armed slot and releases the reserved quote.
+
+**Close-while-armed block.** While a manual limit is armed — or a
+manual-limit placement is potentially live or quarantined — operator exits
+are refused: the Sell control carries the blocked label "Sell blocked:
+cancel armed manual limit first", and sell/stop come back `rejected` with
+reason `manual_limit_armed` (or `manual_limit_unresolved` while the placement
+outcome is unresolved). Cancel the remainder first — or resolve the
+unresolved placement through the placement recovery card — before selling or
+stopping the deal.
+
+**Engine cancel-before-sell.** Engine-driven sells (take-profit, stop-loss,
+autopilot timeout) are never blocked by an armed manual limit: the engine
+cancels the armed limit first through the confirmed-cancel path, and a failed
+cancel aborts the sell (fail-closed). A successful engine cancel is always
+announced — never silent — through the monitoring notification
+`manual_limit_engine_cancel_before_sell`, and the row's notice banner surfaces
+it as an `engine_cancel` record naming the `TP`, `SL`, or `autopilot` sell
+context (`GET /orders/manual-order-notices/{symbol}`; `failure` records cover
+fail-closed manual-limit placements and cancels).
 
 ## Pause one mission
 
@@ -83,6 +134,23 @@ action:
 | `indeterminate` | The exchange outcome is unknown. | **Do not resend.** Note the `operation_id`; the placement journal resolves it by lookup. Check the placement recovery card. |
 | `quarantined` | Recovery could not resolve automatically. | Resolve via the placement recovery card: repair or dismiss (see below). |
 
+## A manual buy that comes back unknown
+
+When a manual buy returns `indeterminate`/`quarantined` (or the request
+returns no result), the deal shows an **Awaiting reconciliation** receipt
+card: it names the operation id, warns that the exchange outcome is not
+confirmed yet, and tells you not to resend. **Do not resend.** Use the
+card's **Check order status** button — it routes you to the placement recovery
+panel and refreshes the row's order history so the journal's newest state is
+readable — and let the placement journal resolve the operation.
+
+Once the exchange evidence arrives the receipt re-renders in place: a filled
+claim shows **Manual buy filled** with the evidence-bound figures (requested
+spend, executed cost, filled quantity, average price, fee, exchange order
+id); figures the evidence does not establish read "Unavailable". A failed
+receipt shows **Manual buy failed**. Terminal receipts carry an explicit
+Dismiss control; an awaiting receipt persists until the journal resolves it.
+
 ## Resolve a quarantined intent
 
 1. Open **Trading Overview → placement recovery card** (or
@@ -107,6 +175,9 @@ action:
   symbol report `skipped` reasons in `signal.log`.
 - After any `indeterminate`: the placement recovery card shows the intent and
   its resolution path.
+- After a manual limit: the armed monitor shows the filled/requested progress
+  and the reserved quote; after **Cancel remainder** the row returns to its
+  unguarded state and Sell/Stop become available again.
 
 ## Troubleshooting
 
@@ -114,6 +185,7 @@ action:
 | --- | --- |
 | Stop closed with no profit number | Expected: stops are valuation-only. Read `valuation_quantity`/`valuation_price`; see [analytics reference](reference-analytics.md) for the 409 consequences. |
 | Buy rejected after pause | Check both global pause and the mission's `automation_paused`; resume explicitly. |
+| Sell or stop refused while a manual limit is armed | Expected: the close-while-armed guard ("Sell blocked: cancel armed manual limit first"). Cancel the remainder — or resolve the unresolved placement — then retry. |
 | `stale` on every attempt | The deal's execution state is changing (engine activity or another client). Refresh, then retry once. |
 | Repair returns `unchanged` | The exchange evidence does not match the intent; follow the guidance, and escalate to exchange-side investigation before dismissing. |
 | Action button does nothing after disconnect | WebSocket streams are stale when disconnected; reconnect or refresh before acting. |

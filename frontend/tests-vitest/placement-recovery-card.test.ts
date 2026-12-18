@@ -1,6 +1,14 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PlacementRecoveryCard from '../src/components/PlacementRecoveryCard.vue'
+import {
+    signalManualOrderRecoveryRefresh,
+    useManualOrderNoticeRefreshToken,
+} from '../src/helpers/manualOrderRecoverySignal'
 
 const api = vi.hoisted(() => ({
   fetchPlacementRecoveryIntents: vi.fn(),
@@ -93,7 +101,7 @@ describe('placement recovery card', () => {
       if (attempts === 1) {
         return Promise.reject(axiosError(500, 'boom'))
       }
-      return Promise.resolve({ intents: [intent()] })
+      return Promise.resolve({ intents: [intent()], recovery_mode: 'placement' })
     })
     const wrapper = render()
     await settle()
@@ -113,6 +121,7 @@ describe('placement recovery card', () => {
 
   it('describes every quarantined intent with its exchange details', async () => {
     api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      recovery_mode: 'placement',
       intents: [
         intent(),
         intent({
@@ -166,7 +175,7 @@ describe('placement recovery card', () => {
   })
 
   it('applies a completed repair result and hides the actions for that intent', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent(), intent({ operation_id: 'limit_sell-2nd' })] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent(), intent({ operation_id: 'limit_sell-2nd' })] })
     api.repairPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'completed',
@@ -190,7 +199,7 @@ describe('placement recovery card', () => {
   })
 
   it('keeps the actions after an inconclusive repair', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'unchanged',
@@ -225,7 +234,7 @@ describe('placement recovery card', () => {
   })
 
   it('records a dismissal only with a non-empty note', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.dismissPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'dismissed',
@@ -263,7 +272,7 @@ describe('placement recovery card', () => {
   })
 
   it('follows an inconclusive repair with a dismissal on the same intent', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({
       operation_id: 'limit_sell-abc123',
       status: 'unchanged',
@@ -366,6 +375,169 @@ describe('placement recovery card', () => {
       attachTo.remove()
     }
   })
+
+  it('reserves restart guidance for startup recovery mode and renders runtime resolution copy', async () => {
+    // Re-review round-4 P2: a runtime quarantine (the card refreshed in
+    // place after an unconfirmed arm) must not tell the operator to
+    // restart a running instance.
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      intents: [
+        intent({
+          operation_id: 'manual_limit_buy-runtime-quarantine',
+          action: 'buy',
+          side: 'buy',
+          order_type: 'limit',
+          // The card renders error_message || reason_code; clear the
+          // helper's message so the runtime reason code is the rendered
+          // condition.
+          error_message: null,
+          reason_code: 'manual_limit_arming_unconfirmed',
+        }),
+      ],
+      // No recovery_mode: the instance is running, not in placement
+      // recovery mode.
+    })
+    const wrapper = render()
+    await settle()
+
+    expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    expect(wrapper.text()).not.toContain('Startup gate closed')
+    expect(wrapper.text()).not.toContain('blocking startup')
+    expect(wrapper.text()).not.toContain('Restart Moonwalker')
+    expect(wrapper.text()).toContain('No restart is required')
+    expect(wrapper.text()).toContain('awaiting operator resolution')
+  })
+
+  it('signals a notice-feed refresh after a terminal repair', async () => {
+    // Re-review round-5 P2: a terminal disposition retires the journal-
+    // derived failure notice server-side; the notice feed must refresh so
+    // the banner stops calling for action on a resolved placement. The
+    // card's local result display stays undisturbed (no card reload).
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
+    const token = useManualOrderNoticeRefreshToken()
+    const wrapper = render()
+    await settle()
+    // T42: the card's first successful load converges the crossed reads
+    // (it signals the notice feed); the action's delta is measured from
+    // this baseline.
+    const before = token.value
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Resolved.')
+    expect(
+      token.value,
+      'a terminal repair must signal the notice-feed refresh',
+    ).toBe(before + 1)
+  })
+
+  it('reflects the resolved state in the heading and lead after the last placement resolves', async () => {
+    // Re-review round-7 P3: after the last placement is resolved the card
+    // keeps the resolved rows visible (the local result display stays
+    // undisturbed until the next refresh), but the heading and lead must
+    // stop calling for quarantine action. Runtime mode only — startup
+    // mode keeps its restart guidance.
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      recovery_mode: null,
+      intents: [intent()],
+    })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
+    const wrapper = render()
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+
+    expect(
+      wrapper.text(),
+      'the resolved state must not carry the quarantine warning heading',
+    ).not.toContain('Quarantined placement')
+    expect(wrapper.text()).toContain('All resolved')
+    expect(wrapper.text()).toContain('guards are lifted')
+    expect(
+      wrapper.text(),
+      'the resolved rows and their action results stay visible',
+    ).toContain('Limit sell 0.6 BTC @ 0.2 USDC')
+    expect(wrapper.text()).toContain('Resolved.')
+  })
+
+  it('keeps the quarantine heading and lead while an intent stays unresolved', async () => {
+    // Guard pin, green from RED: openCount > 0 keeps the existing copy.
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({
+      recovery_mode: null,
+      intents: [intent()],
+    })
+    const wrapper = render()
+    await settle()
+
+    expect(wrapper.text()).toContain('Quarantined placement')
+    expect(wrapper.text()).toContain('awaiting operator resolution')
+  })
+
+  it('does not signal a notice refresh after an inconclusive repair', async () => {
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'unchanged', state: 'quarantined', message: 'The exchange lookup is inconclusive.' })
+    const token = useManualOrderNoticeRefreshToken()
+    const wrapper = render()
+    await settle()
+    // T42: the card's first successful load converges the crossed reads
+    // (it signals the notice feed); the action's delta is measured from
+    // this baseline.
+    const before = token.value
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Still quarantined')
+    expect(
+      token.value,
+      'an inconclusive repair leaves the notice standing; no refresh signal',
+    ).toBe(before)
+  })
+
+  it('signals a notice-feed refresh after a dismissal', async () => {
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
+    api.dismissPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'dismissed', state: 'rejected', message: 'The operator dismissal was recorded.' })
+    const token = useManualOrderNoticeRefreshToken()
+    const wrapper = render()
+    await settle()
+    // T42: the card's first successful load converges the crossed reads
+    // (it signals the notice feed); the action's delta is measured from
+    // this baseline.
+    const before = token.value
+    await wrapper.findAll('button').find(button => button.text() === 'Dismiss…')!.trigger('click')
+    await settle()
+    await wrapper.find('input.dismiss-input').setValue('Verified manually on the exchange; no open order.')
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Dismiss intent')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Dismissed')
+    expect(
+      token.value,
+      'a dismissal must signal the notice-feed refresh',
+    ).toBe(before + 1)
+  })
+
+  it('offers retry guidance without restart wording when a runtime list load fails', async () => {
+    // Re-review round-5 P2: restarting a running instance to chase a
+    // failed refresh can put it behind the startup gate; the runtime
+    // error copy must not advise it.
+    api.fetchPlacementRecoveryIntents.mockRejectedValue(axiosError(500, 'boom'))
+    const wrapper = render()
+    await settle()
+    expect(wrapper.text()).toContain('Status unknown')
+    expect(wrapper.text()).toContain('Retry the load')
+    expect(wrapper.text()).not.toContain('restart Moonwalker')
+  })
+
+  it('preserves restart guidance on list-load failure in confirmed recovery mode', async () => {
+    api.fetchPlacementRecoveryIntents
+      .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
+      .mockRejectedValueOnce(axiosError(500, 'boom'))
+    const wrapper = render()
+    await settle()
+    await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Status unknown')
+    expect(wrapper.text()).toContain('restart Moonwalker')
+  })
 })
 
 describe('placement recovery refresh across clients', () => {
@@ -373,7 +545,7 @@ describe('placement recovery refresh across clients', () => {
   it('refreshes after another client resolves an intent and shows restart guidance', async () => {
     api.fetchPlacementRecoveryIntents
       .mockResolvedValueOnce({ intents: [intent(), intent({ operation_id: 'other', symbol: 'ETH/USDC' })] })
-      .mockResolvedValueOnce({ intents: [intent({ operation_id: 'other', symbol: 'ETH/USDC' })] })
+      .mockResolvedValueOnce({ intents: [intent({ operation_id: 'other', symbol: 'ETH/USDC' })], recovery_mode: 'placement' })
       .mockResolvedValueOnce({ intents: [], recovery_mode: 'placement' })
     const wrapper = render()
     await settle()
@@ -393,7 +565,7 @@ describe('placement recovery refresh across clients', () => {
     api.fetchPlacementRecoveryIntents
       .mockResolvedValueOnce({ intents: [intent()] })
       .mockRejectedValueOnce(new Error('network failure'))
-      .mockResolvedValueOnce({ intents: [intent()] })
+      .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
     const wrapper = render()
     await settle()
     await wrapper.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click')
@@ -408,7 +580,7 @@ describe('placement recovery refresh across clients', () => {
   })
 
   it('restores actions if the server still reports a locally resolved intent', async () => {
-    api.fetchPlacementRecoveryIntents.mockResolvedValue({ intents: [intent()] })
+    api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
     const wrapper = render()
     await settle()
@@ -445,11 +617,18 @@ describe('placement recovery refresh across clients', () => {
     },
   )
 
-  it('does not let an older refresh erase a completed action', async () => {
-    let finishRefresh!: (value: { intents: unknown[] }) => void
+  it('discards a stale refresh, preserves the completed action, and retries with the current state', async () => {
+    // Re-review round-5 P1 refinement: the stale in-flight response is
+    // still never applied (the completed action's result survives), but
+    // the composable now queues one fresh retry so a quarantine committed
+    // before the discard is not lost. The retry is deferred here so the
+    // discard itself is observable before the fresh state lands.
+    let finishRefresh!: (value: { intents: unknown[]; recovery_mode: string }) => void
+    let finishRetry!: (value: { intents: unknown[]; recovery_mode: string }) => void
     api.fetchPlacementRecoveryIntents
       .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
       .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve }))
     api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
     const wrapper = render()
     await settle()
@@ -457,10 +636,89 @@ describe('placement recovery refresh across clients', () => {
     await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
     await settle()
     expect(wrapper.text()).toContain('Resolved.')
-    finishRefresh({ intents: [intent()] })
+
+    // The in-flight response was fetched before the repair completed:
+    // discarding it must not erase the completed action's result, and the
+    // queued fresh retry is already in flight (deferred).
+    finishRefresh({ intents: [intent()], recovery_mode: 'placement' })
     await settle()
     expect(wrapper.text()).toContain('Resolved.')
     expect(wrapper.findAll('button').some(button => button.text() === 'Repair')).toBe(false)
+    expect(api.fetchPlacementRecoveryIntents).toHaveBeenCalledTimes(3)
+
+    // The retry's fresh response lands the current server state.
+    finishRetry({ intents: [], recovery_mode: 'placement' })
+    await settle()
+    expect(wrapper.text()).toContain('No quarantined placements remain')
   })
 
+  it('retries a signal-triggered fetch discarded by an overlapping action', async () => {
+    // Re-review round-5 P1: an unconfirmed arm quarantines a new placement
+    // and signals the refresh; the signal-triggered fetch is in flight
+    // while the operator repairs a pre-existing placement. The discarded
+    // response must not lose the new quarantine: the queued retry lands it.
+    const newQuarantine = intent({
+      operation_id: 'manual_limit_buy-new-quarantine',
+      action: 'buy',
+      side: 'buy',
+      order_type: 'limit',
+      reason_code: 'manual_limit_arming_unconfirmed',
+      error_message: null,
+      exchange_order_id: null,
+      client_order_id: null,
+      has_lookup_identity: true,
+      limit_price: 95,
+      amount: 0.26,
+      requested_quote: 25,
+    })
+    let finishSignalFetch!: (value: { intents: unknown[]; recovery_mode: string }) => void
+    api.fetchPlacementRecoveryIntents
+      .mockResolvedValueOnce({ intents: [intent()], recovery_mode: 'placement' })
+      .mockImplementationOnce(() => new Promise(resolve => { finishSignalFetch = resolve }))
+      .mockResolvedValue({ intents: [newQuarantine], recovery_mode: 'placement' })
+    api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
+    const wrapper = render()
+    await settle()
+
+    // The unconfirmed arm's signal triggers the in-flight fetch...
+    signalManualOrderRecoveryRefresh()
+    await nextTick()
+    // ...while the operator repairs the pre-existing placement.
+    await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
+    await settle()
+
+    // The signal-triggered response (fetched before the repair) is
+    // discarded...
+    finishSignalFetch({ intents: [intent(), newQuarantine], recovery_mode: 'placement' })
+    await settle()
+    await settle()
+
+    // ...and the queued retry lands the current state: the new quarantine
+    // renders with its controls; the repaired placement is gone.
+    expect(api.fetchPlacementRecoveryIntents).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    expect(wrapper.text()).not.toContain('Limit sell')
+  })
+
+})
+
+// Re-review round-8 P3: the T21 negative control's revert re-added the
+// round-7 P3 heading comment, leaving a duplicate above the 'All
+// resolved' tag. Keep exactly one template comment — a source-level
+// pin so the revert artifact cannot return. (The script section's
+// '// Re-review round-7 P3' note over the allResolved computed is a
+// separate, legitimate comment and is not counted.)
+describe('the resolved-heading comment stays single', () => {
+    it('has exactly one round-7 P3 heading comment above the All resolved tag', () => {
+        const source = readFileSync(
+            resolve(import.meta.dirname, '../src/components/PlacementRecoveryCard.vue'),
+            'utf8',
+        )
+        const headingComment =
+            '<!-- Re-review round-7 P3: once every listed placement is resolved'
+        expect(
+            source.split(headingComment).length - 1,
+            'the duplicate heading comment above the All resolved tag is a revert artifact; keep exactly one',
+        ).toBe(1)
+    })
 })

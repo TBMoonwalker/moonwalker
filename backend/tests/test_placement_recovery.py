@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from service.exchange_order_lookup import build_parsed_order_status
 from service.order_payloads import build_buy_trade_payload
 from service.placement_intents import PlacementAction
 from service.placement_recovery import PlacementRecoveryHandler
@@ -19,6 +20,11 @@ class _FakeExchange:
         self.sell_result: dict[str, Any] | None = None
         self.buy_calls = 0
         self.sell_calls = 0
+        # Re-review round-9 P1: the verified-price closure suite routes
+        # through the REAL normalizer (build_parsed_order_status) instead
+        # of the prebaked buy_result, so the tests exercise the production
+        # cost/filled execution-price derivation.
+        self.use_real_normalizer = False
 
     async def build_spot_buy_order_status(
         self,
@@ -27,6 +33,8 @@ class _FakeExchange:
         _config: dict[str, Any],
     ) -> dict[str, Any] | None:
         self.buy_calls += 1
+        if self.use_real_normalizer:
+            return build_parsed_order_status(_evidence, None)
         return self.buy_result
 
     async def build_spot_sell_order_status(
@@ -42,6 +50,10 @@ class _FakeTrades:
     def __init__(self) -> None:
         self.open_rows: list[dict[str, Any]] = []
         self.trade_data: dict[str, Any] | None = None
+        # Re-review round-7 P1: the manual-limit recovery recompute reads
+        # the FRESH deal data (the normal fill booking's getter), staged
+        # separately so a test can make the two differ.
+        self.fresh_trade_data: dict[str, Any] | None = None
         self.set_calls: list[dict[str, Any]] = []
         self.clear_calls: list[dict[str, Any]] = []
 
@@ -55,6 +67,9 @@ class _FakeTrades:
 
     async def get_trades_for_orders(self, _symbol: str) -> dict[str, Any] | None:
         return self.trade_data
+
+    async def get_trades_for_orders_fresh(self, _symbol: str) -> dict[str, Any] | None:
+        return self.fresh_trade_data
 
     async def get_open_trades_by_symbol(
         self,
@@ -1102,3 +1117,322 @@ async def test_real_dca_limit_callbacks_preserve_close_history(
     if partial_timeout:
         assert float(market_submit.await_args.args[1]) == 0.5
     await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_repaired_manual_limit_fill_books_booking_time_so_percentage() -> None:
+    """Re-review round-7 P1: the recovery path books the deal's P&L at
+    BOOKING time, mirroring the normal manual-limit fill booking — the
+    arming-time snapshot is stale once the market moved while the
+    placement sat quarantined, and the next safety order's threshold
+    derives from the booked value. Round-8 P2 revision: the evidence
+    carries the fill price (here equal to the stored mark), matching
+    production where the recovery evidence is the exchange order dict.
+    Round-9 P1 revision: the NORMALIZED price is the booking source, so
+    the staged normalized payload carries the same verified price."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = {
+        "symbol": "BTC/USDC",
+        "price": 100.0,
+        "amount": 0.26,
+        "ordersize": 25.0,
+    }
+    # The deal moved since arming: (100 - 90) / 90 * 100 ~= 11.11 —
+    # different from the arming snapshot below.
+    trades.fresh_trade_data = {
+        "current_price": 100.0,
+        "total_cost": 90.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        {"id": "manual-limit-1", "status": "closed", "price": 100.0},
+        {},
+    )
+
+    assert result is True
+    assert buys[0]["so_percentage"] == pytest.approx(11.111111, rel=1e-4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fresh_trade_data",
+    [
+        None,
+        # Missing cost/amount fields: the P&L math raises.
+        {"current_price": 100.0},
+    ],
+)
+async def test_repaired_manual_limit_fill_fails_closed_without_deal_data(
+    fresh_trade_data,
+) -> None:
+    """A repaired fill never books a divergent threshold: when the deal
+    cannot be loaded or the P&L math cannot run, the resume fails closed
+    and the row stays quarantined for retry. The evidence carries a
+    verified fill price so these cases exercise the deal-load/math
+    failures, not the missing-price fail-closed (covered separately)."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = {
+        "symbol": "BTC/USDC",
+        "price": 95.0,
+        "amount": 0.26,
+        "ordersize": 25.0,
+    }
+    trades.fresh_trade_data = fresh_trade_data
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        {"id": "manual-limit-1", "status": "closed", "price": 100.0},
+        {},
+    )
+
+    assert result is False
+    assert buys == []
+
+
+@pytest.mark.asyncio
+async def test_unmarked_buy_recovery_keeps_the_request_so_percentage() -> None:
+    """The round-7 P1 recompute is marking-scoped: a buy row WITHOUT the
+    manual-order marking keeps the existing carry-over (the fresh deal
+    data is a trap — recomputing it would fail this test)."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = {
+        "symbol": "BTC/USDC",
+        "price": 95.0,
+        "amount": 0.26,
+        "ordersize": 25.0,
+    }
+    trades.fresh_trade_data = {
+        "current_price": 999.0,
+        "total_cost": 1.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={"symbol": "BTC/USDC", "so_percentage": -3.25},
+        ),
+        {"id": "buy-1", "status": "closed"},
+        {},
+    )
+
+    assert result is True
+    assert buys[0]["so_percentage"] == -3.25
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "evidence_price",
+    [
+        {"average": 95.0},
+        {"price": 95.0},
+        {"average": 95.0, "price": 80.0},
+    ],
+    ids=["average-fill", "limit-price-fallback", "average-wins-over-price"],
+)
+async def test_repaired_manual_limit_fill_books_at_the_verified_fill_price(
+    evidence_price,
+) -> None:
+    """Re-review round-8 P2: the recovery recompute must price the deal
+    at the VERIFIED fill price from the recovery evidence (average, then
+    limit price — the booking convention), never the stored
+    current_price. Startup reconciliation and repair-only mode run
+    before the watcher starts, so the stored mark can predate the fill
+    or the restart (here: 100.0 is a pre-restart mark, the fill
+    verified at 95.0); booking the stale mark would drag the next
+    safety-order threshold away from the booked value."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = {
+        "symbol": "BTC/USDC",
+        "price": 95.0,
+        "amount": 0.26,
+        "ordersize": 25.0,
+    }
+    # Stale stored mark: 100.0 (pre-restart). The deal's average buy
+    # price is 90.0; the verified fill price is 95.0 →
+    # (95 - 90) / 90 * 100 ~= 5.5556, NOT the stale-mark 11.1111.
+    trades.fresh_trade_data = {
+        "current_price": 100.0,
+        "total_cost": 90.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        {"id": "manual-limit-1", "status": "closed", **evidence_price},
+        {},
+    )
+
+    assert result is True
+    assert buys[0]["so_percentage"] == pytest.approx(5.555556, rel=1e-4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "buy_result",
+    [
+        # No price at all: validate_buy rejects the payload.
+        {"symbol": "BTC/USDC", "amount": 0.26, "ordersize": 25.0},
+        # Unparseable price: truthy for validate_buy, but no positive
+        # finite number for the normalized-price gate.
+        {
+            "symbol": "BTC/USDC",
+            "price": "not-a-number",
+            "amount": 0.26,
+            "ordersize": 25.0,
+        },
+    ],
+    ids=["absent-price", "unparseable-price"],
+)
+async def test_repaired_manual_limit_fill_fails_closed_without_a_normalized_price(
+    buy_result,
+) -> None:
+    """Re-review round-9 P1 revision of the round-8 fail-closed family:
+    the verified price now comes from the NORMALIZED payload (the
+    normalizer's cost/filled derivation), not the raw evidence fields —
+    a repaired fill never books when the normalized payload carries no
+    positive-finite price; the resume fails closed and the row stays
+    quarantined for retry. The evidence carries no price fields either,
+    so both price sources agree on 'no verified price'."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.buy_result = buy_result
+    trades.fresh_trade_data = {
+        "current_price": 100.0,
+        "total_cost": 90.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        {"id": "manual-limit-1", "status": "closed"},
+        {},
+    )
+
+    assert result is False
+    assert buys == []
+
+
+# Re-review round-9 P1 closure suite (P-BOOK): the recovery recompute
+# consumes the NORMALIZER's verified execution price (quote_cost/filled —
+# the production derivation in build_parsed_order_status), never the raw
+# evidence's average/price fields. Both tests route through the REAL
+# normalizer via the _FakeExchange flag.
+def _filled_manual_limit_evidence(**extra: Any) -> dict[str, Any]:
+    """Raw CCXT filled-order evidence (no fees/precision — the normalizer
+    branch), extended by the test's execution figures."""
+    evidence: dict[str, Any] = {
+        "id": "manual-limit-1",
+        "status": "closed",
+        "symbol": "BTC/USDC",
+        "side": "buy",
+        "timestamp": 1760000000000,
+    }
+    evidence.update(extra)
+    return evidence
+
+
+@pytest.mark.asyncio
+async def test_repaired_manual_limit_fill_books_at_the_normalizer_verified_price() -> (
+    None
+):
+    """Case 1: the execution report proves the fill (cost 24.7 / filled
+    0.26 = 95.0) while the raw evidence carries NO average/price fields.
+    The recompute books at the normalizer-derived verified price — it
+    must NOT fail closed (the round-8 evidence-field gap left an
+    otherwise bookable fill quarantined, the placement guard active)."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.use_real_normalizer = True
+    # Stale stored mark: 100.0 (pre-restart). The deal's average buy
+    # price is 90.0; the verified fill price is 95.0 →
+    # (95 - 90) / 90 * 100 ~= 5.5556.
+    trades.fresh_trade_data = {
+        "current_price": 100.0,
+        "total_cost": 90.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        _filled_manual_limit_evidence(filled=0.26, cost=24.7),
+        {},
+    )
+
+    assert result is True
+    assert buys[0]["so_percentage"] == pytest.approx(5.555556, rel=1e-4)
+
+
+@pytest.mark.asyncio
+async def test_repaired_manual_limit_fill_prefers_the_ledger_price_over_the_requested_limit_price() -> (
+    None
+):
+    """Case 2: the raw evidence carries only the requested limit price
+    (95.0) while the execution ledger recorded a better fill (cost 23.4 /
+    filled 0.26 = 90.0). The recompute books at the verified normalized
+    price (90.0 → 0.0%), never the requested limit price (which would
+    book 5.5556% over a fill the ledger proves never happened)."""
+    handler, exchange, trades, _intents, buys, _sells, _partials = _handler()
+    exchange.use_real_normalizer = True
+    trades.fresh_trade_data = {
+        "current_price": 100.0,
+        "total_cost": 90.0,
+        "fee": 0.0,
+        "total_amount": 1.0,
+    }
+
+    result = await handler.resume(
+        _intent(
+            PlacementAction.BUY,
+            request={
+                "symbol": "BTC/USDC",
+                "manual_order_type": "limit",
+                "so_percentage": -7.5,
+            },
+        ),
+        _filled_manual_limit_evidence(filled=0.26, cost=23.4, price=95.0),
+        {},
+    )
+
+    assert result is True
+    assert buys[0]["so_percentage"] == pytest.approx(0.0, abs=1e-9)
