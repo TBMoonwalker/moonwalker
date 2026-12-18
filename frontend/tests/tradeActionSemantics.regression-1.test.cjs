@@ -49,8 +49,7 @@ test('open trade row actions prioritize sell and avoid duplicate buy controls', 
 
 test('open trade overflow actions keep secondary actions and move stop on mobile only', () => {
     assert.ok(
-        /['"`]Record buy['"`]/.test(columnsSource) &&
-            columnsSource.includes('ledger only, no order') &&
+        /['"`]Record buy \(ledger only\)['"`]/.test(columnsSource) &&
             columnsSource.includes("key: 'manual-buy'") &&
             columnsSource.includes('disabled: isBuyBlocked(rowData)'),
         'the record-buy ledger action should remain in the overflow menu with its ledger-only hint and respect buy blocking',
@@ -199,22 +198,26 @@ test('the overflow menu carries the Manual buy real-order row directly above Rec
     // The real-order row exists with its real-order hint; the ledger row
     // keeps its ledger-only hint (t1 vocabulary contract).
     assert.ok(
-        /['"`]Manual buy['"`]/.test(columnsSource),
+        /['"`]Manual buy \(real order\)['"`]/.test(columnsSource),
         'the overflow menu must carry a Manual buy row for real orders',
     )
     assert.ok(
-        columnsSource.includes('places a real order'),
-        'the Manual buy row must hint that it places a real order',
+        columnsSource.includes("'Manual buy (real order)'"),
+        'the Manual buy row must carry the real-order contract in its label',
     )
     assert.ok(
-        columnsSource.includes('ledger only, no order'),
-        'the Record buy row must keep its ledger-only hint',
+        columnsSource.includes("'Record buy (ledger only)'"),
+        'the Record buy row must keep its ledger-only contract in its label',
     )
 
     // Structure: Manual buy renders directly above Record buy in the
     // overflow options, and the two rows are adjacent entries.
-    const manualBuyLabel = columnsSource.match(/['"`]Manual buy['"`]/)
-    const recordBuyLabel = columnsSource.match(/['"`]Record buy['"`]/)
+    const manualBuyLabel = columnsSource.match(
+        /['"`]Manual buy \(real order\)['"`]/,
+    )
+    const recordBuyLabel = columnsSource.match(
+        /['"`]Record buy \(ledger only\)['"`]/,
+    )
     assert.ok(
         manualBuyLabel && recordBuyLabel,
         'both menu rows must render their labels',
@@ -232,12 +235,12 @@ test('the overflow menu carries the Manual buy real-order row directly above Rec
         'Manual buy and Record buy must be adjacent overflow entries (only the Record buy key may sit between their labels)',
     )
 
-    // The Manual buy hint respects the >=12px type floor and the row
-    // carries no environment pill (the header indicator covers the venue).
-    assert.match(
-        betweenLabels,
-        /font-size:\s*(1[2-9]|[2-9]\d|\d{3,})px/,
-        'the Manual buy hint must respect the >=12px type floor',
+    // The labels stay single-line (Naive UI dropdown options are fixed 34px
+    // boxes with overflow visible; two-line labels collide with neighbours)
+    // and the row carries no environment pill (the header covers the venue).
+    assert.ok(
+        !betweenLabels.includes("h('div'"),
+        'overflow labels must stay single-line so they cannot overflow the fixed option box',
     )
     assert.ok(
         !betweenLabels.includes('NTag'),
