@@ -18,7 +18,7 @@ orders and how exits are decided, see
 | --- | --- | --- | --- |
 | `trades` | [Trades](../backend/model/trades.py) | One row per execution event | Raw execution rows: timestamp, ordersize, fee, amount, price, order id, `deal_id`, `baseorder`/`safetyorder` flags, `so_percentage`. |
 | `tradeexecutions` | [TradeExecutions](../backend/model/tradeexecutions.py) | One append-only row per execution, role-tagged | The durable execution ledger that feeds replay markers and analytics. |
-| `opentrades` | [OpenTrades](../backend/model/opentrades.py) | One row per symbol/deal | Live position state: cost, average price, TP price, sold totals, unsellable remnants, TP-limit metadata, DCA policy snapshot, diagnostics. |
+| `opentrades` | [OpenTrades](../backend/model/opentrades.py) | One row per symbol/deal | Live position state: cost, average price, TP price, sold totals, unsellable remnants, TP-limit metadata, manual-limit single slot, DCA policy snapshot, diagnostics. |
 | `closedtrades` | [ClosedTrades](../backend/model/closedtrades.py) | One terminal summary row per closed deal | Final P&L summary with `close_reason`, duration, and valuation fields. |
 | `unsellabletrades` | [UnsellableTrades](../backend/model/unsellabletrades.py) | One archive row per dust remainder | Verified-unsellable remnants removed from managed exposure. |
 

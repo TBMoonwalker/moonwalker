@@ -485,6 +485,10 @@ The manual-order paths emit these typed rejection reason codes:
 | `venue_environment_mismatch` | The dry-run/exchange venue changed between request receipt and submission; the order is refused with zero exchange effects. |
 | `operation_payload_mismatch` | The operation id was already used with a different payload; a different order under one id is never a silent dedup success. The recorded placement is unresolved (its exchange effect may still be live), so the client keeps the id for the retry. |
 | `operation_payload_mismatch_resolved` | The same mismatch, but the recorded placement is definitively resolved (completed or rejected) and has no unresolved exchange effect; the client may release the id and submit a fresh order. |
+| `trade_not_found` | No open trade exists for the symbol: a manual buy (market or limit) requires an existing open deal. |
+| `config_state_unavailable` | The live config or denylist state could not be read; admission fails closed with zero exchange effects. |
+| `invalid_symbol` | The request symbol could not be normalized (manual limit validation). |
+| `invalid_order_size` | The order size is not a valid positive number (manual limit validation; the market path answers an invalid size with HTTP 400 instead). |
 
 While a manual limit is armed, operator sell and stop are refused before any
 exchange effect with reason `manual_limit_armed` ("Close blocked: cancel the
