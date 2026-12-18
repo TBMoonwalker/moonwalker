@@ -29,6 +29,8 @@ import {
 } from '../helpers/manualOrderReceipts'
 import {
     isManualOrderOperationRecovered,
+    manualOrderRecoveryMarkedAt,
+    manualOrderRecoveryPositionChanged,
     signalManualOrderRecoveryRefresh,
 } from '../helpers/manualOrderRecoverySignal'
 import {
@@ -48,6 +50,10 @@ interface UseOpenTradeActionsOptions {
     isFresh?: () => boolean
     generation?: () => number
     currentTrade?: (symbol: string) => OpenTradeRow | undefined
+    // Scoped-verification P1-A: the open-trades feed's last frame time —
+    // the post-recovery-snapshot gate compares it against the recovery
+    // mark time. Absent → 0 (fail closed: the gate blocks).
+    feedLastMessageAt?: () => number
 }
 
 // Manual buy (real-order) confirm dialog support ---------------------------
@@ -923,16 +929,32 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                 // an order placement recovery terminally resolved —
                 // reusing it would silently dedup against the recovered
                 // order. A retry under a fresh id is a genuinely NEW order
-                // and must pass the full freshness gate — a changed
-                // position (a repair confirmed a fill) or a replacement
-                // deal blocks instead of submitting under the dialog-open
-                // confirmation. The retained-key skip stays for uncertain
-                // retries.
+                // and must pass the full freshness gate. The retained-key
+                // skip stays for uncertain retries.
                 const retainedOperationId = operationRegistry.get(operationKey)
                 if (
                     retainedOperationId &&
                     isManualOrderOperationRecovered(retainedOperationId)
                 ) {
+                    // Scoped-verification P1-A: a position-changing
+                    // recovery ('completed' — the confirmed exchange
+                    // effect was applied; a booked fill moves the deal)
+                    // must not let the stale pre-recovery row authorize
+                    // the mint. Hold the gate until a post-recovery feed
+                    // frame lands (the fan-out tick bounds the block);
+                    // the retained key keeps the gate durable across
+                    // confirms. A no-position-change recovery keeps the
+                    // immediate mint (round-6 contract).
+                    if (
+                        manualOrderRecoveryPositionChanged(retainedOperationId) &&
+                        (options.feedLastMessageAt?.() ?? 0) <=
+                            manualOrderRecoveryMarkedAt(retainedOperationId)
+                    ) {
+                        options.message.error(
+                            'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
+                        )
+                        return false
+                    }
                     operationRegistry.release(operationKey)
                 }
                 if (!checkManualOrderFresh()) return false

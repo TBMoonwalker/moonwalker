@@ -51,19 +51,55 @@ export function useManualOrderNoticeRefreshToken() {
 // separate instances.
 const recoveredOperationIds = new Set<string>()
 
+// Scoped-verification P1-A: a position-changing recovery ('completed' —
+// the confirmed exchange effect was applied; a booked fill moves the deal)
+// must not let the stale pre-recovery row authorize a fresh-id mint. The
+// mark records the flag + the wall-clock time; the dialog gates the mint
+// until a post-recovery feed frame lands (lastMessageAt past the mark).
+interface ManualOrderRecoveryMark {
+    positionMayHaveChanged: boolean
+    markedAt: number
+}
+const recoveryMarks = new Map<string, ManualOrderRecoveryMark>()
+
 /**
  * Mark one operation id recovered after a terminal repair/dismiss result:
  * the id is never reused for a fresh submission, and its awaiting receipt
  * is dismissed so the receipt surface stops showing a resolved operation.
+ * A position-changing recovery records the flag + mark time for the
+ * dialog's post-recovery-snapshot gate.
  */
-export function markManualOrderOperationRecovered(operationId: string): void {
+export function markManualOrderOperationRecovered(
+    operationId: string,
+    options?: { positionMayHaveChanged?: boolean },
+): void {
     recoveredOperationIds.add(operationId)
+    recoveryMarks.set(operationId, {
+        positionMayHaveChanged: options?.positionMayHaveChanged === true,
+        markedAt: Date.now(),
+    })
     manualOrderReceiptStore().dismiss(operationId)
 }
 
 /** Whether one operation id was terminally recovered this session. */
 export function isManualOrderOperationRecovered(operationId: string): boolean {
     return recoveredOperationIds.has(operationId)
+}
+
+/**
+ * Whether the recovery that resolved one operation id could have changed
+ * the deal's position (a 'completed' repair applied the confirmed exchange
+ * effect). The dialog's fresh-id mint gates on this flag.
+ */
+export function manualOrderRecoveryPositionChanged(
+    operationId: string,
+): boolean {
+    return recoveryMarks.get(operationId)?.positionMayHaveChanged === true
+}
+
+/** The wall-clock time one operation id was marked recovered (0 when absent). */
+export function manualOrderRecoveryMarkedAt(operationId: string): number {
+    return recoveryMarks.get(operationId)?.markedAt ?? 0
 }
 
 // Re-review round-9 P1: the watcher's quarantine (or a retire/fill

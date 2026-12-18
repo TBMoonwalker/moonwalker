@@ -122,8 +122,14 @@ export function usePlacementRecovery() {
         // stops calling for action, and mark the operation recovered so
         // its retained id is never reused for a fresh submission (the
         // card's local result display stays undisturbed).
+        // Scoped-verification P1-A: a 'completed' repair applied the
+        // confirmed exchange effect — a booked fill moves the deal — so
+        // the mark records the position-changing flag for the dialog's
+        // post-recovery-snapshot gate.
         signalManualOrderNoticeRefresh()
-        markManualOrderOperationRecovered(result.operation_id)
+        markManualOrderOperationRecovered(result.operation_id, {
+          positionMayHaveChanged: result.status === 'completed',
+        })
       }
       return result
     } catch (cause) {
@@ -158,9 +164,13 @@ export function usePlacementRecovery() {
         // Re-review round-5 P2 / round-6 P1: the dismissal retires the
         // placement. Signal the notice feed and mark the operation
         // recovered so its retained id is never reused (the card's local
-        // result display stays undisturbed).
+        // result display stays undisturbed). A dismissal records no
+        // exchange effect, so the position-changing flag stays false —
+        // the dialog's immediate mint is unchanged.
         signalManualOrderNoticeRefresh()
-        markManualOrderOperationRecovered(result.operation_id)
+        markManualOrderOperationRecovered(result.operation_id, {
+          positionMayHaveChanged: result.status === 'completed',
+        })
       }
       closeDismiss()
       return result
