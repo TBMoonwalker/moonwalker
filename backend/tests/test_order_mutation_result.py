@@ -678,7 +678,7 @@ async def test_typed_order_result_reports_applied_dispatch(
     config = {"dry_run": True}
     trade = _trade()
     lifecycle = DcaOrderLifecycle()
-    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment]
+    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     lifecycle.routing.placement_intents = _IntentReader(None)  # type: ignore[assignment]
     dispatched: list[dict[str, Any]] = []
 
@@ -709,7 +709,7 @@ async def test_manual_sell_actions_get_distinct_default_operation_ids(
     config = {"dry_run": True}
     trade = _trade()
     lifecycle = DcaOrderLifecycle()
-    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment]
+    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     lifecycle.routing.placement_intents = _IntentReader(None)  # type: ignore[assignment]
     dispatched: list[dict[str, Any]] = []
 
@@ -833,7 +833,7 @@ async def test_settlement_marker_tracks_journal_resolution(
     trade = _trade()
     snapshot = LifecycleSnapshotIdentity.from_trade(trade, config)
     lifecycle = DcaOrderLifecycle()
-    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment]
+    lifecycle.routing.trades = _TradeReader(trade)  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
     lifecycle.routing.placement_intents = _IntentReader(  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
         _intent(state),
     )
