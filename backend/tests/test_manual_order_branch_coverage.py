@@ -349,7 +349,7 @@ def _lifecycle_with_client(
 ) -> DcaOrderLifecycle:
     """Build a lifecycle whose exchange transport is the recording client."""
     lifecycle = DcaOrderLifecycle()
-    lifecycle.exchange.exchange = client  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
+    lifecycle.exchange.exchange = client  # diff-guard-ok: test monkeypatch attribute assignment; suppression intentional  # type: ignore[assignment]
     monkeypatch.setattr(lifecycle.exchange, "_ensure_exchange", AsyncMock())
     monkeypatch.setattr(lifecycle.exchange, "_ensure_markets_loaded", AsyncMock())
     return lifecycle
@@ -992,13 +992,13 @@ async def test_booking_aborts_when_the_placement_journal_cannot_be_read(
     def journal_unavailable(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("placement journal unavailable")
 
-    model.PlacementIntent.filter = journal_unavailable  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
+    model.PlacementIntent.filter = journal_unavailable  # diff-guard-ok: test monkeypatch attribute assignment; suppression intentional  # type: ignore[assignment]
     try:
         consumed = await env.lifecycle.reconcile_manual_limit_order(
             {"symbol": SYMBOL}, config
         )
     finally:
-        model.PlacementIntent.filter = original_filter  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
+        model.PlacementIntent.filter = original_filter  # diff-guard-ok: test monkeypatch attribute assignment; suppression intentional  # type: ignore[assignment]
 
     assert consumed is False
     slot = await _manual_limit_slot()

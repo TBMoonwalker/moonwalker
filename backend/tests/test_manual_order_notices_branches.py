@@ -446,12 +446,12 @@ async def test_the_notice_feed_reports_a_distinguishable_read_failure(
     def journal_unavailable(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("placement journal unavailable")
 
-    model.PlacementIntent.filter = journal_unavailable  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
+    model.PlacementIntent.filter = journal_unavailable  # diff-guard-ok: test monkeypatch attribute assignment; suppression intentional  # type: ignore[assignment]
     try:
         with pytest.raises(ManualOrderNoticeReadError):
             await list_manual_order_notices(SYMBOL)
     finally:
-        model.PlacementIntent.filter = original_filter  # type: ignore[assignment] diff-guard-ok: test monkeypatch attribute assignment; suppression intentional
+        model.PlacementIntent.filter = original_filter  # diff-guard-ok: test monkeypatch attribute assignment; suppression intentional  # type: ignore[assignment]
 
 
 @pytest.mark.asyncio
