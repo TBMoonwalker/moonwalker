@@ -599,7 +599,11 @@ autopilot timeout) cancelled the armed manual limit — `engine_sell_context`
 then names the `TP`, `SL`, or `autopilot` sell context — or `failure` for a
 fail-closed manual-limit placement or cancel, whose `condition` and
 `unblock_label` name the problem and the action that clears it. These records
-are not surfaced by the placement-recovery listing.
+are not surfaced by the placement-recovery listing. A journal read failure is
+a distinguishable HTTP 503 (`{"error": ...}`) — never 200 with an empty list,
+which the dashboard would cache as a successful read and could hide an active
+quarantine banner; the dashboard retains its last successful notices and
+retries.
 
 Record-buy payload (`POST /orders/buy/manual`, the dashboard's "Record buy"
 action; ledger only, no exchange order):

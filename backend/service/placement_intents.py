@@ -1268,8 +1268,13 @@ async def list_manual_order_notices(symbol: str) -> list[dict[str, Any]]:
         The notice records (newest first), each carrying the frozen
         ManualOrderNotice shape (id, symbol, kind, engine_sell_context,
         condition, unblock_label, exchange_order_id, created_at). Empty
-        when the symbol has no surfaced manual-order journal state or the
-        journal cannot be read (the banner feed degrades gracefully).
+        when the symbol has no surfaced manual-order journal state.
+
+    Raises:
+        ManualOrderNoticeReadError: the placement journal could not be
+            read (scoped re-verification #5 P2: a read failure must be
+            distinguishable from 'no notices' — a silent empty list would
+            let the client cache an erroneous empty as a successful read).
     """
     normalized = str(symbol or "").strip()
     if not normalized:
@@ -1278,13 +1283,13 @@ async def list_manual_order_notices(symbol: str) -> list[dict[str, Any]]:
         rows = await model.PlacementIntent.filter(symbol=normalized).order_by(
             "created_at", "id"
         )
-    except (BaseORMException, RuntimeError, ConfigurationError):
+    except (BaseORMException, RuntimeError, ConfigurationError) as exc:
         logging.error(
             "Manual order notice feed for %s could not read the placement journal.",
             normalized,
             exc_info=True,
         )
-        return []
+        raise ManualOrderNoticeReadError(normalized) from exc
     notices: list[dict[str, Any]] = []
     for row in rows:
         notice = _manual_order_notice_from_row(row)

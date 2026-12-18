@@ -408,7 +408,19 @@ async def list_manual_order_notices(symbol: FromPath[str]) -> dict[str, Any]:
     # symbols pass through untouched.
     if symbol.startswith("/"):
         symbol = symbol[1:]
-    notices = await placement_intents.list_manual_order_notices(symbol)
+    try:
+        notices = await placement_intents.list_manual_order_notices(symbol)
+    except placement_intents.ManualOrderNoticeReadError:
+        # Scoped re-verification #5 P2 (T47): a journal read failure is a
+        # distinguishable HTTP failure — never 200 + empty (the client
+        # would cache the erroneous empty as a successful read). The
+        # client retains its last successful banner and retries.
+        return json_response(
+            {
+                "error": "Manual order notice feed temporarily unavailable.",
+            },
+            503,
+        )
     return {"notices": notices}
 
 
