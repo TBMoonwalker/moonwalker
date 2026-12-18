@@ -530,6 +530,7 @@ function getAiTrustColumns(): DataTableColumns<AiTrustPrediction> {
        title: 'Reasons',
        key: 'reason_codes',
        width: 220,
+       className: 'reason-codes-cell',
         render(row) {
          return row.reason_codes.length ? row.reason_codes.join(', ') : row.provider_status
         },
@@ -1206,6 +1207,13 @@ function getAiTrustColumns(): DataTableColumns<AiTrustPrediction> {
 :deep(.ai-trust-card .n-data-table-td) {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* Reason codes are snake_case tokens; break at commas first and only split a
+   token when it cannot fit a line by itself (overflow-wrap: anywhere broke
+   mid-token and left dangling fragments). */
+:deep(.n-data-table-td.reason-codes-cell) {
+  overflow-wrap: break-word;
 }
 
 .duration-panel {
