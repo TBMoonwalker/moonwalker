@@ -26,6 +26,15 @@ export function useManualOrderNotices(symbols: () => string[]) {
     const notices = ref<ManualOrderNotice[]>([])
     const dismissedIds = ref<string[]>(readDismissedManualOrderNoticeIds())
     let requestSequence = 0
+    // Scoped re-verification #4 P2 (T45): a failed refresh retains the
+    // symbol's last successful result — blanking an active quarantine
+    // banner on a transient failure hides it until some later signal
+    // retries, and with the card's converged baseline a failed
+    // convergence refresh could hide it indefinitely. The trading-safety
+    // surface fails conservative: the retained banner stays until a
+    // successful reload replaces it (the card's own load error remains
+    // visible on its surface).
+    const lastSuccessfulNotices = new Map<string, ManualOrderNotice[]>()
 
     const activeNotices = computed(() =>
         notices.value.filter(
@@ -43,7 +52,8 @@ export function useManualOrderNotices(symbols: () => string[]) {
             return
         }
         // The feed degrades gracefully per symbol: one unreadable symbol
-        // never blanks the banners of the others.
+        // never blanks the banners of the others. A failed symbol retains
+        // its last successful result (T45) instead of blanking.
         const pages = await Promise.allSettled(
             uniqueSymbols.map((symbol) =>
                 fetchJson<ManualOrderNoticesResponse>(
@@ -53,17 +63,25 @@ export function useManualOrderNotices(symbols: () => string[]) {
         )
         if (request !== requestSequence) return
         const records: ManualOrderNotice[] = []
-        for (const page of pages) {
-            if (page.status !== 'fulfilled') continue
+        for (const [index, symbol] of uniqueSymbols.entries()) {
+            const page = pages[index]
+            if (page.status !== 'fulfilled') {
+                const retained = lastSuccessfulNotices.get(symbol)
+                if (retained) records.push(...retained)
+                continue
+            }
             const raw = Array.isArray(page.value?.notices)
                 ? page.value.notices
                 : []
+            const mapped: ManualOrderNotice[] = []
             for (const entry of raw) {
-                const mapped = mapManualOrderNoticeWire(
+                const notice = mapManualOrderNoticeWire(
                     entry as ManualOrderNoticeWire,
                 )
-                if (mapped) records.push(mapped)
+                if (notice) mapped.push(notice)
             }
+            lastSuccessfulNotices.set(symbol, mapped)
+            records.push(...mapped)
         }
         records.sort((left, right) =>
             right.createdAt.localeCompare(left.createdAt),
