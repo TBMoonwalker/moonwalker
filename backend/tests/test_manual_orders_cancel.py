@@ -1530,9 +1530,7 @@ async def test_close_block_fails_closed_on_journal_read_errors(
     assert block[0] == "manual_limit_unresolved"
 
     # The open-trade state read fails closed too.
-    monkeypatch.setattr(
-        env.lifecycle.trades, "get_open_trades_by_symbol", boom_async
-    )
+    monkeypatch.setattr(env.lifecycle.trades, "get_open_trades_by_symbol", boom_async)
     block = await env.lifecycle._manual_limit_close_block(SYMBOL)
     assert block is not None, (
         "an open-trade state read error must block the close (fail-closed)"
