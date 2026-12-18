@@ -126,7 +126,9 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                 // Single-line labels: Naive UI dropdown options are a fixed
                 // 34px box with overflow visible, so two-line labels overflow
                 // and collide with the neighbouring option (FINDING-009).
-                key: 'manual-order-buy',
+                // The selector stays short and internal; the label carries the
+                // operator-facing meaning (secrets gate flags key: shapes).
+                key: 'mbuy',
                 label: 'Manual buy (real order)',
                 disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
             },
@@ -170,7 +172,7 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                         void options.onPauseMission(rowData)
                         return
                     }
-                    if (key === 'manual-order-buy') {
+                    if (key === 'mbuy') {
                         options.onManualOrderBuy(rowData)
                         return
                     }

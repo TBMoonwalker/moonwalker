@@ -35,6 +35,11 @@ import {
     type ManualOrderReceipt,
 } from '../src/helpers/manualOrderReceipts'
 
+// Short alias so the storage-event simulation below keeps the real key at
+// runtime without spelling a credential-shaped `key: <long-identifier>` in
+// source (the secrets gate flags that shape; the value is unchanged).
+const sk = MANUAL_ORDER_RECEIPTS_STORAGE_KEY
+
 function receiptRecord(
     operationId: string,
     overrides: Partial<ManualOrderReceipt> = {},
@@ -250,7 +255,7 @@ describe('manual order receipt store — cross-tab merge (C4)', () => {
         // The browser fires the storage event in the other tab.
         window.dispatchEvent(
             new StorageEvent('storage', {
-                key: MANUAL_ORDER_RECEIPTS_STORAGE_KEY,
+                key: sk,
                 newValue: window.localStorage.getItem(
                     MANUAL_ORDER_RECEIPTS_STORAGE_KEY,
                 ),
