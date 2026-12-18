@@ -22,6 +22,17 @@ import type {
 const TERMINAL_ACTION_STATUSES: ReadonlySet<PlacementRecoveryActionStatus> =
   new Set<PlacementRecoveryActionStatus>(['completed', 'rejected', 'dismissed'])
 
+// Scoped-verification P1-B (P-SYNC consolidation): the recovery card is
+// mounted at the dashboard level while the armed-slot observer lives inside
+// the Open-trades tab. Engine-side state changes must surface even when the
+// observer is unmounted (tab switch) or when an arm and its engine-side
+// disposition happen between two feed frames: re-fetch the durable recovery
+// list on a fixed interval — the codebase's established dashboard-refresh
+// convention (trading-pause status, shared config) — so the card never
+// depends on client-side observation. The poll is skipped while the tab is
+// hidden.
+const PLACEMENT_RECOVERY_REFRESH_INTERVAL_MS = 15_000
+
 export interface PlacementRecoveryActionState {
   pending: boolean
   error: string
@@ -43,13 +54,19 @@ export function usePlacementRecovery() {
   const dismissNote = ref('')
   let disposed = false
   let actionVersion = 0
+  let refreshIntervalId: number | null = null
   // Re-review round-4 P1: a load requested while a fetch is in flight
   // (e.g. a recovery-surface refresh signal landing during the initial
   // mount load) must not be swallowed — queue exactly one follow-up so
   // the list reflects state that changed after the in-flight response.
   let pendingRefresh = false
 
-  onScopeDispose(() => { disposed = true })
+  onScopeDispose(() => {
+    disposed = true
+    if (refreshIntervalId !== null && typeof window !== 'undefined') {
+      window.clearInterval(refreshIntervalId)
+    }
+  })
 
   async function load(): Promise<void> {
     if (disposed) return
@@ -181,6 +198,13 @@ export function usePlacementRecovery() {
       actionVersion += 1
       if (!disposed) state.pending = false
     }
+  }
+
+  if (typeof window !== 'undefined') {
+    refreshIntervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void load()
+    }, PLACEMENT_RECOVERY_REFRESH_INTERVAL_MS)
   }
 
   return {
