@@ -150,22 +150,28 @@ async def buy_order(
             {"result": "", "error": f"Unsupported manual order type: {requested_type}"},
             400,
         )
-    if order_type == manual_orders.MANUAL_ORDER_TYPE_LIMIT:
-        price_raw = await _requested_manual_limit_price(request)
-        mutation = await order_lifecycle.receive_manual_limit_buy_result(
-            symbol,
-            ordersize,
-            config_service.snapshot(),
-            price_raw=price_raw,
-            operation_id=operation_id,
-        )
-    else:
-        mutation = await order_lifecycle.receive_buy_signal_result(
-            symbol,
-            ordersize,
-            config_service.snapshot(),
-            operation_id=operation_id,
-        )
+    try:
+        if order_type == manual_orders.MANUAL_ORDER_TYPE_LIMIT:
+            price_raw = await _requested_manual_limit_price(request)
+            mutation = await order_lifecycle.receive_manual_limit_buy_result(
+                symbol,
+                ordersize,
+                config_service.snapshot(),
+                price_raw=price_raw,
+                operation_id=operation_id,
+            )
+        else:
+            mutation = await order_lifecycle.receive_buy_signal_result(
+                symbol,
+                ordersize,
+                config_service.snapshot(),
+                operation_id=operation_id,
+            )
+    except ValueError as exc:
+        # Documented input contract: numeric coercion failures (e.g. a
+        # non-numeric order size reaching float(ordersize)) are 400s, not
+        # unhandled 500s.
+        return json_response({"result": "", "error": str(exc)}, 400)
     return {
         "result": "new_so" if mutation.applied else "",
         "mutation": mutation.to_dict(),
@@ -262,7 +268,7 @@ async def add_manual_buy(request: Request[Any, Any, Any]) -> Any:
             date_input=payload.get("date"),
             price_raw=payload.get("price"),
             amount_raw=payload.get("amount"),
-            config=config,
+            config=config.snapshot(),
         )
     except ValueError as exc:
         return json_response({"result": "", "error": str(exc)}, 400)
