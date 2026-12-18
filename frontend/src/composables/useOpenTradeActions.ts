@@ -552,6 +552,10 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
         const capturedFingerprint = manualOrderFingerprint(data)
         const environmentFingerprintAtOpen =
             manualOrderEnvironmentFingerprint(configSnapshot.snapshot.value)
+        // Scoped re-verification #4 P1 (T44): a dismissal while the
+        // snapshot proof is in flight invalidates the pending
+        // confirmation (the post-await guard aborts without submitting).
+        let confirmationInvalidated = false
         const [symbol, currency] = splitTradeSymbol(data.symbol.toLowerCase())
         const quote = currency.toUpperCase()
 
@@ -963,6 +967,18 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
             // the amount-bearing confirm relies on.
             positiveText: (() => manualOrderConfirmLabel()) as unknown as string,
             negativeText: 'Cancel',
+            // Scoped re-verification #4 P1 (T44): the dialog's dismissal
+            // paths invalidate the pending confirmation — the post-await
+            // guard aborts a handler whose dialog is gone. The dialog API
+            // exposes exactly these two dismissal hooks (Cancel button,
+            // close button); this dialog version has no ESC/mask
+            // dismissal (no such props in its type).
+            onNegativeClick: () => {
+                confirmationInvalidated = true
+            },
+            onClose: () => {
+                confirmationInvalidated = true
+            },
             onPositiveClick: async () => {
                 // Mid-flight: no parallel second request for the same intent.
                 if (inFlight.value) return false
@@ -1030,6 +1046,17 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                             options.message.error(
                                 'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
                             )
+                            return false
+                        }
+                        // Scoped re-verification #4 P1 (T44): the
+                        // operator dismissed the dialog while the proof
+                        // was in flight — the confirmation is
+                        // invalidated; abort without submitting (silent:
+                        // the dismissal was deliberate and the dialog is
+                        // gone). The retained key stays retained for the
+                        // next attempt, and the lock releases.
+                        if (confirmationInvalidated) {
+                            inFlight.value = false
                             return false
                         }
                         // Scoped re-verification #4 P0 (T43): the venue
