@@ -435,6 +435,8 @@ const admissionToneClass = computed(() =>
 .status-autopilot p { margin: 5px 0 0; color: var(--mw-color-text-muted); font-size: 12px; line-height: 1.3; }
 .status-autopilot a { display: inline-block; margin-top: 5px; color: var(--mw-color-primary); font-size: 12px; font-weight: 600; text-decoration: none; }
 .status-autopilot a:focus-visible { outline: 2px solid var(--mw-color-primary); outline-offset: 3px; }
+.overview-action:hover { background: var(--mw-color-primary-strong); }
+.status-heading a:hover, .status-autopilot a:hover { color: var(--mw-color-primary-strong); text-decoration: underline; }
 
 .trades-metrics {
   width: 100%;

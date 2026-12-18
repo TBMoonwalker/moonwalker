@@ -227,7 +227,9 @@ function navigate(key: string | number): void {
   padding: 0 9px;
   color: var(--mw-color-text-primary);
   text-decoration: none;
+  transition: opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
+.brand-link:hover { opacity: 0.85; }
 .brand-logo { width: 48px; height: 46px; object-fit: contain; }
 .brand-title {
   font-family: var(--mw-font-display);
