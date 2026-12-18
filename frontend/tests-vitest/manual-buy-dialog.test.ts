@@ -2162,4 +2162,52 @@ describe('a position-changing recovery gates the fresh-id mint', () => {
             'the reopened dialog submits under a fresh id',
         ).not.toBe(retainedId)
     })
+
+    // Scoped re-verification #2 P0: the confirm handler's re-entry guard
+    // precedes the snapshot proof's await — a second confirm fired before
+    // the proof resolves must be rejected by the in-flight lock, not race
+    // the first handler's freshly minted id into a second submission.
+    it('rejects a second confirm that races the snapshot proof', async () => {
+        const row = capturedRow()
+        await stageIndeterminateFirstAttempt(row)
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        markManualOrderOperationRecovered(retainedId, {
+            positionMayHaveChanged: true,
+        })
+
+        // The proof passes (the snapshot proves the position unchanged);
+        // POSTs resolve as applied.
+        fetchJsonMock.mockImplementation(
+            async (
+                _url: unknown,
+                init?: { method?: string },
+            ) => (init?.method === 'POST' ? mutation('applied') : [rawDealRow()]),
+        )
+
+        // Two confirms fire before either snapshot read resolves.
+        const first = latestDialog().onPositiveClick as () => Promise<unknown>
+        const second = latestDialog().onPositiveClick as () => Promise<unknown>
+        await Promise.all([first(), second()])
+        await flushPromises()
+
+        expect(
+            posts(),
+            'one dialog confirmation must produce at most one submission',
+        ).toHaveLength(2)
+        expect(
+            fetchJsonMock.mock.calls.filter(
+                ([, init]) => init?.method !== 'POST',
+            ).length,
+            'the losing confirm must not even start a second snapshot read',
+        ).toBe(1)
+        const ids = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(
+            ids[1],
+            'the mint proceeds under a single fresh id',
+        ).not.toBe(retainedId)
+    })
 })
