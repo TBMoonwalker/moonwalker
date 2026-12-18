@@ -123,31 +123,18 @@ export function useOpenTradeColumns(options: UseOpenTradeColumnsOptions) {
                 ) || options.dcaDataFresh?.value === false,
             },
              {
+                // Single-line labels: Naive UI dropdown options are a fixed
+                // 34px box with overflow visible, so two-line labels overflow
+                // and collide with the neighbouring option (FINDING-009).
                 key: 'manual-order-buy',
-                label: () =>
-                    h('div', [
-                        h('span', {}, 'Manual buy'),
-                        h(
-                            'div',
-                            { style: 'font-size:12px; color:var(--mw-color-text-muted);' },
-                            'places a real order',
-                        ),
-                    ]),
+                label: 'Manual buy (real order)',
                 disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
-              },
+            },
              {
                 key: 'manual-buy',
-                label: () =>
-                    h('div', [
-                        h('span', {}, 'Record buy'),
-                        h(
-                            'div',
-                            { style: 'font-size:12px; color:var(--mw-color-text-muted);' },
-                            'ledger only, no order',
-                        ),
-                    ]),
+                label: 'Record buy (ledger only)',
                 disabled: isBuyBlocked(rowData) || options.dcaDataFresh?.value === false,
-              },
+            },
               {
                 key: 'deny',
                 label: 'Deny from new entries',
