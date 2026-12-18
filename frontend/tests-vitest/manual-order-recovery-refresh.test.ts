@@ -19,6 +19,7 @@ import {
     manualOrderRecoveryPositionChanged,
     signalManualOrderNoticeRefresh,
     signalManualOrderRecoveryRefresh,
+    useManualOrderNoticeRefreshToken,
     useManualOrderRecoveryRefreshToken,
 } from '../src/helpers/manualOrderRecoverySignal'
 
@@ -596,5 +597,106 @@ describe('durable recovery-state refresh (scoped-verification P1-B)', () => {
             recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
             'a visible tab resumes polling',
         ).toBe(2)
+    })
+})
+
+// Scoped re-verification P2 (T39): the durable poll that keeps the card
+// current must not leave the journal-derived failure banner stale — when
+// the poll observes the recovery-list change (an intent resolved
+// server-side, e.g. by another dashboard's repair), the notice feed must
+// refresh so the banner retires with the card. An unchanged list across
+// a poll signals nothing.
+describe('durable poll syncs the notice feed on observed change', () => {
+    beforeEach(() => {
+        vi.useFakeTimers()
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+    })
+
+    function t39Notice(): Record<string, unknown> {
+        return {
+            id: 't39-quarantine-notice',
+            symbol: 'BTC/USDC',
+            kind: 'engine_cancel',
+            engine_sell_context: 'SL',
+            condition: null,
+            unblock_label: null,
+            exchange_order_id: null,
+            created_at: '2026-12-18T12:00:00Z',
+        }
+    }
+
+    it('signals the notice feed when the poll observes the intent resolved, with both surfaces mounted', async () => {
+        const operationId = 'manual_limit_buy-t39-release'
+        // The notice feed shows the journal-derived failure notice on its
+        // mount fetch; the signal-driven refresh comes back empty (the
+        // journal retired the notice server-side).
+        api.fetchJson
+            .mockResolvedValueOnce({ notices: [t39Notice()] })
+            .mockResolvedValue({ notices: [] })
+        // The card's first load observes the quarantined intent; the
+        // poll's second fetch observes its resolution — the engine pushed
+        // nothing to this client.
+        recoveryApi.fetchPlacementRecoveryIntents
+            .mockResolvedValueOnce({
+                intents: [t16Intent(operationId)],
+                recovery_mode: null,
+            })
+            .mockResolvedValue({ intents: [], recovery_mode: null })
+
+        const notices = mount(ManualOrderNotices, {
+            props: { symbols: ['BTC/USDC'] },
+        })
+        mount(PlacementRecoveryCard)
+        await flushPromises()
+        expect(
+            notices.find('.manual-order-notices').exists(),
+            'the failure banner must be active while the notice stands',
+        ).toBe(true)
+
+        const token = useManualOrderNoticeRefreshToken()
+        const tokenBefore = token.value
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+
+        expect(
+            token.value,
+            'the observed list change must signal the notice feed',
+        ).toBe(tokenBefore + 1)
+        expect(
+            api.fetchJson.mock.calls.length,
+            'the notice feed refreshed exactly once on the signal',
+        ).toBe(2)
+        expect(
+            notices.find('.manual-order-notices').exists(),
+            'the banner must retire with the card',
+        ).toBe(false)
+    })
+
+    it('signals nothing when the poll observes an unchanged intent list', async () => {
+        const operationId = 'manual_limit_buy-t39-quiet'
+        recoveryApi.fetchPlacementRecoveryIntents.mockResolvedValue({
+            intents: [t16Intent(operationId)],
+            recovery_mode: null,
+        })
+        mount(PlacementRecoveryCard)
+        await flushPromises()
+        const token = useManualOrderNoticeRefreshToken()
+        const tokenBefore = token.value
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+            'the poll re-fetched the durable list',
+        ).toBe(2)
+        expect(
+            token.value,
+            'an unchanged list must not consume the signal budget',
+        ).toBe(tokenBefore)
     })
 })
