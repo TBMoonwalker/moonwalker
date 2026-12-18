@@ -422,7 +422,7 @@ const admissionToneClass = computed(() =>
 .status-state { display: flex; align-items: center; gap: 12px; }
 .status-heading { justify-content: space-between; margin-bottom: 8px; }
 .status-heading h2 { margin: 0; color: var(--mw-color-text-primary); font-size: 14px; font-weight: 600; }
-.status-heading a { color: var(--mw-color-primary); font-size: 11px; font-weight: 600; text-decoration: none; }
+.status-heading a { color: var(--mw-color-primary); font-size: 12px; font-weight: 600; text-decoration: none; }
 .status-state { align-items: flex-start; flex-wrap: wrap; }
 .admission-copy { flex: 1 1 220px; color: var(--mw-color-text-muted); font-size: 12px; line-height: 1.45; }
 .status-autopilot { min-width: 0; padding-left: 18px; border-left: 1px solid var(--mw-color-border); }
@@ -432,8 +432,8 @@ const admissionToneClass = computed(() =>
 .status-autopilot-value.orange { color: var(--mw-color-warning); }
 .status-autopilot-value.red { color: var(--mw-color-error); }
 .status-autopilot-value.muted { color: var(--mw-color-text-muted); }
-.status-autopilot p { margin: 5px 0 0; color: var(--mw-color-text-muted); font-size: 11px; line-height: 1.3; }
-.status-autopilot a { display: inline-block; margin-top: 5px; color: var(--mw-color-primary); font-size: 11px; font-weight: 600; text-decoration: none; }
+.status-autopilot p { margin: 5px 0 0; color: var(--mw-color-text-muted); font-size: 12px; line-height: 1.3; }
+.status-autopilot a { display: inline-block; margin-top: 5px; color: var(--mw-color-primary); font-size: 12px; font-weight: 600; text-decoration: none; }
 .status-autopilot a:focus-visible { outline: 2px solid var(--mw-color-primary); outline-offset: 3px; }
 
 .trades-metrics {
@@ -475,7 +475,7 @@ const admissionToneClass = computed(() =>
   border-radius: 4px;
   background: transparent;
   color: var(--mw-color-text-muted);
-  font: 600 11px var(--mw-font-body);
+  font: 600 12px var(--mw-font-body);
   cursor: pointer;
 }
 
@@ -498,7 +498,7 @@ const admissionToneClass = computed(() =>
 .overview-panel-heading p {
   margin: 5px 0 0;
   color: var(--mw-color-text-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .overview-trades {
@@ -543,7 +543,7 @@ const admissionToneClass = computed(() =>
 .trade-table-panel :deep(.n-data-table-th) {
   border-bottom-color: var(--mw-color-border);
   font-family: var(--mw-font-body);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .overview-section-heading {
