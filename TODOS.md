@@ -245,6 +245,34 @@ covers the rendered surface. Add a unit test only if the wiring grows logic.
 
 **Priority:** P3
 
+### Scope the close-while-armed guard to manual-limit markings
+
+**Status:** Disclosed from the 2026-12-18 ship targeted review (final head;
+informational, confidence 7).
+
+**What:** `_manual_limit_close_block` (backend/service/dca/order_lifecycle.py)
+matches any potentially-live or quarantined buy/buy/limit placement row —
+accumulation limit entries and price-capped automated safety buys share that
+shape, so while such a row is non-terminal an operator stop/close is refused
+with the misleading "manual limit order" message. Fail-closed (no money
+loss), but over-blocking with a wrong-subject message. Sibling guards are
+marking-scoped (placement_intents.prepare uses
+manual_limit_guard_evidence(candidate).marked; the notice feed excludes
+accumulation). Scope the query to manually marked rows or label the rejection
+from the row's actual marking.
+
+### Fail closed when a manual-limit fill evidence lacks cost and price
+
+**Status:** Disclosed from the 2026-12-18 ship targeted review (final head;
+informational, confidence 4).
+
+**What:** `_book_manual_limit_fill` falls back to the full recorded requested
+quote as the booked cost when the evidence carries neither cost nor
+average/price (corner case — filled orders essentially always carry
+price/cost). For a proven fill (filled > 0) without evidence figures, fail
+closed (keep armed / quarantine with a reason code) instead of booking the
+full requested quote, or clamp the fallback to evidence-only arithmetic.
+
 ## Completed
 
 ### Resolve orjson 3.13.0 advisories blocking the CI dependency audit
