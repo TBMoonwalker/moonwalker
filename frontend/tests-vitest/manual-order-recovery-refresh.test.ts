@@ -429,4 +429,172 @@ describe('recovery-refresh call-site enumeration', () => {
             'helpers/manualOrderRecoverySignal.ts': 1,
         })
     })
+
+    it('enumerates the durable recovery-state consumer', () => {
+        // Scoped-verification P1-B (P-SYNC consolidation): the durable-
+        // state consumer is the surfacing consumer that covers the
+        // unmounted-observer (tab switch) and between-frames cases —
+        // every engine-side change flows through the durable recovery
+        // list, so the consumer that re-reads that list joins the
+        // enumerated set. A file qualifies when it reads the durable
+        // recovery list AND wires a repeating reload.
+        const root = resolve(import.meta.dirname, '../src')
+        const consumers: string[] = []
+        const walk = (dir: string) => {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const full = resolve(dir, entry.name)
+                if (entry.isDirectory()) {
+                    walk(full)
+                    continue
+                }
+                if (!/\.(ts|vue)$/.test(entry.name)) continue
+                const source = readFileSync(full, 'utf8')
+                if (
+                    source.includes('fetchPlacementRecoveryIntents') &&
+                    source.includes('setInterval')
+                ) {
+                    consumers.push(relative(root, full))
+                }
+            }
+        }
+        walk(root)
+        expect(consumers).toEqual(['composables/usePlacementRecovery.ts'])
+    })
+})
+
+// Scoped-verification P1-B (P-SYNC consolidation): the recovery card is
+// mounted at the dashboard level while the armed-slot observer lives inside
+// the Open-trades tab. Engine-side state changes must surface regardless of
+// client-side observation: the card's composable re-fetches the durable
+// recovery list on a fixed interval (the codebase's established dashboard
+// refresh convention). The card-only mount IS the unmounted-table case —
+// no observer exists — and no signal or feed frame is involved.
+describe('durable recovery-state refresh (scoped-verification P1-B)', () => {
+    beforeEach(() => {
+        vi.useFakeTimers()
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+    })
+
+    it('surfaces an engine quarantine within the interval with the open-trades table unmounted', async () => {
+        const operationId = 'manual_limit_buy-t35-poll'
+        recoveryApi.fetchPlacementRecoveryIntents
+            .mockResolvedValueOnce({ intents: [], recovery_mode: null })
+            .mockResolvedValue({
+                intents: [t16Intent(operationId)],
+                recovery_mode: null,
+            })
+        // Mounting the card alone is the unmounted-table case: the
+        // observer never existed, so the card's own polling is the only
+        // surfacing path.
+        const wrapper = mount(PlacementRecoveryCard)
+        await flushPromises()
+        expect(wrapper.text()).not.toContain('manual_limit_arming_unconfirmed')
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+            'the card polls the durable recovery list on its own interval',
+        ).toBe(2)
+        expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    })
+
+    it('surfaces a quarantine that landed between feed frames without any signal', async () => {
+        // The observer cannot see an arm and its engine-side disposition
+        // that happen between two feed frames; the durable-state consumer
+        // covers exactly that gap. No signal is fired and no frame
+        // arrives — only the interval.
+        const operationId = 'manual_limit_buy-t35-between-frames'
+        recoveryApi.fetchPlacementRecoveryIntents
+            .mockResolvedValueOnce({ intents: [], recovery_mode: null })
+            .mockResolvedValue({
+                intents: [t16Intent(operationId)],
+                recovery_mode: null,
+            })
+        const wrapper = mount(PlacementRecoveryCard)
+        await flushPromises()
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+
+        expect(wrapper.text()).toContain('manual_limit_arming_unconfirmed')
+    })
+
+    it('queues exactly one follow-up fetch when the interval lands during an in-flight load', async () => {
+        // Round-5 P1 contract, extended to the poller: ticks during an
+        // in-flight load must not stack requests.
+        let resolveInitial!: (value: {
+            intents: unknown[]
+            recovery_mode: null
+        }) => void
+        recoveryApi.fetchPlacementRecoveryIntents
+            .mockImplementationOnce(
+                () =>
+                    new Promise((resolve) => {
+                        resolveInitial = resolve
+                    }),
+            )
+            .mockResolvedValue({ intents: [], recovery_mode: null })
+        mount(PlacementRecoveryCard)
+        await flushPromises()
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+        ).toBe(1)
+
+        // Two interval ticks while the initial load is still in flight.
+        await vi.advanceTimersByTimeAsync(15_000)
+        await vi.advanceTimersByTimeAsync(15_000)
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+            'ticks during an in-flight load must not stack requests',
+        ).toBe(1)
+
+        resolveInitial({ intents: [], recovery_mode: null })
+        await flushPromises()
+        await flushPromises()
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+            'the queued follow-up lands exactly once',
+        ).toBe(2)
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+        ).toBe(3)
+    })
+
+    it('skips the poll while the tab is hidden and resumes when it is visible again', async () => {
+        const hidden = vi
+            .spyOn(document, 'hidden', 'get')
+            .mockReturnValue(true)
+        recoveryApi.fetchPlacementRecoveryIntents.mockResolvedValue({
+            intents: [],
+            recovery_mode: null,
+        })
+        mount(PlacementRecoveryCard)
+        await flushPromises()
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+        ).toBe(1)
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+            'a hidden tab must not poll',
+        ).toBe(1)
+
+        hidden.mockReturnValue(false)
+        await vi.advanceTimersByTimeAsync(15_000)
+        await flushPromises()
+        expect(
+            recoveryApi.fetchPlacementRecoveryIntents.mock.calls.length,
+            'a visible tab resumes polling',
+        ).toBe(2)
+    })
 })
