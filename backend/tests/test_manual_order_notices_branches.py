@@ -41,8 +41,12 @@ from typing import Any
 import model
 import pytest
 import pytest_asyncio
+from controller import orders as orders_controller
+from httpx import ASGITransport, AsyncClient
+from litestar import Litestar
 from service.exchange_capabilities import exchange_execution_scope
 from service.placement_intents import (
+    ManualOrderNoticeReadError,
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,
@@ -421,10 +425,14 @@ async def test_the_notice_feed_rejects_an_empty_symbol_without_touching_the_jour
 
 
 @pytest.mark.asyncio
-async def test_the_notice_feed_degrades_when_the_journal_cannot_be_read(
+async def test_the_notice_feed_reports_a_distinguishable_read_failure(
     db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A journal read failure yields an empty feed, never a crash."""
+    """Scoped re-verification #5 P2 (T47): a journal read failure raises
+    the dedicated error — never a silent empty list. A 200 + empty would
+    let the client cache an erroneous empty result as a successful read
+    (and the banner feed's retention would stick to it while a quarantine
+    may still be active)."""
     await _create_journal_row(
         operation_id="op-feed-unreadable",
         state=PlacementIntentState.QUARANTINED.value,
@@ -440,11 +448,66 @@ async def test_the_notice_feed_degrades_when_the_journal_cannot_be_read(
 
     model.PlacementIntent.filter = journal_unavailable  # type: ignore[assignment]
     try:
-        notices = await list_manual_order_notices(SYMBOL)
+        with pytest.raises(ManualOrderNoticeReadError):
+            await list_manual_order_notices(SYMBOL)
     finally:
         model.PlacementIntent.filter = original_filter  # type: ignore[assignment]
 
-    assert notices == []
+
+@pytest.mark.asyncio
+async def test_the_notices_endpoint_maps_a_read_failure_to_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scoped re-verification #5 P2 (T47): the endpoint maps the dedicated
+    read failure to a distinguishable HTTP 503 — never 200 + empty (the
+    client would cache the erroneous empty as a successful read)."""
+
+    async def journal_unavailable(symbol: str) -> list[dict[str, Any]]:
+        raise ManualOrderNoticeReadError(symbol)
+
+    monkeypatch.setattr(
+        orders_controller.placement_intents,
+        "list_manual_order_notices",
+        journal_unavailable,
+    )
+    app = Litestar(
+        route_handlers=[orders_controller.list_manual_order_notices],
+        openapi_config=None,
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as http:
+        response = await http.get("/orders/manual-order-notices/BTC/USDC")
+
+    assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_the_notices_endpoint_keeps_the_genuine_empty_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A successful read with no surfaced state still returns 200 + the
+    empty list (the client caches it as a success, correctly)."""
+
+    async def no_notices(symbol: str) -> list[dict[str, Any]]:
+        return []
+
+    monkeypatch.setattr(
+        orders_controller.placement_intents,
+        "list_manual_order_notices",
+        no_notices,
+    )
+    app = Litestar(
+        route_handlers=[orders_controller.list_manual_order_notices],
+        openapi_config=None,
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as http:
+        response = await http.get("/orders/manual-order-notices/BTC/USDC")
+
+    assert response.status_code == 200
+    assert response.json() == {"notices": []}
 
 
 # ---------------------------------------------------------------------------

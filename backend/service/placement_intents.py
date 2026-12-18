@@ -1244,6 +1244,19 @@ def _manual_order_notice_from_row(row: Any) -> dict[str, Any] | None:
     return None
 
 
+class ManualOrderNoticeReadError(Exception):
+    """The placement journal could not be read for one symbol's notice feed.
+
+    Scoped re-verification #5 P2 (T47): a journal read failure must be
+    distinguishable from 'no notices' — a 200 + empty list would let the
+    client cache an erroneous empty result as a successful read (and the
+    banner feed's retention would stick to it while a quarantine may
+    still be active). The controller maps this error to a distinguishable
+    HTTP failure; the client retains its last successful banner and
+    retries.
+    """
+
+
 async def list_manual_order_notices(symbol: str) -> list[dict[str, Any]]:
     """Return the journal-derived ManualOrderNotice records for one symbol.
 
