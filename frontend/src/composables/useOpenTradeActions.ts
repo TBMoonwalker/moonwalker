@@ -29,10 +29,10 @@ import {
 } from '../helpers/manualOrderReceipts'
 import {
     isManualOrderOperationRecovered,
-    manualOrderRecoveryMarkedAt,
     manualOrderRecoveryPositionChanged,
     signalManualOrderRecoveryRefresh,
 } from '../helpers/manualOrderRecoverySignal'
+import { normalizeOpenTradeRow } from '../helpers/openTradeRows'
 import {
     createOrderOperationRegistry,
     orderMutationApplied,
@@ -50,10 +50,6 @@ interface UseOpenTradeActionsOptions {
     isFresh?: () => boolean
     generation?: () => number
     currentTrade?: (symbol: string) => OpenTradeRow | undefined
-    // Scoped-verification P1-A: the open-trades feed's last frame time —
-    // the post-recovery-snapshot gate compares it against the recovery
-    // mark time. Absent → 0 (fail closed: the gate blocks).
-    feedLastMessageAt?: () => number
 }
 
 // Manual buy (real-order) confirm dialog support ---------------------------
@@ -103,6 +99,38 @@ function manualOrderFingerprint(row: OpenTradeRow): string {
         row.exposure_state ?? null,
         row.automation_paused ?? false,
     ])
+}
+
+// Scoped re-verification P1 (T37): the flagged fresh-id mint's proof is
+// CONTENT — the authoritative snapshot route reads the no-cache open-
+// trades state, and the request is issued after the repair response, so
+// the served rows provably reflect committed state. A wall-clock feed-
+// frame receipt cannot prove that: a frame the server built before the
+// repair can be delivered after the repair response. The deal's row
+// projects through the same normalization the feed uses and fingerprints
+// against the dialog-open capture: identical -> the position is unchanged
+// and the mint is authorized; changed, missing, or unprovable (fetch
+// failure) -> false (fail closed — an unprovable position never
+// authorizes a new order).
+async function authoritativeSnapshotProvesPosition(
+    captured: OpenTradeRow,
+    capturedFingerprint: string,
+): Promise<boolean> {
+    try {
+        const rows = await fetchJson<Record<string, unknown>[]>(
+            '/trades/open/snapshot',
+        )
+        if (!Array.isArray(rows)) return false
+        const rawRow = rows.find((row) => row && row.id === captured.id)
+        if (!rawRow) return false
+        return (
+            manualOrderFingerprint(
+                normalizeOpenTradeRow(rawRow) as OpenTradeRow,
+            ) === capturedFingerprint
+        )
+    } catch {
+        return false
+    }
 }
 
 // Scoped-verification P2-C (P-SYNC consolidation): receipt settlement
@@ -956,24 +984,27 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                     retainedOperationId &&
                     isManualOrderOperationRecovered(retainedOperationId)
                 ) {
-                    // Scoped-verification P1-A: a position-changing
-                    // recovery ('completed' — the confirmed exchange
-                    // effect was applied; a booked fill moves the deal)
-                    // must not let the stale pre-recovery row authorize
-                    // the mint. Hold the gate until a post-recovery feed
-                    // frame lands (the fan-out tick bounds the block);
-                    // the retained key keeps the gate durable across
-                    // confirms. A no-position-change recovery keeps the
-                    // immediate mint (round-6 contract).
-                    if (
-                        manualOrderRecoveryPositionChanged(retainedOperationId) &&
-                        (options.feedLastMessageAt?.() ?? 0) <=
-                            manualOrderRecoveryMarkedAt(retainedOperationId)
-                    ) {
-                        options.message.error(
-                            'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
+                    // Scoped re-verification P1 (T37): the proof is
+                    // CONTENT — the authoritative snapshot (issued after
+                    // the repair response, so the read reflects committed
+                    // state) must show the deal's projection identical to
+                    // the dialog-open capture. Changed, missing, or
+                    // unprovable -> block with review guidance; the
+                    // retained key keeps the block durable across
+                    // confirms. The fan-out's wall-clock receipt time
+                    // cannot prove this: a frame built before the repair
+                    // can be delivered after the repair response.
+                    if (manualOrderRecoveryPositionChanged(retainedOperationId)) {
+                        const proven = await authoritativeSnapshotProvesPosition(
+                            data,
+                            capturedFingerprint,
                         )
-                        return false
+                        if (!proven) {
+                            options.message.error(
+                                'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
+                            )
+                            return false
+                        }
                     }
                     operationRegistry.release(operationKey)
                 }

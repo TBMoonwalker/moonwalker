@@ -88,13 +88,13 @@ async def test_snapshot_route_serves_the_authoritative_uncached_read(
         second = await http.get("/trades/open/snapshot")
 
     assert second.status_code == 200
-    assert (
-        second.json() == [{"id": 1, "symbol": "BTC/USDC", "amount": 2}]
-    ), "a cached read would serve the pre-repair row across the TTL window"
+    assert second.json() == [{"id": 1, "symbol": "BTC/USDC", "amount": 2}], (
+        "a cached read would serve the pre-repair row across the TTL window"
+    )
     assert len(service.calls) == 2, "every request must read the service directly"
-    assert all(
-        call["raise_on_error"] for call in service.calls
-    ), "the authoritative read must fail loudly instead of serving partial state"
+    assert all(call["raise_on_error"] for call in service.calls), (
+        "the authoritative read must fail loudly instead of serving partial state"
+    )
 
 
 @pytest.mark.asyncio

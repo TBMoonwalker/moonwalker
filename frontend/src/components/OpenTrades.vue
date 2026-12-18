@@ -224,10 +224,6 @@ const {
     message,
     isFresh: () => dcaDataFresh.value,
     generation: () => openTradeSocket.generation + statistics_store.generation,
-    // Scoped-verification P1-A: the post-recovery-snapshot gate reads
-    // the open-trades feed's last frame time (0 until the first frame —
-    // fail closed).
-    feedLastMessageAt: () => openTradeSocket.lastMessageAt ?? 0,
     currentTrade: (symbol) => open_trades.value.find(row => row.symbol === symbol),
     onAfterDeny: async () => {
         await configSnapshotStore.refresh()

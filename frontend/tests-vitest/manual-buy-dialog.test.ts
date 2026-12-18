@@ -44,6 +44,7 @@ import {
     markManualOrderOperationRecovered,
     useManualOrderRecoveryRefreshToken,
 } from '../src/helpers/manualOrderRecoverySignal'
+import { normalizeOpenTradeRow } from '../src/helpers/openTradeRows'
 import type { OpenTradeRow } from '../src/helpers/openTrades'
 import type { OrderMutationStatus } from '../src/helpers/orderMutations'
 
@@ -1903,10 +1904,11 @@ describe('a durable terminal rejection settles the receipt surface', () => {
 // unchanged -> the mint proceeds under a fresh id.
 describe('a position-changing recovery gates the fresh-id mint', () => {
     // The raw server row for the deal (the snapshot's shape): integers as
-    // the database serializes them. Normalizing it yields amount "1",
-    // cost "100", precision 0 — the captured row below carries exactly
-    // those projected values, so the two sides fingerprint identically
-    // (the production basis: server raw -> store projection -> capture).
+    // the database serializes them. The captured row carries the store
+    // projection of it — the runtime shape the feed produces (projected
+    // numeric strings) — so the gate's snapshot projection and the
+    // dialog-open capture fingerprint identically (the production basis:
+    // server raw -> store projection -> capture).
     function rawDealRow(): Record<string, unknown> {
         return {
             id: 1,
@@ -1919,14 +1921,10 @@ describe('a position-changing recovery gates the fresh-id mint', () => {
     }
 
     function capturedRow(): OpenTradeRow {
-        // The dialog's capture: the store projection of rawDealRow() —
-        // fingerprint fields match the projection exactly.
         return {
             ...trade(),
-            amount: '1',
-            cost: '100',
-            precision: 0,
-        }
+            ...normalizeOpenTradeRow(rawDealRow()),
+        } as OpenTradeRow
     }
 
     function changedRawDealRow(): Record<string, unknown> {
@@ -1937,10 +1935,8 @@ describe('a position-changing recovery gates the fresh-id mint', () => {
     function capturedChangedRow(): OpenTradeRow {
         return {
             ...trade(),
-            amount: '2',
-            cost: '200',
-            precision: 0,
-        }
+            ...normalizeOpenTradeRow(changedRawDealRow()),
+        } as OpenTradeRow
     }
 
     async function stageIndeterminateFirstAttempt(row: OpenTradeRow) {

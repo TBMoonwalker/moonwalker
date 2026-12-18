@@ -634,6 +634,7 @@ shape remains the same as the ordinary stream.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `GET` | `/trades/open/snapshot` | Return the authoritative no-cache open-trades snapshot (the post-recovery confirmation proof). |
 | `GET` | `/trades/closed/length` | Return the total number of closed trades. |
 | `GET` | `/trades/closed/{page}` | Return one closed-trades page. |
 | `GET` | `/trades/executions/{deal_id}` | Return chronological execution rows for one deal replay. |
