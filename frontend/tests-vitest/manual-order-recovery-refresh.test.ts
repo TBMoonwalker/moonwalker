@@ -763,4 +763,56 @@ describe('durable poll syncs the notice feed on observed change', () => {
         expect(token.value).toBe(tokenBefore)
         expect(api.fetchJson.mock.calls.length).toBe(2)
     })
+
+    // Scoped re-verification #4 P2 (T45): the notice feed's reload skips
+    // failed pages, so a failed convergence refresh blanks the symbol's
+    // banner — and with the card's baseline converged, later polls never
+    // signal again: an active quarantine can be hidden indefinitely. The
+    // feed retains the last successful per-symbol result on a failed
+    // refresh (a trading-safety surface fails conservative); the next
+    // signal retries and converges.
+    it('keeps the last successful banner when the convergence refresh fails', async () => {
+        recoveryApi.fetchPlacementRecoveryIntents.mockResolvedValue({
+            intents: [],
+            recovery_mode: null,
+        })
+        // The mount read shows the quarantine failure notice; the
+        // convergence refresh (the card's first-load signal) FAILS.
+        api.fetchJson
+            .mockResolvedValueOnce({
+                notices: [
+                    {
+                        id: 't45-quarantine-failure',
+                        symbol: 'BTC/USDC',
+                        kind: 'failure',
+                        engine_sell_context: null,
+                        condition: 'manual_limit_arming_unconfirmed',
+                        unblock_label: null,
+                        exchange_order_id: null,
+                        created_at: '2026-12-19T12:00:00Z',
+                    },
+                ],
+            })
+            .mockRejectedValueOnce(new Error('notices unavailable'))
+            .mockResolvedValue({ notices: [] })
+
+        const notices = mount(ManualOrderNotices, {
+            props: { symbols: ['BTC/USDC'] },
+        })
+        mount(PlacementRecoveryCard)
+        await flushPromises()
+
+        expect(
+            notices.find('.manual-order-notices').exists(),
+            'a failed refresh must retain the last successful banner (the quarantine stays visible)',
+        ).toBe(true)
+
+        // The next signal retries and converges to the server state.
+        signalManualOrderNoticeRefresh()
+        await flushPromises()
+        expect(
+            notices.find('.manual-order-notices').exists(),
+            'the retry converges to the server state (the resolved notice clears)',
+        ).toBe(false)
+    })
 })
