@@ -3235,17 +3235,25 @@ class DcaOrderLifecycle:
         recorded_ordersize = request.get("ordersize")
         if recorded_ordersize is None and intent is not None:
             recorded_ordersize = intent.requested_quote
-        ordersize = _evidence_number(recorded_ordersize)
-        if ordersize <= 0:
-            ordersize = _evidence_number(evidence.get("cost"))
-        try:
-            order_count = int(request.get("order_count"))
-        except (TypeError, ValueError):
-            order_count = int(trade_data.get("safetyorders_count") or 0) + 1
         filled_qty = _evidence_filled_quantity(evidence)
         fill_price = _evidence_number(evidence.get("average")) or _evidence_number(
             evidence.get("price")
         )
+        # The booked cost is what the fill actually cost: the exchange
+        # evidence's cost wins, else the evidence-only arithmetic
+        # filled x average (the receipt path's precedence), and only
+        # then the requested quote — partial fills must never book the
+        # full requested amount as spent.
+        evidence_cost = _evidence_number(evidence.get("cost"))
+        if evidence_cost <= 0:
+            evidence_cost = filled_qty * fill_price
+        ordersize = (
+            evidence_cost if evidence_cost > 0 else _evidence_number(recorded_ordersize)
+        )
+        try:
+            order_count = int(request.get("order_count"))
+        except (TypeError, ValueError):
+            order_count = int(trade_data.get("safetyorders_count") or 0) + 1
         timestamp_raw = evidence.get("timestamp")
         try:
             timestamp = str(int(timestamp_raw)) if timestamp_raw is not None else None
@@ -3611,6 +3619,89 @@ class DcaOrderLifecycle:
                     ),
                 )
             if is_exchange_order_inactive(exchange_status):
+                if _evidence_filled_quantity(exchange_status) > 0:
+                    # The cancel took effect on a partially filled order:
+                    # the fill is real money and must reach the ledger.
+                    # Book it through the exactly-once contract (it
+                    # advances the bound buy journal to FILLED ->
+                    # PERSISTED -> COMPLETED and releases the slot). If
+                    # booking fails closed, keep the slot armed so the
+                    # per-ticker reconcile retries instead of dropping
+                    # the fill.
+                    booked = await self._book_manual_limit_fill(
+                        symbol,
+                        order_id,
+                        exchange_status,
+                        config,
+                    )
+                    if booked:
+                        await self.placement_intents.transition(
+                            placement.operation_id,
+                            PlacementIntentState.ACCEPTED,
+                            exchange_order_id=order_id,
+                            result=dict(exchange_status),
+                        )
+                        await self.placement_intents.transition(
+                            placement.operation_id,
+                            PlacementIntentState.PERSISTED,
+                        )
+                        await self.placement_intents.transition(
+                            placement.operation_id,
+                            PlacementIntentState.COMPLETED,
+                        )
+                        logging.info(
+                            "Canceled partially filled manual limit order %s "
+                            "for %s (by=%s); the partial fill was booked.",
+                            order_id,
+                            symbol,
+                            canceled_by,
+                        )
+                        if canceled_by == "engine":
+                            await self._announce_engine_manual_limit_cancel(
+                                symbol,
+                                order_id,
+                                exchange_status,
+                                config,
+                            )
+                        return self._manual_limit_cancel_result(
+                            symbol=symbol,
+                            request_operation_id=request_operation_id,
+                            order_id=order_id,
+                            status=OrderMutationStatus.APPLIED,
+                            reason_code="manual_limit_canceled",
+                            user_message=(
+                                "The armed manual limit order was canceled "
+                                "and confirmed; the partial fill was booked "
+                                "into the deal."
+                            ),
+                        )
+                    await self.placement_intents.transition(
+                        placement.operation_id,
+                        PlacementIntentState.INDETERMINATE,
+                        exchange_order_id=order_id,
+                        reason_code="cancel_fill_booking_pending",
+                        result=dict(exchange_status),
+                    )
+                    logging.warning(
+                        "Cancel of partially filled manual limit order %s "
+                        "for %s took effect but the fill booking failed "
+                        "closed; the armed slot is kept for the per-ticker "
+                        "reconcile.",
+                        order_id,
+                        symbol,
+                    )
+                    return self._manual_limit_cancel_result(
+                        symbol=symbol,
+                        request_operation_id=request_operation_id,
+                        order_id=order_id,
+                        status=OrderMutationStatus.INDETERMINATE,
+                        reason_code="cancel_fill_booking_pending",
+                        user_message=(
+                            "The manual limit cancel took effect; the "
+                            "partial fill is pending reconciliation. The "
+                            "armed order is kept until the fill is booked."
+                        ),
+                    )
                 await self.placement_intents.transition(
                     placement.operation_id,
                     PlacementIntentState.ACCEPTED,
@@ -3938,7 +4029,15 @@ class DcaOrderLifecycle:
         try:
             open_trade_rows = await self.trades.get_open_trades_by_symbol(symbol)
         except (BaseORMException, RuntimeError, ConfigurationError):
-            return None
+            logging.error(
+                "Close-while-armed guard for %s could not read the open-trade state.",
+                symbol,
+                exc_info=True,
+            )
+            return (
+                "manual_limit_unresolved",
+                "Close blocked: the open-trade state is unavailable; retry.",
+            )
         armed_order_id = str(
             (open_trade_rows[0] if open_trade_rows else {}).get("manual_limit_order_id")
             or ""
@@ -3966,7 +4065,15 @@ class DcaOrderLifecycle:
                 .first()
             )
         except (BaseORMException, RuntimeError, ConfigurationError):
-            return None
+            logging.error(
+                "Close-while-armed guard for %s could not read the placement journal.",
+                symbol,
+                exc_info=True,
+            )
+            return (
+                "manual_limit_unresolved",
+                "Close blocked: the placement journal is unavailable; retry.",
+            )
         if blocking is None:
             return None
         if str(blocking.state) in {

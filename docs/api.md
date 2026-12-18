@@ -489,6 +489,7 @@ The manual-order paths emit these typed rejection reason codes:
 | `config_state_unavailable` | The live config or denylist state could not be read; admission fails closed with zero exchange effects. |
 | `invalid_symbol` | The request symbol could not be normalized (manual limit validation). |
 | `invalid_order_size` | The order size is not a valid positive number (manual limit validation; the market path answers an invalid size with HTTP 400 instead). |
+| `cancel_fill_booking_pending` | A partially filled manual limit cancel was confirmed on the exchange, but the fill booking failed closed locally; the armed slot is kept until the per-ticker reconcile books the fill. |
 
 While a manual limit is armed, operator sell and stop are refused before any
 exchange effect with reason `manual_limit_armed` ("Close blocked: cancel the

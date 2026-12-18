@@ -92,6 +92,7 @@ from service.placement_intents import (
 )
 from service.trading_controls import TradingControlsService
 from tortoise import Tortoise
+from tortoise.exceptions import BaseORMException
 
 SYMBOL = "BTC/USDC"
 LIMIT_PRICE_FLOAT = 95.0
@@ -811,6 +812,67 @@ async def test_operator_cancel_of_an_armed_manual_limit_is_confirmed_cleared_and
 
 
 @pytest.mark.asyncio
+async def test_operator_cancel_of_a_partially_filled_manual_limit_books_the_fill(
+    env: _ManualCancelEnv,
+) -> None:
+    """A cancel on a partially filled order books the fill, never drops it."""
+    order_id = "exchange-manual-cancel-partial"
+    armed_operation_id = f"op-armed-{order_id}"
+    await _stage_armed_manual_limit(env, order_id=order_id)
+    # The cancel takes effect on a partially filled order: the verification
+    # fetch sees canceled evidence carrying a real partial fill.
+    env.client.cancel_effects[order_id] = {
+        **_resting_evidence(order_id),
+        "status": "canceled",
+        "filled": 0.4,
+        "remaining": 0.6,
+        "average": LIMIT_PRICE_FLOAT,
+        "price": LIMIT_PRICE_FLOAT,
+        "cost": 0.4 * LIMIT_PRICE_FLOAT,
+        "fees": 0.001,
+        "amount_fee": 0.0,
+        "precision": 8,
+    }
+
+    result = await _cancel_entry(env, "op-cancel-partial-fill")
+
+    assert result.status is OrderMutationStatus.APPLIED, (
+        "a confirmed cancel of a partially filled order must report applied, "
+        f"got {result!r}"
+    )
+
+    # The partial fill reached the deal ledger exactly once, at the
+    # evidence cost — the bought tokens and spent quote are on the books.
+    rows = await model.Trades.filter(orderid=order_id)
+    assert len(rows) == 1, (
+        "the partial fill of a canceled manual limit must be booked into the "
+        f"deal ledger, got {len(rows)} rows"
+    )
+    row = rows[0]
+    assert float(row.amount) == pytest.approx(0.4)
+    assert float(row.ordersize) == pytest.approx(0.4 * LIMIT_PRICE_FLOAT), (
+        "the booked cost is what the fill actually cost (evidence), never "
+        "the requested quote"
+    )
+    executions = await model.TradeExecutions.filter(deal_id=env.deal_id)
+    assert len(executions) == 1
+    assert executions[0].role == "manual_order"
+    assert executions[0].order_type == "limit"
+
+    # The slot is cleared and the reserved quote capital is released.
+    slot = await _manual_limit_slot()
+    assert slot.manual_limit_order_id is None
+    armed_intent = await model.PlacementIntent.get(operation_id=armed_operation_id)
+    assert is_terminal_placement_state(str(armed_intent.state)), (
+        "the bound buy placement must reach a terminal state once the fill is booked"
+    )
+    pending_after = await load_pending_capital()
+    assert float(pending_after.get(armed_operation_id, 0)) == 0.0, (
+        "a booked partial fill must release the reserved quote capital"
+    )
+
+
+@pytest.mark.asyncio
 async def test_operator_cancel_with_an_unconfirmable_outcome_stays_fail_closed_and_keeps_the_slot(
     env: _ManualCancelEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1437,3 +1499,42 @@ async def test_mission_pause_with_an_armed_manual_limit_succeeds_and_monitoring_
     )
     assert rows[0].safetyorder is True
     assert float(rows[0].so_percentage) == pytest.approx(EXPECTED_SO_PERCENTAGE)
+
+
+@pytest.mark.asyncio
+async def test_close_block_fails_closed_on_journal_read_errors(
+    env: _ManualCancelEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The close-while-armed guard fails closed on unreadable journal state.
+
+    The guard's contract is fail-closed: an unreadable open-trade state or
+    placement journal must block the close, never read as "no live manual
+    limit" — a transient DB error must not orphan a resting order.
+    """
+
+    def boom_sync(*args: Any, **kwargs: Any) -> Any:
+        raise BaseORMException("database is locked")
+
+    async def boom_async(*args: Any, **kwargs: Any) -> Any:
+        raise BaseORMException("database is locked")
+
+    # The placement-journal read (the live guard read) fails closed.
+    # filter() is synchronous (it returns a queryset; .first() is awaited),
+    # so the stub raises at call time.
+    monkeypatch.setattr(model.PlacementIntent, "filter", boom_sync)
+    block = await env.lifecycle._manual_limit_close_block(SYMBOL)
+    assert block is not None, (
+        "a placement-journal read error must block the close (fail-closed), "
+        "not read as 'no live manual limit'"
+    )
+    assert block[0] == "manual_limit_unresolved"
+
+    # The open-trade state read fails closed too.
+    monkeypatch.setattr(
+        env.lifecycle.trades, "get_open_trades_by_symbol", boom_async
+    )
+    block = await env.lifecycle._manual_limit_close_block(SYMBOL)
+    assert block is not None, (
+        "an open-trade state read error must block the close (fail-closed)"
+    )
+    assert block[0] == "manual_limit_unresolved"

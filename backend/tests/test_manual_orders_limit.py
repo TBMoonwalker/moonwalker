@@ -898,6 +898,60 @@ async def test_reconcile_keeps_a_partially_filled_manual_limit_armed_with_its_re
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("evidence_overrides", "expected_cost"),
+    [
+        # The evidence cost wins when present and usable.
+        ({"cost": 38.0, "average": LIMIT_PRICE_FLOAT}, 38.0),
+        # Without a usable evidence cost, the evidence-only arithmetic
+        # filled x average wins; the requested quote is never booked.
+        ({"cost": 0.0, "average": 90.0}, 36.0),
+    ],
+)
+async def test_reconcile_books_a_terminal_partial_fill_at_evidence_cost(
+    env: _ManualLimitEnv,
+    monkeypatch: pytest.MonkeyPatch,
+    evidence_overrides: dict[str, Any],
+    expected_cost: float,
+) -> None:
+    """A canceled order's partial fill books at the evidence cost.
+
+    The staged request carries a 25.0 quote; neither parametrization may
+    book it as spent — partial fills must never overstate the deal's cost.
+    """
+    order_id = "exchange-manual-c3-partial-cancel"
+    await _stage_armed_manual_limit(env, order_id=order_id)
+    env.client.order_statuses[order_id] = {
+        **_resting_evidence(order_id),
+        "status": "canceled",
+        "filled": 0.4,
+        "remaining": 0.6,
+        "price": LIMIT_PRICE_FLOAT,
+        "fees": 0.001,
+        "amount_fee": 0.0,
+        "precision": 8,
+        **evidence_overrides,
+    }
+
+    await _drive_ticker(env, monkeypatch)
+
+    rows = await model.Trades.filter(orderid=order_id)
+    assert len(rows) == 1, (
+        "a canceled order with a partial fill must book the fill through "
+        f"reconcile, got {len(rows)} rows"
+    )
+    row = rows[0]
+    assert float(row.amount) == pytest.approx(0.4)
+    assert float(row.ordersize) == pytest.approx(expected_cost), (
+        "the booked cost is the evidence cost (or filled x average), never "
+        "the requested quote"
+    )
+    assert float(row.ordersize) != pytest.approx(25.0), (
+        "the staged requested quote must never be booked as spent"
+    )
+
+
+@pytest.mark.asyncio
 async def test_reconcile_quarantines_terminal_evidence_without_fill_proof(
     env: _ManualLimitEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
