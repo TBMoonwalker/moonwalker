@@ -1824,3 +1824,137 @@ describe('a durable terminal rejection settles the receipt surface', () => {
         ).toBe(before)
     })
 })
+
+// Re-review scoped-verification P1-A contract: a position-changing
+// recovery (a 'completed' repair — the exchange effect was applied, a
+// booked fill changes the deal) must not let the stale pre-recovery row
+// authorize a fresh-id mint. The gate holds until a post-recovery feed
+// frame lands (the 5s fan-out tick bounds the block); the retained key
+// keeps the gate durable across confirms. A no-position-change recovery
+// ('rejected'/'dismissed') keeps the immediate mint (round-6 contract).
+describe('a position-changing recovery gates the fresh-id mint', () => {
+    it('blocks the fresh-id mint when a position-changing recovery resolved the id', async () => {
+        const row = trade()
+        currentRow = row
+        // No feed frame has landed since the recovery mark: the store
+        // row is the pre-repair snapshot.
+        const feed = { lastMessageAt: 0 }
+        const { actions } = setupActions({
+            feedLastMessageAt: () => feed.lastMessageAt,
+        })
+        fetchJsonMock.mockResolvedValueOnce(mutation('indeterminate'))
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(retainedId).toBeTruthy()
+
+        // The repair confirmed a booked fill: the order is resolved, but
+        // the updated row has NOT landed yet.
+        markManualOrderOperationRecovered(retainedId, {
+            positionMayHaveChanged: true,
+        })
+
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(
+            posts(),
+            'the stale pre-recovery row must not authorize the new order',
+        ).toHaveLength(1)
+        expect(message.error).toHaveBeenCalledWith(
+            'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
+        )
+    })
+
+    it('keeps the block durable until a post-recovery feed frame lands', async () => {
+        const row = trade()
+        currentRow = row
+        const feed = { lastMessageAt: 0 }
+        const { actions } = setupActions({
+            feedLastMessageAt: () => feed.lastMessageAt,
+        })
+        fetchJsonMock.mockResolvedValueOnce(mutation('indeterminate'))
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        markManualOrderOperationRecovered(retainedId, {
+            positionMayHaveChanged: true,
+        })
+
+        // Confirm #1 blocks while the row is still pre-recovery...
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        expect(posts()).toHaveLength(1)
+
+        // ...and the retained key keeps the gate armed, so confirm #2
+        // blocks too (the block is not a one-confirm delay).
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        expect(
+            posts(),
+            'the durable block must survive a second confirm',
+        ).toHaveLength(1)
+
+        // The fan-out frame lands (lastMessageAt advances past the mark):
+        // the gate passes and the mint proceeds under a fresh id.
+        feed.lastMessageAt = Date.now() + 1000
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        expect(posts()).toHaveLength(2)
+        const ids = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(ids[1], 'the recovered id must never be reused').not.toBe(ids[0])
+    })
+
+    it('completes the review path when the operator reopens against the updated row', async () => {
+        const row = trade()
+        currentRow = row
+        const feed = { lastMessageAt: 0 }
+        const { actions } = setupActions({
+            feedLastMessageAt: () => feed.lastMessageAt,
+        })
+        fetchJsonMock.mockResolvedValueOnce(mutation('indeterminate'))
+
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        markManualOrderOperationRecovered(retainedId, {
+            positionMayHaveChanged: true,
+        })
+        fetchJsonMock.mockResolvedValueOnce(mutation('applied'))
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        expect(posts()).toHaveLength(1)
+
+        // The frame lands with the updated position; the operator
+        // reopens the dialog against the current row and reviews.
+        feed.lastMessageAt = Date.now() + 1000
+        const updatedRow = trade({ amount: 2, cost: 200 })
+        currentRow = updatedRow
+        actions.handleManualOrderBuy(updatedRow)
+        expect(dialogs.length).toBe(2)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+
+        expect(posts()).toHaveLength(2)
+        const ids = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        expect(
+            ids[1],
+            'the reopened dialog submits under a fresh id',
+        ).not.toBe(retainedId)
+    })
+})

@@ -16,6 +16,7 @@ import { manualOrderReceiptStore } from '../src/helpers/manualOrderReceipts'
 import {
     createArmedSlotObserver,
     isManualOrderOperationRecovered,
+    manualOrderRecoveryPositionChanged,
     signalManualOrderNoticeRefresh,
     signalManualOrderRecoveryRefresh,
     useManualOrderRecoveryRefreshToken,
@@ -216,6 +217,10 @@ describe('manual-order recovery refresh signal', () => {
         expect(
             isManualOrderOperationRecovered(operationId),
             'a terminal repair must mark the operation id recovered',
+        ).toBe(true)
+        expect(
+            manualOrderRecoveryPositionChanged(operationId),
+            "a 'completed' repair records the position-changing flag (the confirmed exchange effect may have moved the deal)",
         ).toBe(true)
         expect(
             store.isDismissed(operationId),
