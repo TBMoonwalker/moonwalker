@@ -2,6 +2,45 @@
 
 All notable changes to Moonwalker are documented in this file.
 
+## [Unreleased] - 2026-12-18
+
+### Added
+
+- **Place manual limit buys on open deals and watch them fill.** The open-trades
+  More menu offers Manual buy (real order) with market or limit pricing, a
+  confirmation dialog that shows spendable capital and the venue, an evidence
+  receipt with executed cost, and an armed-limit monitor with "Cancel remainder"
+  while the order rests. Fills book as safety orders, and the engine cancels an
+  armed limit before it sells, always announcing the cancel.
+- **Add an off-exchange purchase to an open deal.** Record buy (ledger only)
+  books a manual ledger entry with the same receipt and history treatment as
+  real fills, without placing an order.
+- **Recovery notices for interrupted order work.** A notices banner and the
+  placement-recovery surface show quarantined or unresolved order work so a
+  restart never hides a live order.
+
+### Changed
+
+- **The trading stack no longer ships a JSON parser with unpatched advisories.**
+  The exchange library upgrade drops its hard orjson dependency, clearing the
+  dependency-audit gate.
+- **Operator surfaces follow the design system on small screens.** The open-
+  trades More menu uses single-line labels so nothing overlaps, mobile touch
+  targets meet the 44px minimum, and status links give hover feedback.
+
+### Fixed
+
+- **Manual buys fail closed and answer clearly.** Record buy and market buy
+  return typed rejections for invalid sizes or unreadable venue/denylist state
+  instead of silent server errors, and record-buy hands its payload snapshot to
+  the lifecycle correctly.
+- **Order lifecycle correctness hardening.** Cancelled-limit repairs book
+  partial fills, live-limit monitoring continues through mission pauses, repair
+  and reconciliation paths stay reachable, and routine price updates no longer
+  invalidate an open buy confirmation.
+- **Statistics reasons stay readable.** The reasons column wraps at commas
+  instead of breaking words mid-token, and small captions meet the 12px floor.
+
 ## [6.5.3.0] - 2026-12-10
 
 ### Fixed

@@ -208,21 +208,56 @@ failing route leaves a log trace.
 
 **Priority:** P2
 
-### Resolve orjson 3.13.0 advisories blocking the CI dependency audit
+### Manual buy increment for accumulation mode (deferred from plan)
 
-**Status:** Deferred from QA 2026-12-18. `ci.sh`'s `pip_audit --strict` fails on
-orjson==3.13.0 (PYSEC-2026-4403..4406), present in the lock on main and this
-branch. The 2026-12-12 ship-audit's "time-boxed orjson exemptions" are not wired
-into ci.sh. Per AGENTS.md a dependency update needs a dedicated PR plus the
-vulnerability/provenance research; not addressed in the QA run.
+**Status:** Deferred from plan: docs/designs/manual-order-both-modes.md. The
+plan defers the accumulation increment to a later increment; the DCA side
+shipped on feat/manual-orders. The plan claimed this entry tracked the
+increment; it was added 2026-12-18 during the ship run to restore that claim.
 
-**What:** Research the four orjson advisories and maintainer statements, verify
-a patched release's provenance, then bump orjson in a dedicated dependency PR
-(or restore a reviewed, time-boxed exemption in the audit gate).
+**What:** AccumulationAction.MANUAL_BUY lifecycle command (lifecycle-owned
+PlacementIntent, tagged manual, excluded from strategy observations /
+performance / spacing), tagged accounting, analytics separation, accumulation
+panel UI, and the attribution proof.
 
 **Priority:** P2
 
+### Test place_spot_limit_buy exchange-rejection -> typed-rejection branches
+
+**Status:** Recorded from the 2026-12-18 ship coverage audit (weak gap).
+
+**What:** backend/service/dca/exchange.py place_spot_limit_buy maps ccxt
+InvalidOrder / BaseError to typed rejections; no branch-level test exists (a
+regression would turn an exchange-side rejection into a 500). Convergent
+no-arm / no-double-order safety is protected by tested lifecycle guards; add a
+focused test when the file is next touched.
+
+**Priority:** P3
+
+### Test the TradesView openTradeSymbols notice-scope wiring
+
+**Status:** Recorded from the 2026-12-18 ship coverage audit (weak gap).
+
+**What:** The one-line derived wiring in frontend/src/views/TradesView.vue
+(openTradeSymbols scopes ManualOrderNotices to open-trade symbols) has no
+direct unit test; the component surface is tested and the opt-in Playwright E2E
+covers the rendered surface. Add a unit test only if the wiring grows logic.
+
+**Priority:** P3
+
 ## Completed
+
+### Resolve orjson 3.13.0 advisories blocking the CI dependency audit
+
+**Completed:** 2026-12-18 (PR #224 merged to main; ship policy bump=never, no
+version write).
+
+**Resolution:** No fixed upstream orjson release exists (PYSEC-2026-4403..4406
+unfixed as of 3.13.0, the newest release). ccxt 4.5.98 moves orjson to an
+optional extra, so the regenerated locks drop orjson and the dependency-audit
+gate goes green; ccxt falls back to stdlib json (verified in the 4.5.98 wheel
+source). Research record, artifact hashes and transitive-pin notes live in the
+PR #224 body.
 
 ### Design-review 2026-12-18 follow-ups: mobile table, touch targets, reasons wrap
 
