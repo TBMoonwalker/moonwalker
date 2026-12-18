@@ -816,3 +816,93 @@ describe('durable poll syncs the notice feed on observed change', () => {
         ).toBe(false)
     })
 })
+
+// Scoped re-verification #5 P2 (T48): a failed notice read must not wait
+// for the next signal to be retried — with the card's converged signature
+// (T42), an observed resolution followed by a failed refresh would
+// persist the desync indefinitely. The feed retries failed reads on a
+// bounded delayed schedule, independent of card-list changes.
+describe('the notice feed retries failed reads on its own schedule', () => {
+    beforeEach(() => {
+        vi.useFakeTimers()
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        vi.restoreAllMocks()
+    })
+
+    function t48Notice(): Record<string, unknown> {
+        return {
+            id: 't48-quarantine-failure',
+            symbol: 'BTC/USDC',
+            kind: 'failure',
+            engine_sell_context: null,
+            condition: 'manual_limit_arming_unconfirmed',
+            unblock_label: null,
+            exchange_order_id: null,
+            created_at: '2026-12-19T12:00:00Z',
+        }
+    }
+
+    it('converges a failed read on its own retry schedule (no manual signal)', async () => {
+        recoveryApi.fetchPlacementRecoveryIntents.mockResolvedValue({
+            intents: [],
+            recovery_mode: null,
+        })
+        // The mount read shows the failure notice; the card's first-load
+        // convergence refresh FAILS (the banner is retained, T45); the
+        // feed's OWN retry then succeeds (the resolution landed).
+        api.fetchJson
+            .mockResolvedValueOnce({ notices: [t48Notice()] })
+            .mockRejectedValueOnce(new Error('notices unavailable'))
+            .mockResolvedValue({ notices: [] })
+        const notices = mount(ManualOrderNotices, {
+            props: { symbols: ['BTC/USDC'] },
+        })
+        mount(PlacementRecoveryCard)
+        await flushPromises()
+        expect(
+            notices.find('.manual-order-notices').exists(),
+            'the failed refresh retains the banner (T45)',
+        ).toBe(true)
+
+        // No manual signal: the feed's own retry schedule converges.
+        await vi.advanceTimersByTimeAsync(5_000)
+        await flushPromises()
+        expect(
+            notices.find('.manual-order-notices').exists(),
+            'the independent retry converges the banner to the server state',
+        ).toBe(false)
+    })
+
+    it('bounds the retry chain while reads keep failing', async () => {
+        api.fetchJson.mockRejectedValue(new Error('notices unavailable'))
+        mount(ManualOrderNotices, { props: { symbols: ['BTC/USDC'] } })
+        await flushPromises()
+        expect(api.fetchJson.mock.calls.length).toBe(1)
+
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+            await vi.advanceTimersByTimeAsync(5_000)
+            await flushPromises()
+        }
+        expect(
+            api.fetchJson.mock.calls.length,
+            'the retry chain is bounded (mount read + 3 retries, then it stops)',
+        ).toBe(4)
+    })
+
+    it('clears the pending retry on unmount', async () => {
+        api.fetchJson.mockRejectedValue(new Error('notices unavailable'))
+        const wrapper = mount(ManualOrderNotices, {
+            props: { symbols: ['BTC/USDC'] },
+        })
+        await flushPromises()
+        wrapper.unmount()
+        await vi.advanceTimersByTimeAsync(5_000)
+        await flushPromises()
+        expect(
+            api.fetchJson.mock.calls.length,
+            'the unmounted feed schedules no retry (no leak)',
+        ).toBe(1)
+    })
+})
