@@ -55,6 +55,13 @@ export function usePlacementRecovery() {
   let disposed = false
   let actionVersion = 0
   let refreshIntervalId: number | null = null
+  // Scoped re-verification P2 (T39): the poll that keeps the card current
+  // must not leave the journal-derived failure banner stale — when the
+  // applied intent list changes (an intent resolved server-side, e.g. by
+  // another dashboard's repair), the notice feed is signaled so the banner
+  // retires with the card. The first application only establishes the
+  // baseline (the notice feed fetches its own list on mount).
+  let lastAppliedIntentSignature: string | null = null
   // Re-review round-4 P1: a load requested while a fetch is in flight
   // (e.g. a recovery-surface refresh signal landing during the initial
   // mount load) must not be swallowed — queue exactly one follow-up so
@@ -87,6 +94,23 @@ export function usePlacementRecovery() {
           const state = actions.get(intent.operation_id)
           if (state && !state.pending && state.last?.status !== 'unchanged') state.last = null
         }
+        // Scoped re-verification P2 (T39): an observed change in the
+        // durable list signals the notice feed — the banner is
+        // journal-derived and only refreshes on signals, so without this
+        // a poll-observed resolution would leave the card empty while the
+        // banner still called for action. An unchanged list signals
+        // nothing (the signal budget stays proportional to observed
+        // change).
+        const signature = page.intents
+          .map((intent) => `${intent.operation_id}:${intent.state}`)
+          .join('|')
+        if (
+          lastAppliedIntentSignature !== null &&
+          signature !== lastAppliedIntentSignature
+        ) {
+          signalManualOrderNoticeRefresh()
+        }
+        lastAppliedIntentSignature = signature
       } else if (!disposed) {
         // Re-review round-5 P1: this response was fetched before an
         // operator action completed. Applying it could overwrite the
