@@ -416,9 +416,12 @@ describe('placement recovery card', () => {
     api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'completed', state: 'completed', message: 'Resolved.' })
     const token = useManualOrderNoticeRefreshToken()
-    const before = token.value
     const wrapper = render()
     await settle()
+    // T42: the card's first successful load converges the crossed reads
+    // (it signals the notice feed); the action's delta is measured from
+    // this baseline.
+    const before = token.value
     await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
     await settle()
     expect(wrapper.text()).toContain('Resolved.')
@@ -474,9 +477,12 @@ describe('placement recovery card', () => {
     api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.repairPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'unchanged', state: 'quarantined', message: 'The exchange lookup is inconclusive.' })
     const token = useManualOrderNoticeRefreshToken()
-    const before = token.value
     const wrapper = render()
     await settle()
+    // T42: the card's first successful load converges the crossed reads
+    // (it signals the notice feed); the action's delta is measured from
+    // this baseline.
+    const before = token.value
     await wrapper.findAll('button').find(button => button.text() === 'Repair')!.trigger('click')
     await settle()
     expect(wrapper.text()).toContain('Still quarantined')
@@ -490,9 +496,12 @@ describe('placement recovery card', () => {
     api.fetchPlacementRecoveryIntents.mockResolvedValue({ recovery_mode: 'placement', intents: [intent()] })
     api.dismissPlacementIntent.mockResolvedValue({ operation_id: 'limit_sell-abc123', status: 'dismissed', state: 'rejected', message: 'The operator dismissal was recorded.' })
     const token = useManualOrderNoticeRefreshToken()
-    const before = token.value
     const wrapper = render()
     await settle()
+    // T42: the card's first successful load converges the crossed reads
+    // (it signals the notice feed); the action's delta is measured from
+    // this baseline.
+    const before = token.value
     await wrapper.findAll('button').find(button => button.text() === 'Dismiss…')!.trigger('click')
     await settle()
     await wrapper.find('input.dismiss-input').setValue('Verified manually on the exchange; no open order.')

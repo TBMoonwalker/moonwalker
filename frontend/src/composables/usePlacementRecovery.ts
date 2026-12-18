@@ -94,19 +94,25 @@ export function usePlacementRecovery() {
           const state = actions.get(intent.operation_id)
           if (state && !state.pending && state.last?.status !== 'unchanged') state.last = null
         }
-        // Scoped re-verification P2 (T39): an observed change in the
+        // Scoped re-verification P2 (T39 + T42): an applied change in the
         // durable list signals the notice feed — the banner is
         // journal-derived and only refreshes on signals, so without this
         // a poll-observed resolution would leave the card empty while the
-        // banner still called for action. An unchanged list signals
-        // nothing (the signal budget stays proportional to observed
-        // change).
+        // banner still called for action. The FIRST successful load also
+        // signals (T42): if the notice feed read the quarantine before a
+        // resolution and the card's first read saw the resolved state,
+        // the card would baseline the empty list without a signal and
+        // later polls see the same empty list — the banner would persist
+        // calling for a repair of an already-resolved order. The feed's
+        // requestSequence guard discards the stale crossed read. Later
+        // loads signal only on change (the signal budget stays
+        // proportional to observed change and the first-read convergence).
         const signature = page.intents
           .map((intent) => `${intent.operation_id}:${intent.state}`)
           .join('|')
         if (
-          lastAppliedIntentSignature !== null &&
-          signature !== lastAppliedIntentSignature
+            lastAppliedIntentSignature === null ||
+            signature !== lastAppliedIntentSignature
         ) {
           signalManualOrderNoticeRefresh()
         }
