@@ -801,6 +801,21 @@ async def test_typed_stop_result_covers_invalid_missing_applied_and_stale(
             OrderMutationStatus.INDETERMINATE,
             False,
         ),
+        # Scoped re-verification #2 P2: PREPARED and SUBMITTING are NOT
+        # mapped by operator_status_from_intent — they fall through to the
+        # default REJECTED status. The marker must derive from the durable
+        # states, not the fallback status: the order is still in flight and
+        # the awaiting receipt must survive a retry after a lost response.
+        (
+            PlacementIntentState.PREPARED,
+            OrderMutationStatus.REJECTED,
+            False,
+        ),
+        (
+            PlacementIntentState.SUBMITTING,
+            OrderMutationStatus.REJECTED,
+            False,
+        ),
     ],
 )
 async def test_settlement_marker_tracks_journal_resolution(
