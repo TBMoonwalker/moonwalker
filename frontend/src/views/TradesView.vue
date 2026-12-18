@@ -737,9 +737,19 @@ const admissionToneClass = computed(() =>
   }
 
   .range-switcher { width: 100%; }
-  .range-switcher button { flex: 1; min-height: 36px; }
+  .range-switcher button { flex: 1; min-height: 44px; }
   .trade-table-panel { padding: 8px 10px 10px; }
 
+  /* Inline status links render ~18px tall; expand the tap area to the 44px
+     mobile minimum without altering the visual layout (DESIGN.md touch rule). */
+  .status-heading a,
+  .status-autopilot a { position: relative; }
+  .status-heading a::after,
+  .status-autopilot a::after {
+    content: '';
+    position: absolute;
+    inset: -13px 0;
+  }
 }
 
 @media (max-width: 520px) {

@@ -372,7 +372,7 @@ function navigate(key: string | number): void {
     border-right: 0;
     border-bottom: 1px solid var(--mw-color-border);
   }
-  .brand-link { min-height: 42px; }
+  .brand-link { min-height: 44px; }
   .brand-logo { width: 40px; height: 38px; }
   .app-sidebar > .nav-caption,
   .app-sidebar > .side-menu { display: none; }
