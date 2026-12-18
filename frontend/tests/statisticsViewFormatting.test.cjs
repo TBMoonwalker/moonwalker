@@ -217,10 +217,12 @@ test('getSymbolColumns symbol column is fixed left on desktop only', () => {
     assert.match(source, /fixed: isMobile\.value \? undefined : 'left'/)
 })
 
-test('getSymbolColumns profit columns use color coding', () => {
-    assert.match(source, /#2E7D5B/, 'expected green color for positive')
-    assert.match(source, /#B4443F/, 'expected red color for negative')
-})
+// The scheme-aware P&L token contract for these columns lives in
+// pnlSchemeAwareColors.regression-1.test.cjs (token pins + a legacy-hex
+// completeness sweep). The duplicate assertions that used to sit here were
+// retired in the 2026-12-10 design-review fix wave; the pre-fix assertion
+// pinned the PRESENCE of the legacy hexes and pointed the wrong way after
+// the fix. Keep this file formatting-scoped.
 
 // ---------------------------------------------------------------------------
 // getDurationColumns — longest/shortest tables
