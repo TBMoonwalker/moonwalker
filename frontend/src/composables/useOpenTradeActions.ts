@@ -105,6 +105,26 @@ function manualOrderFingerprint(row: OpenTradeRow): string {
     ])
 }
 
+// Scoped-verification P2-C (P-SYNC consolidation): receipt settlement
+// requires evidence of terminal resolution — the journal holds the durable
+// outcome ('deduplicated' replay), or the rejection is terminal (a replay
+// of a resolved recorded placement, or the release-eligible resolved
+// mismatch variant). The store's dismissal is permanent (publish never
+// clears the dismissed set), so an unearned dismissal hides later
+// publications under the id: the plain operation_payload_mismatch leaves
+// the recorded placement unresolved — it may still be live — and the
+// awaiting receipt is the operator's monitoring surface for it. One
+// predicate, consulted by every settlement site.
+function mutationCarriesSettlementEvidence(
+    mutation: ManualOrderMutation,
+): boolean {
+    if (mutation.status === 'deduplicated') return true
+    return (
+        mutation.status === 'rejected' &&
+        mutation.reason_code !== 'operation_payload_mismatch'
+    )
+}
+
 function resolveManualOrderEnvironment(
     snapshot: Record<string, unknown> | null,
 ): ManualOrderEnvironment {
@@ -1012,9 +1032,18 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                                     operationId,
                                     result,
                                 )
-                            } else {
+                            } else if (
+                                result.mutation &&
+                                mutationCarriesSettlementEvidence(
+                                    result.mutation,
+                                )
+                            ) {
+                                // Scoped-verification P2-C: the settlement
+                                // consults the shared evidence predicate
+                                // (a carrier-less dedup always carries it —
+                                // the journal holds the durable outcome).
                                 manualOrderReceiptStore().dismiss(
-                                    result.mutation?.operation_id || operationId,
+                                    result.mutation.operation_id || operationId,
                                 )
                             }
                             signalManualOrderRecoveryRefresh()
@@ -1080,21 +1109,34 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                         // Settle an awaiting receipt under the echoed id
                         // and refresh the recovery surfaces (the
                         // round-8 carrier-less dedup's settlement shape).
-                        // A pre-submission denial has no awaiting receipt
-                        // under the echoed id, so its receipts stay
-                        // intact — the settlement is a no-op there.
+                        // Scoped-verification P2-C: the settlement consults
+                        // the shared evidence predicate — the plain
+                        // operation_payload_mismatch leaves the record
+                        // unresolved (the placement may still be live), and
+                        // the store's dismissal is permanent, so an unearned
+                        // dismissal would hide later publications under the
+                        // id; the awaiting receipt stays the monitoring
+                        // surface there. A pre-submission denial has no
+                        // awaiting receipt under the echoed id, so its
+                        // receipts stay intact — the settlement is a no-op
+                        // there.
                         const settledRejectionId =
                             mutation.operation_id || operationId
-                        const hasAwaitingReceipt = manualOrderReceiptStore()
-                            .list()
-                            .some(
-                                (receipt) =>
-                                    receipt.operationId === settledRejectionId &&
-                                    receipt.state === 'awaiting',
-                            )
-                        if (hasAwaitingReceipt) {
-                            manualOrderReceiptStore().dismiss(settledRejectionId)
-                            signalManualOrderRecoveryRefresh()
+                        if (mutationCarriesSettlementEvidence(mutation)) {
+                            const hasAwaitingReceipt = manualOrderReceiptStore()
+                                .list()
+                                .some(
+                                    (receipt) =>
+                                        receipt.operationId ===
+                                            settledRejectionId &&
+                                        receipt.state === 'awaiting',
+                                )
+                            if (hasAwaitingReceipt) {
+                                manualOrderReceiptStore().dismiss(
+                                    settledRejectionId,
+                                )
+                                signalManualOrderRecoveryRefresh()
+                            }
                         }
                         rejection.value = describeManualOrderRejection(mutation)
                         return false
