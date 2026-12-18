@@ -2276,4 +2276,79 @@ describe('a position-changing recovery gates the fresh-id mint', () => {
         await (latestDialog().onPositiveClick as () => Promise<unknown>)()
         expect(posts()).toHaveLength(2)
     })
+
+    // Scoped re-verification #4 P1: during the proof await, a dismissal
+    // (Cancel/X/ESC/mask) closes the dialog — the pending handler must
+    // abort post-await (no POST, lock released, key retained, silent)
+    // instead of minting and submitting after the dialog is gone.
+    it('sends no POST when the dialog is dismissed while the proof is in flight', async () => {
+        const row = capturedRow()
+        const { actions } = await stageIndeterminateFirstAttempt(row)
+        const [retainedId] = posts().map(
+            ([, init]) => init.headers[MOONWALKER_OPERATION_HEADER],
+        )
+        markManualOrderOperationRecovered(retainedId, {
+            positionMayHaveChanged: true,
+        })
+
+        // The proof is deferred; the operator dismisses the dialog while
+        // the read is in flight (Cancel — the dialog API's dismissal
+        // hooks: onNegativeClick + onClose).
+        let resolveSnapshot!: (value: unknown) => void
+        fetchJsonMock.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveSnapshot = resolve
+                }),
+        )
+        const pendingConfirm = (
+            latestDialog().onPositiveClick as () => Promise<unknown>
+        )()
+        ;(latestDialog().onNegativeClick as (() => void) | undefined)?.()
+        const errorsBefore = message.error.mock.calls.length
+        const successesBefore = message.success.mock.calls.length
+        resolveSnapshot([rawDealRow()])
+        await pendingConfirm
+        await flushPromises()
+
+        expect(
+            posts(),
+            'a dismissed confirmation must never submit',
+        ).toHaveLength(1)
+        expect(
+            message.error.mock.calls.length,
+            'the dismissal abort is silent',
+        ).toBe(errorsBefore)
+        expect(
+            message.success.mock.calls.length,
+            'the dismissal abort is silent',
+        ).toBe(successesBefore)
+
+        // The lock released and the retained key stays retained: the
+        // reopened dialog's confirm runs the gate again (one proof fetch)
+        // and mints under a fresh id.
+        fetchJsonMock.mockImplementation(
+            async (
+                _url: unknown,
+                init?: { method?: string },
+            ) =>
+                init?.method === 'POST'
+                    ? mutation('applied')
+                    : [rawDealRow()],
+        )
+        const getsBefore = fetchJsonMock.mock.calls.filter(
+            ([, init]) => init?.method !== 'POST',
+        ).length
+        currentRow = row
+        actions.handleManualOrderBuy(row)
+        setNumberInput(spendInput(), 500)
+        await (latestDialog().onPositiveClick as () => Promise<unknown>)()
+        expect(posts()).toHaveLength(2)
+        expect(
+            fetchJsonMock.mock.calls.filter(
+                ([, init]) => init?.method !== 'POST',
+            ).length,
+            'the reopened confirm re-ran the gate (the retained key survived)',
+        ).toBe(getsBefore + 1)
+    })
 })
