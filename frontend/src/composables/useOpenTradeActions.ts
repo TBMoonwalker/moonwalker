@@ -997,11 +997,36 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                     // cannot prove this: a frame built before the repair
                     // can be delivered after the repair response.
                     if (manualOrderRecoveryPositionChanged(retainedOperationId)) {
+                        // Scoped re-verification #2 P0 (T40): lock the
+                        // confirm BEFORE the snapshot request — the
+                        // re-entry guard above runs BEFORE this await,
+                        // so without the lock a second confirm could
+                        // race the proof and release the key holding
+                        // this handler's freshly minted id (two buys
+                        // from one dialog). Every blocked exit releases
+                        // the lock; the pass path keeps it through the
+                        // synchronous stretch to the submission lock.
+                        inFlight.value = true
                         const proven = await authoritativeSnapshotProvesPosition(
                             data,
                             capturedFingerprint,
                         )
                         if (!proven) {
+                            inFlight.value = false
+                            options.message.error(
+                                'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
+                            )
+                            return false
+                        }
+                        // Defense in depth: the retained id must still
+                        // hold the registry key after the await before
+                        // it is replaced (with the lock above, a racing
+                        // confirm never reaches here).
+                        if (
+                            operationRegistry.get(operationKey) !==
+                            retainedOperationId
+                        ) {
+                            inFlight.value = false
                             options.message.error(
                                 'This order was resolved by placement recovery and the deal position may have changed. Close this dialog and review the current position before placing a new order.',
                             )
@@ -1010,9 +1035,18 @@ export function useOpenTradeActions(options: UseOpenTradeActionsOptions) {
                     }
                     operationRegistry.release(operationKey)
                 }
-                if (!checkManualOrderFresh()) return false
+                if (!checkManualOrderFresh()) {
+                    // The gate lock (if taken) must not dangle on the
+                    // post-gate exits; for the unflagged path this is a
+                    // no-op (the lock was never taken).
+                    inFlight.value = false
+                    return false
+                }
                 const evaluation = currentEvaluation()
-                if (!evaluation.valid) return false
+                if (!evaluation.valid) {
+                    inFlight.value = false
+                    return false
+                }
                 inFlight.value = true
                 d.loading = true
                 rejection.value = null
