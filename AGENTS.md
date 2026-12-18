@@ -131,15 +131,23 @@ below for everything it covers (it carries the coverage ratchet and the strict
 dependency audit). `shellcheck` and `gbrain doctor` are additional local checks
 that are not part of `ci.sh`.
 
-Note: after `./run.sh start`, `.venv` points at the runtime-only release venv.
-For development commands, use the stable `.venvs/dev` environment recommended
-in [docs/development.md](docs/development.md), or reinstall the dev lock into
-the current `.venv`.
+The `- key: command` rows below are parsed by gstack (`gstack-checks`); see
+**Skill routing → gstack integration points** before editing them.
 
-- lint: ./.venv/bin/python -m ruff check backend/
-- typecheck: env MYPYPATH=backend ./.venv/bin/python -m mypy --config-file mypy.ini backend/
+Note: the Python rows target the stable `.venvs/dev` development environment
+recommended in [docs/development.md](docs/development.md), because
+`./run.sh start` repoints `.venv` at the runtime-only release venv. Create the
+dev environment once per machine:
+
+```bash
+python3.14 -m venv .venvs/dev
+./scripts/install_python_dependencies.sh "$PWD/.venvs/dev/bin/python" "$PWD/backend/requirements-dev.txt"
+```
+
+- lint: ./.venvs/dev/bin/python -m ruff check backend/
+- typecheck: env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 - typecheck: cd frontend && npm run type-check
-- test: T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") && env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venv/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin backend/tests/
+- test: T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") && env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin backend/tests/
 - test: cd frontend && npm test
 - deadcode: cd frontend && npm run knip
 - shell: shellcheck run.sh scripts/*.sh
@@ -342,23 +350,39 @@ To clean a live session, run `impeccable live-server stop` (idempotent; runs
 
 ## Skill routing
 
-When the user's request matches an available skill, invoke it via the Skill
-tool. When in doubt, invoke the skill.
+When gstack skills are installed, the **gstack router skill is the authority**
+on which gstack skill to invoke: it owns the full routing table, the
+per-harness skill names (OpenCode skill IDs like `gstack-qa`; Claude Code
+slash commands like `/qa`), and the user's proactive-invoke setting. Route
+through the router when the request matches a gstack skill's purpose, and only
+to skills listed in the harness's available-skills list.
 
-Key routing rules:
+High-frequency mappings for this repo:
 
-- Product ideas/brainstorming → invoke /office-hours
-- Strategy/scope → invoke /plan-ceo-review
-- Architecture → invoke /plan-eng-review
-- Design system/plan review → invoke /design-consultation or /plan-design-review
-- Full review pipeline → invoke /autoplan
-- Bugs/errors → invoke /qa (diagnose and fix; report-only → /qa-only)
-- QA/testing site behavior → invoke /qa or /qa-only
-- Code review/diff check → invoke /review
-- Visual polish → invoke /design-review
-- Ship/deploy/PR → invoke /ship or /land-and-deploy
-- Save progress → invoke /context-save
-- Resume context → invoke /context-restore
+- Bugs/errors → /qa (diagnose and fix; report-only → /qa-only)
+- Code review/diff check → /review (apply the "Review And Code Smell Analysis"
+  criteria above)
+- Run checks / make green → /build-check
+- Ship/push/PR → /gstack-ship (merge + deploy + verify → /land-and-deploy;
+  never merge or deploy by hand)
+- Docs sync after shipping → /document-release (follow Documentation Placement
+  and the docs/README.md index)
+
+### gstack integration points
+
+- **Health Stack contract:** the `## Health Stack` heading and its
+  `- key: command` rows are parsed by gstack (`gstack-checks`); `/health`
+  scores the rows and `/build-check` runs them as declared checks. Keep the
+  row format and the stable `.venvs/dev` interpreter. The command set (Health
+  Stack rows + the pregate runner) is trusted per repo: any edit requires
+  re-consent on the next `/build-check`.
+- **Ship config:** `/gstack-ship` reads `.gstack/ship-policy.json` (version
+  bump policy) and `.gstack/pregate.json` (pregate runner + test-selection
+  manifest). Both are tracked in git; the ship-policy shape is pinned by
+  `backend/tests/test_ship_policy.py`.
+- **Docs skills:** `/document-release` and `/document-generate` must follow
+  the Documentation Placement policy and the Diataxis structure of `docs/`
+  (index: `docs/README.md`).
 
 ## Python Development Standards
 
@@ -496,6 +520,8 @@ Key routing rules:
 
 - Write clear, imperative commit messages. Keep commits small and focused.
   Use feature branches. Require code review before merging.
+- VERSION/CHANGELOG bumps belong to the release flow (`/gstack-ship` reads
+  `.gstack/ship-policy.json`); do not hand-bump the version outside it.
 
 ### Pre-Merge Gate
 
