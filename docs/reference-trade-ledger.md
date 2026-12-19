@@ -120,7 +120,7 @@ the coins**. Because the proceeds are a valuation, not a realized sale:
   The order-id inference fallback was removed in MSV 6.3.0.0.
 
 `entry_cost` combines both forms when aggregating a deal's total cost.
-[feedback_accounting.py](../backend/service/feedback_accounting.py) normalizes
+[feedback_accounting.py](../backend/service/orders/exchange/feedback_accounting.py) normalizes
 CCXT execution fees into order metadata at execution time; incomplete fee
 evidence (`complete=False`) is what disables the Autopilot profit stretch.
 

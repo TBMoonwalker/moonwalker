@@ -4,9 +4,16 @@
 
 ### Backend refactor Wave 1: package orders/placement/ + orders/exchange/
 
-**Status:** Planned as a separate PR after the Phase 1a guards and
-[backend design](docs/designs/backend-target-architecture.md) ship.
-The watcher queue pilot already shipped. No Wave 1 modules have moved.
+**Status:** Implemented on `feature/backend-refactoring` (2026-12-19),
+pending ship. All 20 modules moved with prefix-stripped names, the six
+pinned floors migrated with the files, the guard membership and exception
+paths moved with the files, and the lazy `service/orders/__init__.py`
+public surface added. The fresh-process probe required by the Verify
+section lives in `backend/tests/test_orders_package_guards.py` (import
+loads neither transport nor recovery implementations; curated surface
+resolves lazily). The Phase 1a guards and the
+[backend design](docs/designs/backend-target-architecture.md) shipped
+first (PR #228); the watcher queue pilot had already shipped.
 
 **Seam and invariant:** The public `service.orders` surface exposes placement
 and exchange APIs lazily. Placement may import exchange. Exchange must never

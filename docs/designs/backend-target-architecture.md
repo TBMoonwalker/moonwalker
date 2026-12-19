@@ -1,8 +1,12 @@
 # Design: Backend target architecture — bounded contexts and the migration plan
 
-Status: **APPROVED target — not yet implemented.** The backend is mid-transition:
-today the business layer is mostly a flat `service/` namespace; this document is
-the approved target and the migration plan toward it. Shipped behavior is
+Status: **APPROVED target — migration in progress.** Phase 1a (dependency
+guards) shipped 2026-12-19 (PR #228) and Phase 1 wave 1
+(`orders/placement/` + `orders/exchange/`) is implemented on
+`feature/backend-refactoring`; every other section is still the approved
+target, not yet implemented. The backend is mid-transition: today the
+business layer is mostly a flat `service/` namespace; this document is the
+approved target and the migration plan toward it. Shipped behavior is
 described by the current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -240,7 +244,9 @@ change. Keep that change separate from mechanical package moves.
 
 ### `service/orders/` — the shared order machinery (Phases 1 + 3)
 
-`placement/` — durability (Phase 1, wave 1; 6 files, 3,668 LOC):
+`placement/` — durability (Phase 1, wave 1 — **shipped 2026-12-19**; the
+target column is the live path and the source column records the pre-move
+flat name; 6 files, 3,668 LOC, 5 pinned floors migrated):
 
 | Source (LOC) | Target |
 |---|---|
@@ -251,7 +257,9 @@ change. Keep that change separate from mechanical package moves.
 | `placement_recovery_entry.py` (63) ★100 | `orders/placement/recovery_entry.py` |
 | `placement_repair.py` (949) | `orders/placement/repair.py` |
 
-`exchange/` — transport (Phase 1, wave 1; 14 files, 3,586 LOC):
+`exchange/` — transport (Phase 1, wave 1 — **shipped 2026-12-19**; the
+target column is the live path and the source column records the pre-move
+flat name; 14 files, 3,586 LOC, 1 pinned floor migrated):
 
 | Source (LOC) | Target |
 |---|---|
@@ -474,7 +482,9 @@ wiring parity, logger ownership).
 
 - **Phase 1:** Keep all ten exception identities aligned with moved paths.
   Preserve the placement → exchange direction. A fresh interpreter importing
-  `service.orders` must load neither transport nor recovery implementations.
+  `service.orders` must load neither transport nor recovery implementations
+  (the fresh-process probe lives in
+  `backend/tests/test_orders_package_guards.py`).
 - **Phase 2:** Keep kernel a leaf and switch `model/opentrades.py` to the
   kernel public surface.
 - **Phase 3:** contracts/admission layering; all 10 `orders` floors migrated.
@@ -496,7 +506,8 @@ contain multiple slices; the TODO entries schedule them.
 - **Phase 1a — dependency guards (this change).** Reproduce the
   [matrix](#phase-1a-matrix-results), verify the exception inventory and
   run the guard regressions before the first move.
-- **Phase 1 — wave 1: `orders/placement/` + `orders/exchange/`.** 20 files
+- **Phase 1 — wave 1: `orders/placement/` + `orders/exchange/` (shipped
+  2026-12-19; implemented on `feature/backend-refactoring`).** 20 files
   (6 placement + 12 exchange support modules + base `exchange.py` +
   `feedback_accounting.py`), prefix-stripped names; 6 pinned floors migrate
   (★84/★87/★65/★71/★100/★87); audit all imports, including

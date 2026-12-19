@@ -184,7 +184,7 @@ unknown acceptance is resolved by lookup, never by resubmission
 | Trailing TP state | [dca/tp_state.py](../backend/service/dca/tp_state.py) |
 | Locked execution and TP limits | [dca/order_lifecycle.py](../backend/service/dca/order_lifecycle.py) |
 | Snapshot identity | [lifecycle_snapshot.py](../backend/service/lifecycle_snapshot.py) |
-| Durable journal | [placement_workflow.py](../backend/service/placement_workflow.py), [placement_intents.py](../backend/service/placement_intents.py) |
+| Durable journal | [workflow.py](../backend/service/orders/placement/workflow.py), [intents.py](../backend/service/orders/placement/intents.py) |
 
 Signal admission (how a symbol becomes a base order in the first place) is
 covered in [signal admission and entry sizing](explanation-signal-admission.md);

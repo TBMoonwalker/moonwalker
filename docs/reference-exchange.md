@@ -1,7 +1,8 @@
 # Exchange service and placement guarantees
 
-`Exchange` (backend/service/exchange.py) is the single CCXT-async facade every
-part of Moonwalker uses for market data, balances, and order placement. It
+`Exchange` (backend/service/orders/exchange/transport.py) is the single
+CCXT-async facade every part of Moonwalker uses for market data, balances, and
+order placement. It
 composes specialized managers (client, balance, buy, sell, limit-order,
 limit-sell, order lookup, risk, capabilities, contexts, helpers) so that both
 trading modes share one crash-safe execution surface. This reference documents
@@ -86,8 +87,8 @@ typed apart:
 - `ExchangePostSubmissionFailure` — the exchange accepted the order but local
   finalization failed. The fill is real; complete the accounting.
 
-The submit-once managers (`exchange_buy_manager.py`,
-`exchange_sell_manager.py`) perform **no retry, cancellation, or accounting**:
+The submit-once managers (`orders_buy.py`,
+`orders_sell.py`) perform **no retry, cancellation, or accounting**:
 callers journal uncertainty when transport fails after claiming submission.
 
 ## Price rules: executable side, never stale last
@@ -133,7 +134,7 @@ failures retry 3 attempts. Funding changes notify the accumulation UI.
 ## Limit-sell lifecycle
 
 Limit sells follow their own durable path
-(`exchange_limit_sell_manager.py`, `sell_fallback_workflow.py`):
+(`orders_limit_sell.py`, `sell_fallback_workflow.py`):
 
 - An accepted-without-id limit order stays pending.
 - A below-minimum-notional remainder either falls back to market (a durable
