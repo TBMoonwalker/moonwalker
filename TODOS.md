@@ -2,68 +2,6 @@
 
 ## Next up
 
-### Backend refactor Wave 1: package orders/placement/ + orders/exchange/
-
-**Status:** Implemented on `feature/backend-refactoring` (2026-12-19),
-pending ship. All 20 modules moved with prefix-stripped names, the six
-pinned floors migrated with the files, the guard membership and exception
-paths moved with the files, and the lazy `service/orders/__init__.py`
-public surface added. The fresh-process probe required by the Verify
-section lives in `backend/tests/test_orders_package_guards.py` (import
-loads neither transport nor recovery implementations; curated surface
-resolves lazily). A pre-ship review hardened the slice: the context
-guard now resolves lazy-surface imports to their owner modules (the
-facade can no longer hide the reverse arrow) and the probe covers all
-seven exports; the exception-inventory tables were synced to the moved
-paths. The Phase 1a guards and the
-[backend design](docs/designs/backend-target-architecture.md) shipped
-first (PR #228); the watcher queue pilot had already shipped.
-
-**Seam and invariant:** The public `service.orders` surface exposes placement
-and exchange APIs lazily. Placement may import exchange. Exchange must never
-import placement. Preserve recovery wiring and trading outcomes.
-
-**What:** Mechanically move 20 files into the new bounded-context packages:
-- 6 `placement_*` durability modules → `service/orders/placement/` (intents,
-  workflow, reconciliation, recovery, recovery_entry, repair).
-- 14 transport modules → `service/orders/exchange/` (base
-  `exchange.py` → `transport.py`, 12 supporting modules, `feedback_accounting.py`).
-
-Migrate the 6 pinned coverage floors in the same changeset
-(`placement_intents` ★84, `placement_workflow` ★87,
-`placement_reconciliation` ★65, `placement_recovery` ★71,
-`placement_recovery_entry` ★100, `exchange_capabilities` ★87 → new paths; the
-ratchet matches by path suffix and fails closed until the key moves). Add the
-lazy `service/orders/__init__.py` public surface (the `service/dca/__init__.py`
-PEP 562 pattern). Audit all imports and patch strings, including
-`backend/controller/orders.py` and `scripts/placement_crash_worker.py`.
-Move the guard membership and exception paths with the files. Preserve the
-ten approved source–target pairs, including the ledger import of placement
-intents. No consolidation until Phase 6.
-
-**Verify:** Run `test_context_dependency_guards.py`,
-`test_orders_split_guards.py`, `test_placement_recovery_entry.py` and
-`test_process_crash_recovery.py` under `backend/tests/`. Add a fresh-process
-probe showing that importing `service.orders` loads neither transport nor
-recovery implementations. Run the full shipment gate with the migrated floors.
-
-**Why:** The first real slice of the backend refactor: the most-guarded
-execution sub-step, proving the slice process on real work. The exchange domain
-lands whole ("one domain, one package"); the `Exchange` god-class split happens
-inside the package later (Phase 6).
-
-**Constraints:** Behavior-preserving — zero behavior change, no economic-result
-change. Run the `Path(__file__)` path-anchor audit first (verified: none of the
-20 files derive paths from module depth — `config.py`/`log_viewer.py` are the
-only two and both are Phase 5). Coverage floors fail closed until migrated.
-Structural guard tests stay green or are intentionally updated. No dependency
-changes ride along. Each move updates the design doc's module mapping in the
-same changeset (principle 8).
-
-**Depends on:** Phase 1a. Blocks Phases 2–6.
-
-**Priority:** P2
-
 ### Phase 5 prerequisite — live candle snapshots
 
 **Status:** Deferred until Phase 5. Separate from Wave 1.
