@@ -242,22 +242,57 @@ Async I/O review must explicitly include:
 
 ## Architecture
 
-High-level map only; the maintained ownership tables and flow explanations
-live in the repository docs (links below). Do not duplicate them here.
+The backend is mid-transition: today the business layer is mostly a flat
+`service/` namespace; the approved target organizes it into bounded contexts.
+The target architecture — full module mapping, dependency rules, guard tests,
+and the migration plan — lives in
+[docs/designs/backend-target-architecture.md](docs/designs/backend-target-architecture.md);
+the current-state map lives in
+[docs/explanation-backend-architecture.md](docs/explanation-backend-architecture.md).
+Do not duplicate them here. New code follows the principles below and the
+target placement; refactor slices follow the migration plan.
+
+### Architecture principles (govern all backend changes)
+
+1. **Bounded contexts as packages under `service/`** — `kernel`, `config`,
+   `marketdata`, `orchestration`, `signals`, `strategies`, `orders`, `ledger`,
+   `autopilot`, `analytics`, `operations`, `infra`, plus the mode engines
+   `dca/` and `accumulation/`. Each context owns one domain language and one
+   state boundary.
+2. **Modules own responsibility nouns, not method fragments** — name a module
+   for what it owns (`orders`, `capital`, `reconciliation`), never for a single
+   operation (`buy_manager`, `close_context`).
+3. **Explicit, guard-tested dependency arrows** — contexts import only along
+   the allowed arrows in the design doc: kernel is a leaf; `model` imports
+   kernel only; `dca` ↔ `accumulation` never; `orders/placement → orders/exchange`
+   one-way; mode engines consume `orders`, never the reverse. Cross-context
+   imports go through the context's public surface. During migration, keep
+   the exact exception paths and module ownership in
+   `backend/tests/test_context_dependency_guards.py` aligned with each move.
+   Run that file directly with the dev interpreter to inspect the matrix.
+4. **Lazy curated public surface** — each context's `__init__.py` re-exports
+   its public API lazily with a curated `__all__` (the
+   `service/dca/__init__.py` pattern). Callers write
+   `from service.orders import PlacementWorkflow`; deep paths serve internal
+   arrows, tests, and guards.
+5. **Behavior-preserving migration** — moves are mechanical (path +
+   import-site changes + coverage-floor migration + guard tests); behavior
+   change lands in separate slices with the production-composition acceptance
+   bar for trading-path code. Each slice = 1 PR + a `TODOS.md` entry carrying
+   a named seam, an invariant, and the tests that verify it.
+
+### Current structure (high-level map)
 
 - `backend/app.py` — Litestar entry point: lifespan, config/database init,
   signal plugins, watcher, housekeeper, background tasks, and route handlers
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
-- `backend/service/` — application services. Major areas: configuration
-  (`config*.py`), exchange execution (`exchange*.py` plus the `dca/` and
-  `accumulation/` mode packages), order placement and recovery
-  (`placement_*.py`, `lifecycle_*.py`), market data (`watcher*.py`), signal
-  admission (`signal*.py`), strategies (`strategy_*.py`), AI trust (`ai_*.py`),
-  risk and admission controls (`trading_controls.py`,
-  `trading_maintenance.py`, `delisting_protection.py`, `capital_budget*.py`),
-  analytics/replay/backtest, and the schema migration ledger
-  (`schema_migrations.py`).
+- `backend/service/` — application services; mostly a flat namespace today
+  (~108 top-level modules: `exchange*.py`, `placement_*.py`, `lifecycle_*.py`,
+  `order_*.py`, `config*.py`, `watcher*.py`, `signal*.py`, `strategy_*.py`,
+  `ai_*.py`, risk/admission controls, analytics/replay/backtest, and the schema
+  migration ledger), plus the packaged mode engines `dca/` and `accumulation/`.
+  The target packaging is in the design doc above.
 - `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
   WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.
 - `backend/model/` — Tortoise ORM models (SQLite, configurable via
@@ -268,6 +303,10 @@ live in the repository docs (links below). Do not duplicate them here.
 
 Where to read next:
 
+- [docs/designs/backend-target-architecture.md](docs/designs/backend-target-architecture.md)
+  — the approved target architecture and migration plan
+- [docs/explanation-backend-architecture.md](docs/explanation-backend-architecture.md)
+  — the current-state backend map
 - [docs/development.md](docs/development.md) — runtime/data boundaries and
   shared order-execution ownership
 - [docs/api.md](docs/api.md) — REST and WebSocket reference

@@ -1,0 +1,417 @@
+"""Static dependency guards for the backend migration.
+
+Value: protects=the context boundaries in docs/designs/backend-target-architecture.md
+fails_when=an exception changes identity, a mapped file disappears, or a
+    forbidden dependency appears, including inside a function or package.
+why_new=the orders wiring probes do not inspect the full static import graph.
+seam=none (AST only, without importing application modules).
+no_claim=dynamic imports, runtime behavior or economic results.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections import Counter
+from importlib.util import resolve_name
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parents[1]
+Edge = tuple[str, str]
+
+# Paths relative to service, grouped by destination. Update these names and
+# the approved exception endpoints in the same commit as each mechanical move.
+MEMBERS = {
+    "kernel": [
+        "lifecycle_types",
+        "trade_math",
+        "trading_contracts",
+        "trade_lifecycle_config",
+    ],
+    "config": [
+        "config",
+        "config_contract",
+        "config_views",
+        "config_persistence",
+        "config_runtime_store",
+        "config_redaction",
+        "config_migrations",
+    ],
+    "marketdata": [
+        "data",
+        "data_ohlcv",
+        "data_history_sync",
+        "data_timeframes",
+        "indicators",
+        "coin_market_cap",
+        "ath",
+        "external_volume",
+        "housekeeper",
+    ],
+    "orchestration": ["watcher", "watcher_queue", "watcher_runtime", "watcher_tasks"],
+    "signals": [
+        "signal",
+        "signal_runtime",
+        "signal_settings",
+        "csv_signal_import",
+        "filter",
+    ],
+    "strategies": [
+        "strategy_builder",
+        "strategy_catalog",
+        "strategy_capability",
+        "strategy_ir",
+        "strategy_conditions",
+        "strategy_runtime",
+        "strategy_persistence",
+        "strategy_chart_indicators",
+        "shared_accumulation",
+    ],
+    "orders.placement": [
+        "placement_intents",
+        "placement_workflow",
+        "placement_reconciliation",
+        "placement_recovery",
+        "placement_recovery_entry",
+        "placement_repair",
+    ],
+    "orders.exchange": [
+        "exchange",
+        "exchange_buy_manager",
+        "exchange_sell_manager",
+        "exchange_limit_order_manager",
+        "exchange_limit_sell_manager",
+        "exchange_balance_manager",
+        "exchange_client_manager",
+        "exchange_contexts",
+        "exchange_helpers",
+        "exchange_order_lookup",
+        "exchange_capabilities",
+        "exchange_risk",
+        "exchange_types",
+        "feedback_accounting",
+    ],
+    "orders": [
+        "lifecycle_mutation",
+        "lifecycle_snapshot",
+        "lifecycle_routing",
+        "order_mutation_result",
+        "order_routing",
+        "order_payloads",
+        "order_requests",
+        "order_intents",
+        "order_close_context",
+        "order_persistence",
+        "persistence_records",
+        "capital_budget",
+        "capital_budget_logic",
+        "trading_controls",
+        "delisting_protection",
+        "manual_orders",
+        "trading_maintenance",
+        "monitoring",
+    ],
+    "ledger": ["trades", "realized_trades"],
+    "autopilot": [
+        "autopilot",
+        "autopilot_runtime",
+        "green_phase",
+        "green_phase_logic",
+        "autopilot_memory",
+        "ai_trust",
+        "ai_trust_analytics",
+        "ai_trust_calibration",
+        "ai_provider",
+        "ai_work_queue",
+    ],
+    "analytics": [
+        "analytics",
+        "statistic",
+        "backtest",
+        "replay_candles",
+        "replay_repair_queue",
+        "trade_replay_indicators",
+    ],
+    "operations": ["backup_restore", "backup_vintage", "log_viewer"],
+    "infra": [
+        "database",
+        "schema_migrations",
+        "msv",
+        "sqlite_timestamps",
+        "redis",
+        "websocket_fanout",
+        "origin_policy",
+        "background_work_queue",
+    ],
+    "dca": ["dca", "sell_fallback_workflow"],
+    "accumulation": ["accumulation"],
+    "entry": ["runtime_services"],
+}
+OWNERS = {
+    f"service.{member}": group
+    for group, members in MEMBERS.items()
+    for member in members
+}
+ROOTS = {
+    "service": "entry",
+    "app": "entry",
+    "controller": "controller",
+    "helper": "helper",
+    "signals": "plugins",
+    "staging_check": "staging",
+    "model": "model",
+}
+# Phase 4 removes each pair when its replacement is proven. A freed slot
+# cannot be reused for a different source or a different target.
+EXCEPTIONS: set[Edge] = {
+    ("service.placement_recovery_entry", "service.dca.order_lifecycle"),
+    ("service.order_persistence", "service.dca.recovery_sizing"),
+    ("service.trading_controls", "service.dca.order_lifecycle"),
+    ("service.capital_budget", "service.accumulation.contracts"),
+    ("service.exchange_balance_manager", "service.accumulation.notifications"),
+    ("service.lifecycle_snapshot", "service.accumulation.contracts"),
+    ("service.trades", "service.order_payloads"),
+    ("service.trades", "service.order_persistence"),
+    ("service.trades", "service.placement_intents"),
+    ("service.trades", "service.trading_controls"),
+}
+
+
+# Existing two-way context dependencies are review points, not permissions.
+BIDIRECTIONAL = {
+    ("accumulation", "analytics"),
+    ("accumulation", "config"),
+    ("accumulation", "orders"),
+    ("accumulation", "signals"),
+    ("accumulation", "strategies"),
+    ("analytics", "dca"),
+    ("analytics", "entry"),
+    ("analytics", "infra"),
+    ("analytics", "orders"),
+    ("autopilot", "orders"),
+    ("config", "dca"),
+    ("config", "signals"),
+    ("controller", "entry"),
+    ("dca", "orders"),
+    ("ledger", "orders"),
+    ("marketdata", "orchestration"),
+    ("marketdata", "strategies"),
+    ("orders", "signals"),
+}
+
+
+def _owner(module: str) -> str:
+    root, _, rest = module.partition(".")
+    if root != "service" or not rest:
+        return ROOTS[root]
+    if module in OWNERS:
+        return OWNERS[module]
+    # Package surfaces and nested modules must participate in the same rules.
+    subgroup = ".".join(rest.split(".")[:2])
+    if subgroup in MEMBERS:
+        return subgroup
+    context = rest.partition(".")[0]
+    assert context in MEMBERS, f"Unmapped service module: {module}"
+    return context
+
+
+def _modules(backend: Path) -> dict[str, Path]:
+    modules = {}
+    for root in ROOTS:
+        directory = backend / root
+        paths = (
+            directory.rglob("*.py") if directory.is_dir() else [backend / f"{root}.py"]
+        )
+        for path in paths:
+            relative = path.relative_to(backend).with_suffix("")
+            if relative.name == "__init__":
+                relative = relative.parent
+            name = ".".join(relative.parts)
+            assert name not in modules, f"Duplicate module: {name}"
+            modules[name] = path
+    return modules
+
+
+def _check_membership(modules: set[str]) -> None:
+    missing = (OWNERS.keys() | {"model"}) - modules
+    assert not missing, f"Missing mapped modules: {sorted(missing)}"
+    for module in modules:
+        _owner(module)
+
+
+def _targets(tree: ast.Module, package: str, modules: set[str]) -> set[str]:
+    targets: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            targets.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = resolve_name("." * node.level + (node.module or ""), package)
+            for alias in node.names:
+                child = f"{base}.{alias.name}"
+                targets.add(child if child in modules else base)
+    return {name for name in targets if name.partition(".")[0] in ROOTS}
+
+
+def _graph(backend: Path) -> set[Edge]:
+    paths = _modules(backend)
+    modules = set(paths)
+    _check_membership(modules)
+    edges = set()
+    for source, path in paths.items():
+        package = source if path.name == "__init__.py" else source.rpartition(".")[0]
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        edges.update((source, target) for target in _targets(tree, package, modules))
+    return edges
+
+
+def _contexts(edge: Edge) -> Edge:
+    source, target = edge
+    return _owner(source).partition(".")[0], _owner(target).partition(".")[0]
+
+
+def _check_boundaries(edges: set[Edge]) -> None:
+    restricted = {
+        ("orders", "dca"),
+        ("orders", "accumulation"),
+        ("ledger", "orders"),
+        ("dca", "accumulation"),
+        ("accumulation", "dca"),
+    }
+    violations = set()
+    for edge in edges:
+        source, target = _contexts(edge)
+        if (
+            (source, target) in restricted
+            or source == "kernel"
+            and source != target
+            or source == "model"
+            and target not in {"model", "kernel"}
+            or _owner(edge[0]) == "orders.exchange"
+            and _owner(edge[1]) == "orders.placement"
+        ):
+            violations.add(edge)
+    assert not violations - EXCEPTIONS, (
+        f"Unexpected dependencies: {sorted(violations - EXCEPTIONS)}"
+    )
+    assert not EXCEPTIONS - violations, (
+        f"Remove stale exceptions: {sorted(EXCEPTIONS - violations)}"
+    )
+
+
+def test_context_boundaries() -> None:
+    """Check all production modules against the exact migration inventory."""
+    edges = _graph(BACKEND)
+    _check_boundaries(edges)
+    pairs = set(map(_contexts, edges))
+    assert {(a, b) for a, b in pairs if a < b and (b, a) in pairs} == BIDIRECTIONAL
+    # D5 keeps the engine private. Only these live readers await a Phase 5 seam.
+    assert {
+        edge
+        for edge in edges
+        if _contexts(edge)[1] == "orchestration"
+        and _contexts(edge)[0] not in {"entry", "orchestration"}
+    } == {
+        ("service.data", "service.watcher_runtime"),
+        ("service.replay_candles", "service.watcher_runtime"),
+    }
+
+
+@pytest.mark.parametrize(
+    "edge",
+    [
+        ("service.trade_math", "helper.logger"),
+        ("model.opentrades", "service.orders"),
+        ("service.orders.placement.recovery", "service.accumulation"),
+        ("service.ledger.trades", "service.orders.placement.intents"),
+    ],
+)
+def test_forbidden_edge(edge: Edge) -> None:
+    """Reject forbidden dependencies at both flat and packaged paths."""
+    with pytest.raises(AssertionError, match="Unexpected dependencies"):
+        _check_boundaries(EXCEPTIONS | {edge})
+
+
+def test_exception_replacement() -> None:
+    """A same-count target swap must not inherit an old exception."""
+    edges = EXCEPTIONS - {
+        ("service.placement_recovery_entry", "service.dca.order_lifecycle")
+    }
+    with pytest.raises(AssertionError, match="Remove stale exceptions"):
+        _check_boundaries(edges)
+    edges.add(("service.placement_recovery_entry", "service.dca.engine"))
+    with pytest.raises(AssertionError, match="Unexpected dependencies"):
+        _check_boundaries(edges)
+
+
+def test_missing_member() -> None:
+    """An unrecorded move cannot shrink the guard's scope."""
+    with pytest.raises(AssertionError, match="Missing mapped modules"):
+        _check_membership((set(OWNERS) | {"model"}) - {"service.exchange"})
+
+
+def test_unmapped_service_module() -> None:
+    """A net-new service module must fail the guard closed.
+
+    Value: protects=an unmapped service module fails the guard closed; fails_when=the
+    _owner context assert is weakened, letting a net-new module shrink guard scope
+    undetected; why_new=no test pins this branch (test_missing_member covers the
+    reverse direction); seam=none; no_claim=recorded moves stay covered by the
+    missing-member check.
+    """
+    with pytest.raises(AssertionError, match="Unmapped service module"):
+        _owner("service.brand_new_module")
+
+
+def test_duplicate_module_name(tmp_path: Path) -> None:
+    """Two files mapping to one module name must fail closed.
+
+    Value: protects=a package/file name collision fails the guard closed instead of
+    hiding a module from the graph silently; fails_when=the _modules duplicate assert
+    is weakened, letting a collision drop a module without an error; why_new=no test
+    pins this branch; seam=none; no_claim=only the collision shape is pinned, not
+    directory walk order.
+    """
+    (tmp_path / "service" / "dca").mkdir(parents=True)
+    (tmp_path / "service" / "dca.py").write_text("")
+    (tmp_path / "service" / "dca" / "__init__.py").write_text("")
+    with pytest.raises(AssertionError, match="Duplicate module"):
+        _modules(tmp_path)
+
+
+def test_nested_relative_imports() -> None:
+    """Resolve package aliases, repeated reads and lazy relative imports."""
+    tree = ast.parse(
+        "from service.orders import placement as p\n"
+        "def lazy():\n"
+        "    from ..placement import repair\n"
+        "    import service.orders.placement\n"
+    )
+    modules = {"service.orders.placement", "service.orders.placement.repair"}
+    targets = _targets(tree, "service.orders.exchange", modules)
+    assert targets == modules
+    for target in targets:
+        with pytest.raises(AssertionError, match="Unexpected dependencies"):
+            _check_boundaries(
+                EXCEPTIONS | {("service.orders.exchange.clients", target)}
+            )
+
+
+def test_relative_mode_dependency() -> None:
+    """A sibling-package import inside a mode must not bypass isolation."""
+    targets = _targets(
+        ast.parse("from ..accumulation import contracts"),
+        "service.dca",
+        {"service.accumulation.contracts"},
+    )
+    assert targets == {"service.accumulation.contracts"}
+    with pytest.raises(AssertionError, match="Unexpected dependencies"):
+        _check_boundaries(EXCEPTIONS | {("service.dca.engine", targets.pop())})
+
+
+if __name__ == "__main__":
+    # Emit the complete cross-context matrix for architecture reviews.
+    counts = Counter(map(_contexts, _graph(BACKEND)))
+    for (source, target), count in sorted(counts.items()):
+        if source != target:
+            print(f"{source} -> {target}: {count}")

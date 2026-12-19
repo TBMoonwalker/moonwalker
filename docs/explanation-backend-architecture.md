@@ -183,9 +183,10 @@ Market data flows through the watcher into candles and tickers — see
 
 ## Coupling and the flat namespace
 
-Counting, per source module, the distinct first-party import statements that
-resolve into each target area (relative imports excluded; targets aggregated at
-the top-level package), the **`service/` layer is the coupling hub**:
+Counting, per source module, each distinct first-party import target — every
+distinct (source module → imported module) pair counted once (relative imports
+excluded; targets aggregated at the top-level package) — the **`service/` layer
+is the coupling hub**:
 
 | From → To | Import edges | Intra-package | → flat `service/*.py` | → other subpackages | Source modules importing |
 |---|---:|---:|---:|---:|---:|
@@ -195,8 +196,9 @@ the top-level package), the **`service/` layer is the coupling hub**:
 | `signals` → `service` | 35 | 0 | 30 | 5 | 4 |
 | `app` → `service` | 19 | 0 | 17 | 2 | 1 |
 
-Two bare `import service` statements (one in `service/accumulation/entry.py`,
-one in `controller/`) are counted in the edge totals but not split into the
+Two `from service import …` statements (one in
+`service/accumulation/entry.py`, one in `controller/orders.py`) count as bare
+`service` package edges — included in the edge totals but not split into the
 target columns.
 
 Split by target, the table is honest about where the pressure sits. Accumulation
@@ -248,6 +250,8 @@ backend work; the CI policy is in [AGENTS.md](../AGENTS.md).
 
 ## Where to go deeper
 
+- [Backend target architecture: bounded contexts and the migration plan](designs/backend-target-architecture.md)
+  — the approved target structure this map is migrating toward
 - [How a ticker becomes a DCA order](explanation-dca-trading.md)
 - [How market data flows: tickers, candles, and the watcher](explanation-market-data.md)
 - [Signal admission and entry sizing](explanation-signal-admission.md)
@@ -265,11 +269,15 @@ backend work; the CI policy is in [AGENTS.md](../AGENTS.md).
 The counts above come from a one-off AST scan of `backend/` at commit
 `ce126ad9`. Method: parse every `backend/**/*.py` with Python's `ast` (no
 application import); LOC = physical lines; classes/methods = `ClassDef` and
-function bodies; import edges count each distinct import statement per source
-module once (relative imports excluded), aggregated by (source package → target
+function bodies. Import edges count each **distinct (source module → imported
+first-party module) pair** once per source module (relative imports excluded);
+a `from service import X` statement counts as one bare `service` package edge
+(not resolved to submodules); edges aggregate by (source package → target
 top-level package), where the source side distinguishes `service/` subpackages;
 the coupling table additionally splits those edges into intra-package,
 flat-target and other-subpackage groups. Source counts exclude
-`backend/tests/`; the test counts are measured from it.
+`backend/tests/`; the test counts are measured from it. The rule was
+re-verified on 2026-12-19 by re-scan: it reproduces every recorded coupling
+figure exactly (298/102/52/35/19 and the accumulation→model 33).
 Re-run an equivalent scan against the commit you care about before citing a
 specific number.
