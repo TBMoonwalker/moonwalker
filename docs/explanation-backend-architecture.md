@@ -11,43 +11,54 @@ Numbers in this doc are a baseline measured at commit
 `ce126ad9f2d697f5b04bf2f8186da1faa8d47648` (branch `feature/prepare-refactoring`)
 by an AST scan of `backend/` (no application import): 223 source modules /
 73,393 LOC, 179 test modules / 84,302 LOC, 352 classes, 970 top-level
-functions, and 108 top-level `service/*.py` files. Test counts exclude
-`backend/tests/`. Re-measure before trusting a specific count after large
-changes; the method is recorded under [Reproducing the baseline](#reproducing-the-baseline).
+functions, and 108 top-level `service/*.py` files. Source counts exclude
+`backend/tests/`; the test counts are measured from it. Re-measure before
+trusting a specific count after large changes; the method is recorded under
+[Reproducing the baseline](#reproducing-the-baseline).
 
 ## The layered map
 
 ```
-                 signals/ (ASAP, SymSignals, CSV, WebSocket plugins)
-                 operator (REST/WS clients)
-                 startup recovery (PlacementRecoveryEntry)
-                              |
-                    controller/  (REST + WebSocket endpoints, 14 modules)
-                              |   resolves services via runtime proxies
-                 service/runtime_services.py  +  app.py lifespan
-                 (startup order, task supervision, shutdown)
-                              |
-        +---------------------+----------------------+
-        |                     |                      |
-  service/dca/         service/accumulation/    ~108 flat service/*.py
-  (Dynamic DCA engine,  (accumulation holdings   (shared execution, config,
-   16 modules, 10.3k)    lifecycle, 48 mods,     watcher, market data,
-                         17k)                    strategies, analytics, ...)
-        |                     |                      |
-        +---------- PlacementWorkflow + shared exchange_* transport -----------+
-                              |
-                        model/  (Tortoise ORM, 24 modules)
-                              |
-                          SQLite
+          operator (REST/WS clients)                signals/ (ASAP, SymSignals,
+                        |                            CSV, WebSocket plugins)
+                        |                                  |
+              controller/  (REST + WebSocket         signal admission: plugins
+               endpoints, 14 modules;                call service-layer
+               resolves services via                admission directly —
+               runtime proxies)                     no controller hop
+                        |                                  |
+                        +----------------+-----------------+
+                                         |
+                    service/runtime_services.py  +  app.py lifespan
+                    (startup order, task supervision, shutdown;
+                     placement recovery reconciles intents and the
+                     accumulation runtime recovers here at startup,
+                     before controllers serve)
+                                         |
+        +--------------------------------+--------------------------------+
+        |                                |                                |
+  service/dca/                   service/accumulation/               ~108 flat service/*.py
+  (Dynamic DCA engine,           (accumulation holdings               (shared execution, config,
+   16 modules, 10.3k)             lifecycle, 48 mods, 17k)            watcher, market data,
+                                                                       strategies, analytics, ...)
+        |                                |                                |
+        +------------- PlacementWorkflow + shared exchange_* transport ---+
+                                         |
+                                  model/  (Tortoise ORM, 24 modules)
+                                         |
+                                     SQLite
    cross-cutting: helper/ (logging, cache, datetime, async)
 ```
 
-Read it top-down: entry points feed the **controller** layer, which resolves
-business services through runtime proxies; the **service** layer is where the
-two trade-mode engines and the shared execution machinery live; everything
-persists through **model/** (Tortoise ORM over SQLite). `helper/` is
-cross-cutting (logging, caching, datetime, async), and `signals/` are plugins
-that push trade signals into admission.
+Read it top-down: operator traffic feeds the **controller** layer, which
+resolves business services through runtime proxies; signal plugins bypass the
+controllers and push trade signals straight into service-layer admission. The
+**service** layer is where the two trade-mode engines and the shared execution
+machinery live; everything persists through **model/** (Tortoise ORM over
+SQLite). Startup recovery is a lifespan step, not a request path: `app.py`
+reconciles placement intents and recovers the accumulation runtime before
+controllers serve. `helper/` is cross-cutting (logging, caching, datetime,
+async).
 
 ## The layers
 
@@ -172,22 +183,31 @@ Market data flows through the watcher into candles and tickers — see
 
 ## Coupling and the flat namespace
 
-Counting distinct (source module → imported module) first-party pairs, the
-**`service/` layer is the coupling hub**:
+Counting, per source module, the distinct first-party import statements that
+resolve into each target area (relative imports excluded; targets aggregated at
+the top-level package), the **`service/` layer is the coupling hub**:
 
-| From → To | Distinct import pairs | Source modules importing |
-|---|---:|---:|
-| `service/accumulation` → `service` | 298 | 45 of 48 |
-| `service/dca` → `service` | 102 | 13 |
-| `controller` → `service` | 52 | 11 |
-| `signals` → `service` | 35 | 4 |
-| `app` → `service` | 19 | 1 |
+| From → To | Import edges | Intra-package | → flat `service/*.py` | → other subpackages | Source modules importing |
+|---|---:|---:|---:|---:|---:|
+| `service/accumulation` → `service` | 298 | 193 | 104 | 0 | 45 of 48 |
+| `service/dca` → `service` | 102 | 29 | 73 | 0 | 13 |
+| `controller` → `service` | 52 | 0 | 39 | 12 | 11 |
+| `signals` → `service` | 35 | 0 | 30 | 5 | 4 |
+| `app` → `service` | 19 | 0 | 17 | 2 | 1 |
 
-The heaviest edges are *internal* to the service area — accumulation and dca
-importing the flat `service/*.py` modules. That is the quantified case for the
-flat namespace being the main structural pressure point: only `dca/` and
-`accumulation/` are packaged, while ~108 modules share one flat directory and
-are organized by name prefix alone.
+Two bare `import service` statements (one in `service/accumulation/entry.py`,
+one in `controller/`) are counted in the edge totals but not split into the
+target columns.
+
+Split by target, the table is honest about where the pressure sits. Accumulation
+and dca have no cross-subpackage edges at all; their totals are dominated by
+*intra-package* imports (193 of 298 and 29 of 102) — cohesion inside the
+packaged engines, not pressure on the flat namespace. The flat-target edges —
+104 from accumulation and 73 from dca — are still the heaviest cross-package
+coupling in the backend, and that is the quantified case for the flat namespace
+being the main structural pressure point: only `dca/` and `accumulation/` are
+packaged, while ~108 modules share one flat directory and are organized by name
+prefix alone.
 
 Two more coupling facts worth knowing before repackaging:
 
@@ -245,9 +265,11 @@ backend work; the CI policy is in [AGENTS.md](../AGENTS.md).
 The counts above come from a one-off AST scan of `backend/` at commit
 `ce126ad9`. Method: parse every `backend/**/*.py` with Python's `ast` (no
 application import); LOC = physical lines; classes/methods = `ClassDef` and
-function bodies; import edges count each distinct (source module → imported
-first-party module) pair once, aggregated by (source package → target package),
-where the source side distinguishes `service/` subpackages and the target side
-aggregates at the top-level package. Test counts exclude `backend/tests/`.
+function bodies; import edges count each distinct import statement per source
+module once (relative imports excluded), aggregated by (source package → target
+top-level package), where the source side distinguishes `service/` subpackages;
+the coupling table additionally splits those edges into intra-package,
+flat-target and other-subpackage groups. Source counts exclude
+`backend/tests/`; the test counts are measured from it.
 Re-run an equivalent scan against the commit you care about before citing a
 specific number.
