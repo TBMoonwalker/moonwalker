@@ -355,6 +355,64 @@ price/cost). For a proven fill (filled > 0) without evidence figures, fail
 closed (keep armed / quarantine with a reason code) instead of booking the
 full requested quote, or clamp the fallback to evidence-only arithmetic.
 
+### Resolve INDETERMINATE placement intents at runtime (authoritative lookup)
+
+**Status:** Recorded 2026-12-19 from the TP-limit QA run (clock-skew incident:
+two proactive TP limit sells went INDETERMINATE during a binance `-1021`
+timestamp-rejection window and never landed; price then traded above TP for
+~13h (NEAR/USDC) and ~6h (BCH/USDC) while the fail-closed dedupe guard
+correctly blocked re-arming). Proposal — not shipped; behavior change in the
+orders/placement domain, so it gets its own slice and review.
+
+**Seam:** authoritative resolution of non-acknowledged placements runs only
+at startup: `PlacementRecoveryEntry`/`PlacementReconciler` are driven by the
+lifespan `_run_startup_step("exchange placement reconciliation", ...)` in
+`backend/app.py`. The per-cycle DCA TP reconciliation
+(`backend/service/dca/order_lifecycle.py`
+`_reconcile_tp_limit_order_locked`) only handles acknowledged orders
+(`tp_limit_order_id` on the trade row) and never looks up INDETERMINATE
+placements by client id.
+
+**Invariant:** never resubmit an indeterminate placement without authoritative
+venue confirmation, and never let an unresolvable intent block a fresh arm
+longer than the venue's absence can be proven. A runtime pass looks up each
+INDETERMINATE intent by `client_order_id`: FOUND resumes the existing
+reconciliation path for that intent; NOT_FOUND transitions it to the terminal
+rejection the startup pass uses (`exchange_identity_not_found`), which
+unblocks re-arming (terminal states are excluded from `prepare()`'s
+NONTERMINAL dedupe filter); UNAVAILABLE leaves the intent untouched and
+keeps waiting. The no-resend-on-uncertainty rule and the fail-closed dedupe
+stay exactly as they are — only the timing of the authoritative confirmation
+moves from startup-only to runtime.
+
+**What:** add a runtime recovery pass (periodic, or hooked into the existing
+placement-recovery wiring) that enumerates non-terminal INDETERMINATE intents
+(`PlacementIntentService.list_nonterminal`) and runs the existing
+lookup-by-client-id path for each, reusing `PlacementReconciler` /
+`intents.transition` semantics rather than new state logic. In-slice
+decision: which indeterminate actions are safe to resolve at runtime
+(limit-sell TP placements are the proven case; buy/cancel rows may need to
+keep the quarantine path).
+
+**Verify:** extend `backend/tests/test_placement_recovery_entry.py` /
+`test_process_crash_recovery.py` (or a focused new test) with: INDETERMINATE +
+venue NOT_FOUND → rejected → the next `prepare()` creates a fresh intent (re-arm
+unblocked); INDETERMINATE + lookup failure → state unchanged; the
+acknowledged-order reconciliation path unchanged. Run the full shipment gate.
+
+**Why:** in the 2026-12-19 incident the protective orders were missing for
+hours while prices sat above TP, and recovery waited for a restart because
+authoritative resolution is startup-only; FIL/TIA hit the same class (resolved
+at the next restart, trades closed shortly after, no residual exposure). With
+runtime resolution the window shrinks to one recovery cycle after venue
+reachability returns.
+
+**Constraints:** own slice — do not bundle into Wave 1 or a dependency
+changeset. Must not introduce resubmission-on-uncertainty. Coverage floors of
+touched placement modules fail closed until migrated.
+
+**Priority:** P2
+
 ## Completed
 
 Completed and closed entries live in the
