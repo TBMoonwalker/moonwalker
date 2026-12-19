@@ -56,6 +56,7 @@ dashboard clients can connect to that instance.
 - [Product record](../PRODUCT.md)
 - [Design system](../DESIGN.md)
 - [Project backlog](../TODOS.md)
+- [Completed-work archive](../TODOS-archive.md)
 - [Release notes](../CHANGELOG.md)
 
 This index describes maintained documentation. Temporary agent plans and local

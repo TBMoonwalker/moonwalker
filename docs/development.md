@@ -32,7 +32,8 @@ For the operator-facing behavior, see [safety-order sizing](dynamic-so.md),
   entry-only semantics, server-side append, and full-form replacement limits.
 - [Product record](../PRODUCT.md) and [design system](../DESIGN.md):
   durable product and visual constraints.
-- [Project backlog](../TODOS.md): unfinished work and completed-item history.
+- [Project backlog](../TODOS.md): unfinished work; completed items live in
+  the [TODOS archive](../TODOS-archive.md).
 
 Dynamic DCA and accumulation are supported trade modes. Accumulation retains
 managed inventory until an explicit sale and does not use DCA's automatic exits.
