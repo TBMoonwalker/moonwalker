@@ -23,6 +23,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+import service.orders
 from service.orders import __all__ as PUBLIC_SURFACE
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -111,3 +113,19 @@ def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
 def test_public_surface_is_curated() -> None:
     """The surface exports the cross-context entry points, nothing else."""
     assert PUBLIC_SURFACE == CURATED_SURFACE
+
+
+def test_unknown_attribute_raises_attribute_error() -> None:
+    """Names outside the curated surface fail like any missing attribute.
+
+    Value: protects=service.orders raises AttributeError for names outside
+        the curated surface, keeping hasattr() and introspection honest;
+        fails_when=__getattr__ returns None, raises a non-AttributeError,
+        or defaults unknown names to an import; why_new=the sibling guards
+        probe curated resolution and import isolation only, so a broken
+        fallback passed green; seam=none (in-process attribute probe);
+        no_claim=runtime import isolation (the fresh-process guards pin
+        that separately).
+    """
+    with pytest.raises(AttributeError, match="has no attribute"):
+        service.orders.MissingCuratedName
