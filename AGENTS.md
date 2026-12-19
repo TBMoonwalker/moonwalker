@@ -17,10 +17,13 @@ Codex, and OpenCode) when working with code in this repository.
 
 ## Build, Lint, and Test Commands
 
-### Mandatory CI Check
+### CI Check (Shipment Gate)
 
-- After every code change, run CI from the scripts directory directly:
-  `cd scripts && ./ci.sh`
+- The full CI suite is the shipment gate, not a per-change requirement: run it
+  from the scripts directory directly (`cd scripts && ./ci.sh`) when the
+  `/gstack-ship` skill is used to ship — the same command its pregate runner
+  executes. For quick verification between changes, use the Health Stack
+  per-dimension checks below.
 - `ci.sh` and `run.sh` discover the pinned Node.js (26.x)/npm (11.x) runtime
   automatically, including Homebrew-installed Node on macOS. For direct `npm`
   invocations outside those scripts, put Homebrew `node` on PATH first when it
@@ -131,10 +134,10 @@ cd backend && ../.venv/bin/python app.py
 
 ## Health Stack
 
-Per-dimension health checks for quick verification. After every code change,
-`cd scripts && ./ci.sh` remains the mandatory gate and supersedes the commands
-below for everything it covers (it carries the coverage ratchet and the strict
-dependency audit). `shellcheck` and `gbrain doctor` are additional local checks
+Per-dimension health checks for quick verification. These are the
+day-to-day checks; the full `cd scripts && ./ci.sh` run is the shipment
+gate (see CI Check above) and carries the coverage ratchet and the strict
+dependency audit. `shellcheck` and `gbrain doctor` are additional local checks
 that are not part of `ci.sh`.
 
 The `- key: command` rows below are parsed by gstack (`gstack-checks`); see
@@ -416,7 +419,8 @@ High-frequency mappings for this repo:
   inherit an activated virtual environment or PATH.
 - After writing a Python file, run
   `./.venv/bin/python -m ruff format path/to/file.py` from the repository root
-  if automatic formatting did not run, then run the mandatory CI check.
+  if automatic formatting did not run, then run the relevant Health Stack
+  checks (full CI is the shipment gate; see CI Check above).
 - Keep imports ordered (standard library, third-party, local application), one
   per line; avoid wildcard imports.
 - One logical statement per line. Avoid abbreviations unless widely understood.
@@ -531,7 +535,8 @@ High-frequency mappings for this repo:
 
 ### Pre-Merge Gate
 
-The mandatory `cd scripts && ./ci.sh` check is the pre-merge gate: format,
+`cd scripts && ./ci.sh` is the pre-merge gate, executed by the
+`/gstack-ship` pregate: format,
 lint, import sort, type check, backend guardrails, dependency-lock policy,
 backend tests with the coverage ratchet, frontend type check/tests/coverage/
 build, and dependency audits. Documentation-only changes: link verification

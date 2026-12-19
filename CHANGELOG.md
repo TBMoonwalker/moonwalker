@@ -6,6 +6,10 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Added
 
+- **A map of the Python backend for contributors.** A new architecture
+  overview lays out the backend's layers, the trade-mode execution boundary,
+  the key classes and coupling hotspots, and how to reproduce the measured
+  baseline — the starting point for finding the owner of a change.
 - **Place manual limit buys on open deals and watch them fill.** The open-trades
   More menu offers Manual buy (real order) with market or limit pricing, a
   confirmation dialog that shows spendable capital and the venue, an evidence

@@ -32,7 +32,8 @@ For the operator-facing behavior, see [safety-order sizing](dynamic-so.md),
   entry-only semantics, server-side append, and full-form replacement limits.
 - [Product record](../PRODUCT.md) and [design system](../DESIGN.md):
   durable product and visual constraints.
-- [Project backlog](../TODOS.md): unfinished work and completed-item history.
+- [Project backlog](../TODOS.md): unfinished work; completed items live in
+  the [TODOS archive](../TODOS-archive.md).
 
 Dynamic DCA and accumulation are supported trade modes. Accumulation retains
 managed inventory until an explicit sale and does not use DCA's automatic exits.
@@ -148,7 +149,9 @@ remains an on-demand check rather than a CI gate.
 
 Follow [AGENTS.md](../AGENTS.md), [dependency policy](dependencies.md), and the
 [pre-update supply-chain review workflow](howto-update-dependencies.md).
-After code changes, run `./ci.sh` from `scripts/`; on macOS, put Homebrew
+The full CI run (`./ci.sh` from `scripts/`) is the shipment gate, executed by
+`/gstack-ship`; use the Health Stack checks in AGENTS.md for quick
+verification between changes. On macOS, put Homebrew
 `node` (26.x) on PATH as documented in AGENTS.md. Documentation-only changes should
 verify relative links, source-backed claims, and `git diff --check`.
 

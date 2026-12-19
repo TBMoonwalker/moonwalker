@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 
 /**
- * Rendered accessibility verification (TODOS.md "Verify remaining rendered
- * accessibility observations", planned 2026-11-10):
+ * Rendered accessibility verification (TODOS-archive.md "Verify remaining
+ * rendered accessibility observations", planned 2026-11-10):
  *
  * - V2 pagination touch targets: 44x44px item boxes on phone width (the
  *   DESIGN.md "minimum 44px touch targets on mobile" rule), and the 28px Naive

@@ -1,0 +1,275 @@
+# Backend architecture: the map of Moonwalker's Python side
+
+This is the top-down map of the backend: the layers, the packages that own
+each concern, where the weight and the coupling actually sit, and the seams a
+change should move through. It is deliberately a **map, not a manual** — each
+subsystem links to its maintained explanation or reference instead of repeating
+it. Start here to find the owner of a change, then follow the link for the
+behavior you must preserve.
+
+Numbers in this doc are a baseline measured at commit
+`ce126ad9f2d697f5b04bf2f8186da1faa8d47648` (branch `feature/prepare-refactoring`)
+by an AST scan of `backend/` (no application import): 223 source modules /
+73,393 LOC, 179 test modules / 84,302 LOC, 352 classes, 970 top-level
+functions, and 108 top-level `service/*.py` files. Source counts exclude
+`backend/tests/`; the test counts are measured from it. Re-measure before
+trusting a specific count after large changes; the method is recorded under
+[Reproducing the baseline](#reproducing-the-baseline).
+
+## The layered map
+
+```
+          operator (REST/WS clients)                signals/ (ASAP, SymSignals,
+                        |                            CSV, WebSocket plugins)
+                        |                                  |
+              controller/  (REST + WebSocket         signal admission: plugins
+               endpoints, 14 modules;                call service-layer
+               resolves services via                admission directly —
+               runtime proxies)                     no controller hop
+                        |                                  |
+                        +----------------+-----------------+
+                                         |
+                    service/runtime_services.py  +  app.py lifespan
+                    (startup order, task supervision, shutdown;
+                     placement recovery reconciles intents and the
+                     accumulation runtime recovers here at startup,
+                     before controllers serve)
+                                         |
+        +--------------------------------+--------------------------------+
+        |                                |                                |
+  service/dca/                   service/accumulation/               ~108 flat service/*.py
+  (Dynamic DCA engine,           (accumulation holdings               (shared execution, config,
+   16 modules, 10.3k)             lifecycle, 48 mods, 17k)            watcher, market data,
+                                                                       strategies, analytics, ...)
+        |                                |                                |
+        +------------- PlacementWorkflow + shared exchange_* transport ---+
+                                         |
+                                  model/  (Tortoise ORM, 24 modules)
+                                         |
+                                     SQLite
+   cross-cutting: helper/ (logging, cache, datetime, async)
+```
+
+Read it top-down: operator traffic feeds the **controller** layer, which
+resolves business services through runtime proxies; signal plugins bypass the
+controllers and push trade signals straight into service-layer admission. The
+**service** layer is where the two trade-mode engines and the shared execution
+machinery live; everything persists through **model/** (Tortoise ORM over
+SQLite). Startup recovery is a lifespan step, not a request path: `app.py`
+reconciles placement intents and recovers the accumulation runtime before
+controllers serve. `helper/` is cross-cutting (logging, caching, datetime,
+async).
+
+## The layers
+
+### Entry: `app.py` + `runtime_services.py`
+
+`app.py` (776 LOC) is the Litestar entrypoint: it builds the app, owns the
+lifespan (startup order, supervised background tasks, shutdown), and wires the
+signal plugins, watcher, and housekeeper. `service/runtime_services.py`
+constructs the service graph and hands controllers runtime proxies, so
+controllers depend on service *seams*, not concrete wiring. This is the
+**runtime ownership** that the static import graph cannot show — startup order,
+cancellation, and construction-time shared state (for example `Watcher`
+publishing shared state at construction) determine which seams can move safely.
+
+### `controller/` — 14 modules, 3,097 LOC
+
+REST and WebSocket endpoints. Each module is a thin adapter over services:
+`orders`, `trades`, `accumulation`, `config`, `strategies`, `statistics`,
+`analytics`, `backtest`, `data`, `monitoring`, `autopilot_memory`,
+`responses` (shared response shapes), and `frontend` (static/SPA delivery and
+the staging check). Controllers resolve services through the runtime proxies;
+they do not own business logic.
+
+### `service/` — the business-logic layer
+
+This is where the weight is, and it is split three ways:
+
+- **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
+  `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
+  `finalization.py` (persistence + closed-trade stats), and the limit /
+  fallback / sell-policy / dust modules. See
+  [How a ticker becomes a DCA order](explanation-dca-trading.md).
+- **`service/accumulation/`** (48 modules, 16,991 LOC) — the accumulation
+  holdings lifecycle: `runtime.py` (orchestration), `custody.py`, `entry.py`,
+  `execution.py`, `accounting.py`, `performance.py`, `dust.py`, `exchange.py`
+  (the mode's exchange adapter). See
+  [Why accumulation has its own lifecycle](explanation-accumulation-lifecycle.md)
+  and the [accumulation reference](accumulation.md).
+- **~108 flat `service/*.py` modules** — everything else, organized by name
+  prefix rather than packages. The largest prefix groups: `exchange_*` (12),
+  `strategy_*` (8), `order_*` (7), `config_*` (6), `placement_*` (6),
+  `lifecycle_*` (4), `data_*` (3), `watcher_*` (3), `trade_*` (3). Each
+  domain's god class is the unpinned base module (`exchange.py`, `config.py`,
+  `data.py`, `watcher.py`, `trades.py`) sitting alongside its prefixed helpers
+  — e.g. `Exchange` in `exchange.py` delegates to the twelve `exchange_*`
+  managers. This flat namespace is the backend's main structural pressure point
+  (see [Coupling and the flat namespace](#coupling-and-the-flat-namespace)).
+
+### `model/` — 24 modules, 1,076 LOC
+
+Tortoise ORM models over SQLite: `opentrades`, `closedtrades`, `trades`,
+`tradeexecutions`, `placementintent`, `appconfig`, `upnlhistory`, `tickers`,
+`strategybuilder`, the autopilot-memory models, and the migration ledgers
+(`schemamigration`, `configmigration`). The ORM layer is a widely-imported
+leaf — and, notably, not a one-way leaf (see below).
+
+### Cross-cutting: `helper/` and `signals/`
+
+`helper/` (6 modules, 560 LOC) holds the shared foundations: `logger` (the
+single log-directory anchor), `async_cache`, `async_completion`, `datetimes`,
+`utils`. `signals/` (5 modules, 1,913 LOC) holds the signal plugins — `asap`,
+`sym_signals`, `csv_signal`, `websocket_signal` — each implementing the
+`SignalPlugin` contract (`run()` / `shutdown()`). See
+[Signal admission and entry sizing](explanation-signal-admission.md) and
+[signals reference](signals.md).
+
+## The two trade modes and the shared execution boundary
+
+Moonwalker supports two trade modes with **mode-owned accounting** over a
+**shared execution substrate**. The boundary is the single most important thing
+to understand before changing order behavior:
+
+```text
+signals / operator / recovery
+             |
+     mode authorization and accounting
+       /                          \
+ dca/exchange                 accumulation/exchange
+       \                          /
+       PlacementWorkflow + shared exchange transport
+              exact execution/fee evidence
+       /                          \
+ DCA deal persistence         accumulation inventory
+ dca/dust -> atomic archive   accumulation/dust -> exact lifecycle archive
+```
+
+- `PlacementWorkflow.begin` prepares and claims classic orders; accumulation
+  retains its transactional activation/capital checks when claiming its orders.
+  Once claimed, both modes use `PlacementWorkflow.submit` to journal accepted
+  evidence or uncertain outcomes.
+- The shared `exchange_*` managers own CCXT submission, precision, balance, fee
+  evidence, and bounded order lookup. `ExchangeOrderReport` (in
+  `exchange_types.py`) owns exact cumulative fill facts.
+- The common workflow does **not** choose strategies, acquire capital, or
+  authorize sales. The shared layer never substitutes DCA deal accounting for
+  accumulation inventory accounting.
+
+The full ownership table and the durability/recovery contract live in
+[development.md § Shared order execution ownership](development.md#shared-order-execution-ownership),
+[reference-placement-recovery.md](reference-placement-recovery.md), and
+[reference-exchange.md](reference-exchange.md).
+
+## Where the weight is: key classes and hotspots
+
+These are the largest classes by method count — the natural first candidates
+when a refactor needs a seam, and the places where a change is most likely to
+have blast radius:
+
+| Class | Module | Methods | LOC | Note |
+|---|---|---:|---:|---|
+| `Watcher` | `service/watcher.py` | 59 | 1,248 | Most methods; publishes shared state at construction |
+| `DcaOrderLifecycle` | `service/dca/order_lifecycle.py` | 57 | 4,092 | Largest module; DCA execution lifecycle |
+| `Exchange` | `service/exchange.py` | 47 | 1,317 | Already delegates client/order work to `exchange_*` managers |
+| `Database` | `service/database.py` | 46 | 2,059 | Init + schema migration + residue gates |
+| `Trades` | `service/trades.py` | 41 | 1,078 | Trade queries/pagination |
+| `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
+| `Config` | `service/config.py` | 33 | 844 | DB-persisted config singleton |
+| `Statistic` | `service/statistic.py` | 31 | 898 | Analytics/timeline |
+
+Market data flows through the watcher into candles and tickers — see
+[How market data flows](explanation-market-data.md).
+
+## Coupling and the flat namespace
+
+Counting, per source module, the distinct first-party import statements that
+resolve into each target area (relative imports excluded; targets aggregated at
+the top-level package), the **`service/` layer is the coupling hub**:
+
+| From → To | Import edges | Intra-package | → flat `service/*.py` | → other subpackages | Source modules importing |
+|---|---:|---:|---:|---:|---:|
+| `service/accumulation` → `service` | 298 | 193 | 104 | 0 | 45 of 48 |
+| `service/dca` → `service` | 102 | 29 | 73 | 0 | 13 |
+| `controller` → `service` | 52 | 0 | 39 | 12 | 11 |
+| `signals` → `service` | 35 | 0 | 30 | 5 | 4 |
+| `app` → `service` | 19 | 0 | 17 | 2 | 1 |
+
+Two bare `import service` statements (one in `service/accumulation/entry.py`,
+one in `controller/`) are counted in the edge totals but not split into the
+target columns.
+
+Split by target, the table is honest about where the pressure sits. Accumulation
+and dca have no cross-subpackage edges at all; their totals are dominated by
+*intra-package* imports (193 of 298 and 29 of 102) — cohesion inside the
+packaged engines, not pressure on the flat namespace. The flat-target edges —
+104 from accumulation and 73 from dca — are still the heaviest cross-package
+coupling in the backend, and that is the quantified case for the flat namespace
+being the main structural pressure point: only `dca/` and `accumulation/` are
+packaged, while ~108 modules share one flat directory and are organized by name
+prefix alone.
+
+Two more coupling facts worth knowing before repackaging:
+
+- **`model/` is a widely-imported leaf, not the top target.** 33 accumulation
+  modules import it (mostly bare `import model`, ~one target per module);
+  `controller` → `model` reaches only 2 modules.
+- **The ORM dependency runs bidirectionally.** `backend/model/opentrades.py`
+  imports `service.lifecycle_types` for persisted defaults. That is a
+  package-level cycle risk: when you package the flat `service/` namespace,
+  keep this edge in mind so you do not tighten it into a real import cycle.
+
+## Runtime ownership (what imports do not show)
+
+The import graph is necessary but not sufficient. Three things that decide
+whether a seam is safe to move are invisible to it:
+
+1. **Startup order and supervision** — owned by the `app.py` lifespan and
+   `runtime_services.py`; controllers get services through runtime proxies.
+2. **Construction-time shared state** — for example `Watcher` publishes shared
+   state when it is constructed, so moving `Watcher` changes who sees that state.
+3. **Transaction boundaries** — the durability/recovery contract (placement
+   intents, execution journaling, reservation release) is defined by
+   [reference-placement-recovery.md](reference-placement-recovery.md), and the
+   crash-recovery tests (`backend/tests/test_process_crash_recovery.py`) prove
+   it: after a kill between exchange acceptance and fill recording, recovery
+   yields exactly one submission, one execution row, a completed intent, and a
+   released reservation.
+
+## The safety net
+
+A change here is only as safe as the net that catches it. The backend carries
+179 test modules (~84k LOC, more than 1:1 against source), a file-path-pinned
+coverage ratchet (`scripts/check_coverage_thresholds.py`, 24 critical module
+paths), structural guard tests (for example
+`backend/tests/test_orders_split_guards.py`), and `cd scripts && ./ci.sh` as
+the shipment gate. Behavior-preserving change is the expectation for most
+backend work; the CI policy is in [AGENTS.md](../AGENTS.md).
+
+## Where to go deeper
+
+- [How a ticker becomes a DCA order](explanation-dca-trading.md)
+- [How market data flows: tickers, candles, and the watcher](explanation-market-data.md)
+- [Signal admission and entry sizing](explanation-signal-admission.md)
+- [Why accumulation has its own lifecycle](explanation-accumulation-lifecycle.md)
+- [Autopilot Memory: how symbol trust is learned](explanation-autopilot-memory.md)
+- [Developer documentation, ownership, and shared execution ownership](development.md)
+- [Durable placement intents and recovery](reference-placement-recovery.md)
+- [Exchange service and placement guarantees](reference-exchange.md)
+- [Capital budget: admission and reservation contract](reference-capital-budget.md)
+- [Trade ledger data model](reference-trade-ledger.md)
+- [Accumulation mode reference](accumulation.md) · [Strategies](strategies.md) · [Signals](signals.md) · [Configuration](configuration.md)
+
+## Reproducing the baseline
+
+The counts above come from a one-off AST scan of `backend/` at commit
+`ce126ad9`. Method: parse every `backend/**/*.py` with Python's `ast` (no
+application import); LOC = physical lines; classes/methods = `ClassDef` and
+function bodies; import edges count each distinct import statement per source
+module once (relative imports excluded), aggregated by (source package → target
+top-level package), where the source side distinguishes `service/` subpackages;
+the coupling table additionally splits those edges into intra-package,
+flat-target and other-subpackage groups. Source counts exclude
+`backend/tests/`; the test counts are measured from it.
+Re-run an equivalent scan against the commit you care about before citing a
+specific number.
