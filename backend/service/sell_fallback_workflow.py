@@ -6,16 +6,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,
 )
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,
     build_derived_operation_id,
 )
-from service.placement_workflow import PlacementWorkflow
+from service.orders.placement.workflow import PlacementWorkflow
 
 PersistLimitFallback = Callable[
     [dict[str, Any], dict[str, Any], str],

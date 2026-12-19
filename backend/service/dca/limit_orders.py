@@ -5,9 +5,9 @@ from typing import Any
 import ccxt.async_support as ccxt
 from service.dca.limit_sell import build_market_fallback_status
 from service.dca.sell_status import build_partial_sell_status
-from service.exchange_contexts import LimitSellPlacementContext
-from service.exchange_limit_order_manager import ExchangeLimitOrderManager
-from service.exchange_types import ExchangeOrderPayload
+from service.orders.exchange.contexts import LimitSellPlacementContext
+from service.orders.exchange.evidence_types import ExchangeOrderPayload
+from service.orders.exchange.orders_limit import ExchangeLimitOrderManager
 
 
 class DcaLimitOrderManager(ExchangeLimitOrderManager):

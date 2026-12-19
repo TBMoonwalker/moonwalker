@@ -27,6 +27,13 @@ from service.dca.recovery_sizing import (
 )
 from service.lifecycle_types import TradeExposureState, TradeLifecycleMode
 from service.order_payloads import format_trade_datetime, trade_datetime_from_ms
+from service.orders.placement.intents import (
+    QuarantineResolution,
+    RecoveryTarget,
+    mark_placement_persisted_in_transaction,
+    mark_placements_persisted_in_transaction,
+    validate_repair_target_in_transaction,
+)
 from service.persistence_records import (
     ClosedTradePersistenceRecord,
     ClosedTradeSummaryRecord,
@@ -38,13 +45,6 @@ from service.persistence_records import (
     TradeExecutionRecord,
     TradePersistenceRecord,
     UnsellableTradePersistenceRecord,
-)
-from service.placement_intents import (
-    QuarantineResolution,
-    RecoveryTarget,
-    mark_placement_persisted_in_transaction,
-    mark_placements_persisted_in_transaction,
-    validate_repair_target_in_transaction,
 )
 from service.replay_candles import archive_replay_candles_for_deal
 from service.replay_repair_queue import replay_repair_queue

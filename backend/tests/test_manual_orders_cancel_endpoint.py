@@ -62,7 +62,7 @@ from controller import orders as orders_controller
 from service.capital_budget import CapitalBudgetService, load_pending_capital
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,
     build_derived_operation_id,

@@ -6,15 +6,18 @@ from decimal import Decimal, localcontext
 from typing import Any, Protocol
 
 import ccxt.async_support as ccxt
-from service.exchange_helpers import aggregate_matched_trades, is_matching_order_id
-from service.exchange_types import (
+from service.orders.exchange.evidence_types import (
     ExchangeOrderPayload,
     ExchangeOrderReport,
     ParsedOrderStatus,
     decimal_evidence,
 )
-from service.feedback_accounting import (
+from service.orders.exchange.feedback_accounting import (
     execution_accounting,
+)
+from service.orders.exchange.helpers import (
+    aggregate_matched_trades,
+    is_matching_order_id,
 )
 
 

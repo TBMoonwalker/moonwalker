@@ -18,14 +18,14 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.exchange_capabilities import (
+from service.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
     exchange_execution_scope,
 )
-from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,

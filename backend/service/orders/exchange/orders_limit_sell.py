@@ -6,8 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 import ccxt.async_support as ccxt
-from service.exchange_capabilities import ExchangeSubmissionIndeterminate
-from service.exchange_types import ExchangeOrderPayload
+from service.orders.exchange.capabilities import ExchangeSubmissionIndeterminate
+from service.orders.exchange.evidence_types import ExchangeOrderPayload
 
 
 class ExchangeLimitSellManager:

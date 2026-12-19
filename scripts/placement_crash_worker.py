@@ -11,15 +11,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from tortoise import Tortoise
-from tortoise.transactions import in_transaction
-
 import model
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
 )
-from service.placement_intents import (
+from service.orders.placement.intents import (
     NONTERMINAL_PLACEMENT_STATES,
     PlacementAction,
     PlacementIntentService,
@@ -27,7 +24,9 @@ from service.placement_intents import (
     deserialize_placement_payload,
     mark_placement_persisted_in_transaction,
 )
-from service.placement_reconciliation import PlacementReconciler
+from service.orders.placement.reconciliation import PlacementReconciler
+from tortoise import Tortoise
+from tortoise.transactions import in_transaction
 
 PROCESS_KILLED_EXIT_CODE = 86
 LIVE_CONFIG = {
@@ -103,18 +102,14 @@ class DurableFakeExchangeAdapter:
         """Resolve an exchange order using the production typed lookup contract."""
         del exchange_order_id
         if not client_order_id:
-            return ExchangeOrderLookupResult(
-                status=ExchangeOrderLookupStatus.NOT_FOUND
-            )
+            return ExchangeOrderLookupResult(status=ExchangeOrderLookupStatus.NOT_FOUND)
         result = await self._invoke(
             "lookup",
             "--client-order-id",
             client_order_id,
         )
         if result is None:
-            return ExchangeOrderLookupResult(
-                status=ExchangeOrderLookupStatus.NOT_FOUND
-            )
+            return ExchangeOrderLookupResult(status=ExchangeOrderLookupStatus.NOT_FOUND)
         if not isinstance(result, dict):
             return ExchangeOrderLookupResult(
                 status=ExchangeOrderLookupStatus.UNAVAILABLE,
@@ -154,7 +149,9 @@ async def _persist_execution(
                 role="safety_order",
                 timestamp=str(evidence.get("timestamp") or 1_780_000_000_000),
                 price=float(evidence.get("average") or evidence.get("price") or PRICE),
-                amount=float(evidence.get("filled") or evidence.get("amount") or AMOUNT),
+                amount=float(
+                    evidence.get("filled") or evidence.get("amount") or AMOUNT
+                ),
                 ordersize=float(evidence.get("cost") or RESERVED_QUOTE),
                 order_id=order_id,
                 order_type="market",

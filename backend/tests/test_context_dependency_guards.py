@@ -69,28 +69,28 @@ MEMBERS = {
         "shared_accumulation",
     ],
     "orders.placement": [
-        "placement_intents",
-        "placement_workflow",
-        "placement_reconciliation",
-        "placement_recovery",
-        "placement_recovery_entry",
-        "placement_repair",
+        "orders.placement.intents",
+        "orders.placement.workflow",
+        "orders.placement.reconciliation",
+        "orders.placement.recovery",
+        "orders.placement.recovery_entry",
+        "orders.placement.repair",
     ],
     "orders.exchange": [
-        "exchange",
-        "exchange_buy_manager",
-        "exchange_sell_manager",
-        "exchange_limit_order_manager",
-        "exchange_limit_sell_manager",
-        "exchange_balance_manager",
-        "exchange_client_manager",
-        "exchange_contexts",
-        "exchange_helpers",
-        "exchange_order_lookup",
-        "exchange_capabilities",
-        "exchange_risk",
-        "exchange_types",
-        "feedback_accounting",
+        "orders.exchange.transport",
+        "orders.exchange.orders_buy",
+        "orders.exchange.orders_sell",
+        "orders.exchange.orders_limit",
+        "orders.exchange.orders_limit_sell",
+        "orders.exchange.balances",
+        "orders.exchange.clients",
+        "orders.exchange.contexts",
+        "orders.exchange.helpers",
+        "orders.exchange.lookup",
+        "orders.exchange.capabilities",
+        "orders.exchange.risk",
+        "orders.exchange.evidence_types",
+        "orders.exchange.feedback_accounting",
     ],
     "orders": [
         "lifecycle_mutation",
@@ -165,15 +165,15 @@ ROOTS = {
 # Phase 4 removes each pair when its replacement is proven. A freed slot
 # cannot be reused for a different source or a different target.
 EXCEPTIONS: set[Edge] = {
-    ("service.placement_recovery_entry", "service.dca.order_lifecycle"),
+    ("service.orders.placement.recovery_entry", "service.dca.order_lifecycle"),
     ("service.order_persistence", "service.dca.recovery_sizing"),
     ("service.trading_controls", "service.dca.order_lifecycle"),
     ("service.capital_budget", "service.accumulation.contracts"),
-    ("service.exchange_balance_manager", "service.accumulation.notifications"),
+    ("service.orders.exchange.balances", "service.accumulation.notifications"),
     ("service.lifecycle_snapshot", "service.accumulation.contracts"),
     ("service.trades", "service.order_payloads"),
     ("service.trades", "service.order_persistence"),
-    ("service.trades", "service.placement_intents"),
+    ("service.trades", "service.orders.placement.intents"),
     ("service.trades", "service.trading_controls"),
 }
 
@@ -335,19 +335,20 @@ def test_forbidden_edge(edge: Edge) -> None:
 def test_exception_replacement() -> None:
     """A same-count target swap must not inherit an old exception."""
     edges = EXCEPTIONS - {
-        ("service.placement_recovery_entry", "service.dca.order_lifecycle")
+        ("service.orders.placement.recovery_entry", "service.dca.order_lifecycle")
     }
     with pytest.raises(AssertionError, match="Remove stale exceptions"):
         _check_boundaries(edges)
-    edges.add(("service.placement_recovery_entry", "service.dca.engine"))
+    edges.add(("service.orders.placement.recovery_entry", "service.dca.engine"))
     with pytest.raises(AssertionError, match="Unexpected dependencies"):
         _check_boundaries(edges)
 
 
 def test_missing_member() -> None:
     """An unrecorded move cannot shrink the guard's scope."""
+    moved = {"service.orders.exchange.transport"}
     with pytest.raises(AssertionError, match="Missing mapped modules"):
-        _check_membership((set(OWNERS) | {"model"}) - {"service.exchange"})
+        _check_membership((set(OWNERS) | {"model"}) - moved)
 
 
 def test_unmapped_service_module() -> None:

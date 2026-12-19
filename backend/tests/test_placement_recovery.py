@@ -8,10 +8,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from service.exchange_order_lookup import build_parsed_order_status
 from service.order_payloads import build_buy_trade_payload
-from service.placement_intents import PlacementAction
-from service.placement_recovery import PlacementRecoveryHandler
+from service.orders.exchange.lookup import build_parsed_order_status
+from service.orders.placement.intents import PlacementAction
+from service.orders.placement.recovery import PlacementRecoveryHandler
 
 
 class _FakeExchange:
@@ -498,11 +498,11 @@ async def test_real_full_sell_repair_rejects_invalid_price(
     """A malformed sell must not close or poison an actual SQLite trade."""
     import model
     from service.dca.order_lifecycle import DcaOrderLifecycle
-    from service.exchange_capabilities import (
+    from service.orders.exchange.capabilities import (
         ExchangeOrderLookupResult,
         ExchangeOrderLookupStatus,
     )
-    from service.placement_recovery_entry import PlacementRecoveryEntry
+    from service.orders.placement.recovery_entry import PlacementRecoveryEntry
     from test_placement_repair import (
         REPAIR_CONFIG,
         REPAIR_SCOPE,

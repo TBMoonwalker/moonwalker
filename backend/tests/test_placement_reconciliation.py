@@ -8,18 +8,18 @@ from typing import Any
 
 import model
 import pytest
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
     exchange_execution_scope,
 )
-from service.exchange_order_lookup import build_parsed_order_status
-from service.placement_intents import (
+from service.orders.exchange.lookup import build_parsed_order_status
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,
 )
-from service.placement_reconciliation import PlacementReconciler
+from service.orders.placement.reconciliation import PlacementReconciler
 from tortoise import Tortoise
 
 
@@ -698,7 +698,7 @@ async def test_startup_lookup_requires_matching_durable_identity(
     tmp_path, known_id: str | None, lookup_identity: dict[str, Any], expected_state: str
 ) -> None:
     """A different exchange order cannot release or apply a pending placement."""
-    from service.exchange_capabilities import exchange_execution_scope
+    from service.orders.exchange.capabilities import exchange_execution_scope
 
     await _init_database(tmp_path)
     try:

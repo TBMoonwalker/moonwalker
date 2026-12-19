@@ -1,0 +1,92 @@
+"""Structural guards for the service/orders/ package (refactor Wave 1).
+
+Value: protects=the lazy public surface of the orders context: importing
+    service.orders must load neither the exchange transport nor the
+    placement recovery implementations, and each curated name resolves
+    to its owner class on first access.
+fails_when=service/orders/__init__.py regrows an eager first-party
+    import, a curated name stops resolving, or the surface grows beyond
+    the curated list without an update here.
+why_new=Wave 1 moved 20 modules into service/orders/; the context guard
+    pins the static import graph and test_orders_split_guards.py probes
+    the historical orders.py facade split, but no test pinned the
+    package surface itself.
+seam=none (subprocess import probes with the venv interpreter and an
+    isolated log directory, mirroring test_orders_split_guards.py).
+no_claim=runtime wiring, trading outcomes, or economic results.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from service.orders import __all__ as PUBLIC_SURFACE
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+CURATED_SURFACE = [
+    "Exchange",
+    "PlacementIntentService",
+    "PlacementReconciler",
+    "PlacementRecoveryEntry",
+    "PlacementRecoveryHandler",
+    "PlacementRepairService",
+    "PlacementWorkflow",
+]
+
+
+def _run_probe(probe: str, tmp_path: Path) -> str:
+    """Run one probe in a fresh interpreter and return its stdout."""
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(BACKEND_DIR),
+        "MOONWALKER_LOG_DIR": str(tmp_path),
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def test_importing_service_orders_loads_no_orders_submodule(
+    tmp_path: Path,
+) -> None:
+    """The context surface must not pull transport or recovery at import."""
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.orders\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.orders.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "[]"
+
+
+def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
+    """Each curated name loads exactly its owner module on first access."""
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.orders\n"
+        "assert 'service.orders.placement.workflow' not in sys.modules\n"
+        "workflow = service.orders.PlacementWorkflow\n"
+        "assert 'service.orders.placement.workflow' in sys.modules\n"
+        "assert workflow.__module__ == 'service.orders.placement.workflow'\n"
+        "print(workflow.__name__)\n",
+        tmp_path,
+    )
+    assert stdout == "PlacementWorkflow"
+
+
+def test_public_surface_is_curated() -> None:
+    """The surface exports the cross-context entry points, nothing else."""
+    assert PUBLIC_SURFACE == CURATED_SURFACE

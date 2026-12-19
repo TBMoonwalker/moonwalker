@@ -2,7 +2,10 @@
 
 import pytest
 from service.dca.sell_execution import DcaSellManager as ExchangeSellManager
-from service.exchange_contexts import MarketSellExecutionContext, SellRoutingContext
+from service.orders.exchange.contexts import (
+    MarketSellExecutionContext,
+    SellRoutingContext,
+)
 
 
 class _DummyLogger:

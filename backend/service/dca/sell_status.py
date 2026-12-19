@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from service.exchange_types import (
+from service.orders.exchange.evidence_types import (
     PartialSellStatus,
     SoldCheckStatus,
     TradeExecutionPayload,

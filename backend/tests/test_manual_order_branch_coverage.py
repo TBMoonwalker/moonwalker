@@ -76,10 +76,10 @@ import service.trades as trades_module
 from service.capital_budget import CapitalBudgetService
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.exchange_capabilities import exchange_execution_scope
 from service.lifecycle_mutation import LifecycleMutationCoordinator
 from service.order_mutation_result import OrderMutationStatus
-from service.placement_intents import (
+from service.orders.exchange.capabilities import exchange_execution_scope
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,
     build_derived_operation_id,

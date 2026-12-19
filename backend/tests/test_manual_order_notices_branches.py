@@ -4,7 +4,7 @@ journal guards.
 The frozen t7b suite pins the notice-feed happy paths (a successful engine
 cancel, an aborted engine cancel, a quarantined manual limit) and the safe
 request-key allow-list. This module covers the remaining defensive branches
-of ``service/placement_intents.py``:
+of ``service/orders/placement/intents.py``:
 
 * notice derivation edges: the operator-cancel replay record shape (the
   top-level manual-limit cancel marker), metadata payloads that are not
@@ -44,8 +44,8 @@ import pytest_asyncio
 from controller import orders as orders_controller
 from httpx import ASGITransport, AsyncClient
 from litestar import Litestar
-from service.exchange_capabilities import exchange_execution_scope
-from service.placement_intents import (
+from service.orders.exchange.capabilities import exchange_execution_scope
+from service.orders.placement.intents import (
     ManualOrderNoticeReadError,
     PlacementAction,
     PlacementIntentService,
@@ -466,7 +466,7 @@ async def test_the_notices_endpoint_maps_a_read_failure_to_503(
         raise ManualOrderNoticeReadError(symbol)
 
     monkeypatch.setattr(
-        orders_controller.placement_intents,
+        orders_controller.intents,
         "list_manual_order_notices",
         journal_unavailable,
     )
@@ -493,7 +493,7 @@ async def test_the_notices_endpoint_keeps_the_genuine_empty_contract(
         return []
 
     monkeypatch.setattr(
-        orders_controller.placement_intents,
+        orders_controller.intents,
         "list_manual_order_notices",
         no_notices,
     )

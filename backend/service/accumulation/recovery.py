@@ -10,8 +10,8 @@ from service.accumulation.accounting import (
 )
 from service.accumulation.contracts import AccumulationStateError
 from service.accumulation.order_fees import hydrate_accumulation_order
-from service.exchange_capabilities import ExchangeOrderLookupStatus
-from service.placement_intents import (
+from service.orders.exchange.capabilities import ExchangeOrderLookupStatus
+from service.orders.placement.intents import (
     PlacementIntentService,
     PlacementIntentState,
     deserialize_placement_payload,

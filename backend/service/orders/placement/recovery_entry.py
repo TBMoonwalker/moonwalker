@@ -8,12 +8,12 @@ operator placement-repair builder, and the shared exchange close.
 from typing import Any
 
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.placement_reconciliation import (
+from service.orders.placement.reconciliation import (
     PlacementReconciler,
     PlacementReconciliationSummary,
     RecoverAccumulation,
 )
-from service.placement_repair import PlacementRepairService
+from service.orders.placement.repair import PlacementRepairService
 
 
 class PlacementRecoveryEntry:

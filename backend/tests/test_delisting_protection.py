@@ -10,7 +10,7 @@ from service.delisting_protection import (
     DelistingDecision,
     DelistingProtectionService,
 )
-from service.exchange import Exchange
+from service.orders.exchange.transport import Exchange
 
 
 class FakeDelistingExchange:
@@ -225,7 +225,9 @@ async def test_dry_run_schedule_uses_separate_production_credentials(
         async def close(self) -> None:
             self.closed = True
 
-    monkeypatch.setattr("service.exchange.ccxt.binance", ProductionScheduleExchange)
+    monkeypatch.setattr(
+        "service.orders.exchange.transport.ccxt.binance", ProductionScheduleExchange
+    )
     exchange = Exchange()
 
     result = await exchange.fetch_spot_delist_schedule(
@@ -273,7 +275,9 @@ async def test_dry_run_schedule_can_reuse_trading_credentials(
         async def close(self) -> None:
             self.closed = True
 
-    monkeypatch.setattr("service.exchange.ccxt.binance", ProductionScheduleExchange)
+    monkeypatch.setattr(
+        "service.orders.exchange.transport.ccxt.binance", ProductionScheduleExchange
+    )
     exchange = Exchange()
 
     result = await exchange.fetch_spot_delist_schedule(
@@ -689,7 +693,7 @@ async def test_bybit_schedule_uses_public_unauthenticated_client(
             self.closed = True
 
     monkeypatch.setattr(
-        "service.exchange.ccxt.bybit",
+        "service.orders.exchange.transport.ccxt.bybit",
         PublicAnnouncementExchange,
     )
     exchange = Exchange()
@@ -798,7 +802,7 @@ async def test_bybit_schedule_forwards_hostname_override(
             self.closed = True
 
     monkeypatch.setattr(
-        "service.exchange.ccxt.bybit",
+        "service.orders.exchange.transport.ccxt.bybit",
         PublicAnnouncementExchange,
     )
     exchange = Exchange()

@@ -33,13 +33,16 @@ from service.accumulation.lifecycle import (
 from service.accumulation.recovery import AccumulationPlacementRecovery
 from service.accumulation.state import AccumulationConflictError
 from service.database import run_sqlite_write_with_retry
-from service.exchange_capabilities import (
+from service.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.orders.exchange.capabilities import (
     ExchangeSubmissionIndeterminate,
     build_client_order_id,
 )
-from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.placement_intents import PlacementIntentService, PlacementIntentState
-from service.placement_workflow import PlacementWorkflow
+from service.orders.placement.intents import (
+    PlacementIntentService,
+    PlacementIntentState,
+)
+from service.orders.placement.workflow import PlacementWorkflow
 from service.trading_maintenance import trading_maintenance_barrier
 from tortoise.transactions import in_transaction
 

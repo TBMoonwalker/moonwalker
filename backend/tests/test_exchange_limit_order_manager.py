@@ -3,8 +3,8 @@
 import ccxt.async_support as ccxt
 import pytest
 from service.dca.limit_orders import DcaLimitOrderManager as ExchangeLimitOrderManager
-from service.exchange_capabilities import ExchangePostSubmissionFailure
-from service.exchange_contexts import LimitSellPlacementContext
+from service.orders.exchange.capabilities import ExchangePostSubmissionFailure
+from service.orders.exchange.contexts import LimitSellPlacementContext
 
 
 class _DummyLogger:

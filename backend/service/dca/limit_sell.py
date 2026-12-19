@@ -3,7 +3,10 @@
 from typing import Any
 
 from service.dca.sell_status import build_partial_sell_status
-from service.exchange_types import MarketFallbackStatus, PartialSellStatus
+from service.orders.exchange.evidence_types import (
+    MarketFallbackStatus,
+    PartialSellStatus,
+)
 
 EXIT_TIMEOUT_FALLBACK_REASONS = frozenset(
     {

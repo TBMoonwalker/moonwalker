@@ -1,7 +1,7 @@
 """Price selection for ticker fetches used by exit price guards."""
 
 import pytest
-from service.exchange import Exchange
+from service.orders.exchange.transport import Exchange
 from tenacity import RetryError, stop_after_attempt, wait_none
 
 

@@ -2,11 +2,11 @@ from datetime import datetime
 from typing import cast
 
 import pytest
-from service.exchange_types import PartialSellStatus
 from service.order_close_context import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
 )
+from service.orders.exchange.evidence_types import PartialSellStatus
 
 
 def test_build_unsellable_status_snapshot_normalizes_values() -> None:

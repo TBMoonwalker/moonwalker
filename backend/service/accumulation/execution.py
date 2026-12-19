@@ -37,14 +37,14 @@ from service.accumulation.strategy import (
 from service.capital_budget import CapitalBudgetService
 from service.database import run_sqlite_write_with_retry
 from service.delisting_protection import DelistingProtectionService
-from service.exchange_capabilities import ExchangeSubmissionIndeterminate
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.placement_intents import (
+from service.orders.exchange.capabilities import ExchangeSubmissionIndeterminate
+from service.orders.placement.intents import (
     PlacementIntentService,
     PlacementIntentState,
     deserialize_placement_payload,
 )
-from service.placement_workflow import PlacementWorkflow
+from service.orders.placement.workflow import PlacementWorkflow
 from service.trading_controls import is_global_trading_paused
 from service.trading_maintenance import trading_maintenance_barrier
 from tortoise.transactions import in_transaction

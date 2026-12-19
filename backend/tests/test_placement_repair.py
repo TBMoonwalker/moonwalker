@@ -26,19 +26,19 @@ import model
 import pytest
 import service.order_persistence as order_persistence
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.exchange_capabilities import (
+from service.lifecycle_routing import LifecycleRoute, LifecycleRoutingDecision
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
     exchange_execution_scope,
 )
-from service.lifecycle_routing import LifecycleRoute, LifecycleRoutingDecision
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementIntentService,
     PlacementIntentState,
     mark_placement_persisted_in_transaction,
 )
-from service.placement_recovery_entry import PlacementRecoveryEntry
-from service.placement_repair import (
+from service.orders.placement.recovery_entry import PlacementRecoveryEntry
+from service.orders.placement.repair import (
     PlacementRepairConflict,
     PlacementRepairInvalid,
     PlacementRepairNotFound,
@@ -143,7 +143,7 @@ def _classic_route(monkeypatch: pytest.MonkeyPatch) -> None:
         return LifecycleRoutingDecision(LifecycleRoute.CLASSIC_DCA, "classic_dca")
 
     monkeypatch.setattr(
-        "service.placement_repair.load_lifecycle_route", load_classic_route
+        "service.orders.placement.repair.load_lifecycle_route", load_classic_route
     )
 
 
@@ -152,7 +152,7 @@ def _accumulation_route(monkeypatch: pytest.MonkeyPatch) -> None:
         return LifecycleRoutingDecision(LifecycleRoute.ACCUMULATION, "accumulation")
 
     monkeypatch.setattr(
-        "service.placement_repair.load_lifecycle_route", load_accumulation_route
+        "service.orders.placement.repair.load_lifecycle_route", load_accumulation_route
     )
 
 
@@ -3125,7 +3125,7 @@ async def test_startup_recovers_stored_normalized_partial_sell(
 )
 def test_stored_partial_requires_complete_consistent_evidence(bad: str) -> None:
     """Internal partial payloads cannot bypass transaction identity and accounting."""
-    from service.placement_repair import has_valid_stored_partial_sell
+    from service.orders.placement.repair import has_valid_stored_partial_sell
 
     intent = SimpleNamespace(
         symbol="BTC/USDC",
@@ -3578,7 +3578,7 @@ def test_acknowledged_order_guard_predicate_encodes_marking_and_acknowledgment()
     """Predicate unit: the marking (t2 manual-limit marking + the
     buy/buy/limit shape) and the acknowledgment (the exchange order id
     recorded) are determined in exactly one place."""
-    from service.placement_intents import manual_limit_guard_evidence
+    from service.orders.placement.intents import manual_limit_guard_evidence
 
     def row(**overrides: Any) -> Any:
         base: dict[str, Any] = {
@@ -3616,43 +3616,51 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     importer set; the guard marking reads exist only in their documented
     roles; the conflict guard (in the predicate's own module) consults
     the predicate. A pointwise re-derivation (a fifth guard) fails this
-    suite until the enumeration is consciously updated."""
-    from service.placement_intents import (  # noqa: F401 diff-guard-ok: scoped re-import for test reach; F401 suppressed intentionally
+    suite until the enumeration is consciously updated. The scan covers
+    the flat service layer plus the orders package — the Wave 1 move
+    kept this guard's scope; the mode engines were never in it."""
+    from service.orders.placement.intents import (  # noqa: F401 diff-guard-ok: scoped re-import for test reach; F401 suppressed intentionally
         manual_limit_guard_evidence,
     )
 
     service_dir = Path(__file__).resolve().parents[1] / "service"
     predicate = "manual_limit_guard_evidence"
+    predicate_module = "orders/placement/intents.py"
+
+    def scanned_paths() -> list[Path]:
+        return sorted([*service_dir.glob("*.py"), *service_dir.glob("orders/**/*.py")])
 
     # (1) Every consumer module references the predicate.
     importers: set[str] = set()
-    for path in sorted(service_dir.glob("*.py")):
-        if path.name == "placement_intents.py":
+    for path in scanned_paths():
+        relative = path.relative_to(service_dir).as_posix()
+        if relative == predicate_module:
             continue
         if predicate in path.read_text(encoding="utf-8"):
-            importers.add(path.name)
-    assert importers == {"placement_repair.py", "placement_reconciliation.py"}, (
-        "the enumerated consumer set must equal the predicate's importer set"
-    )
+            importers.add(relative)
+    assert importers == {
+        "orders/placement/reconciliation.py",
+        "orders/placement/repair.py",
+    }, "the enumerated consumer set must equal the predicate's importer set"
 
     # (2) The guard marking reads exist only in their documented roles:
     # manual_orders.py (the replay order-type comparison — the T2
-    # contract, not a guard), placement_intents.py (the predicate — the
-    # single guard derivation), placement_recovery.py (the recompute's
-    # marking scope — the T19/T25 decision, not a guard), order_payloads.py
-    # and order_persistence.py (the trade-ledger role classification —
-    # persistence, not a guard).
+    # contract, not a guard), orders/placement/intents.py (the predicate —
+    # the single guard derivation), orders/placement/recovery.py (the
+    # recompute's marking scope — the T19/T25 decision, not a guard),
+    # order_payloads.py and order_persistence.py (the trade-ledger role
+    # classification — persistence, not a guard).
     documented = {
         "manual_orders.py",
-        "placement_intents.py",
-        "placement_recovery.py",
+        "orders/placement/intents.py",
+        "orders/placement/recovery.py",
         "order_payloads.py",
         "order_persistence.py",
     }
     readers: set[str] = set()
-    for path in sorted(service_dir.glob("*.py")):
+    for path in scanned_paths():
         if '.get("manual_order_type")' in path.read_text(encoding="utf-8"):
-            readers.add(path.name)
+            readers.add(path.relative_to(service_dir).as_posix())
     assert readers == documented, (
         "the guard marking reads must stay in their documented roles; "
         f"a pointwise re-derivation reappeared: {sorted(readers - documented)}"
@@ -3660,7 +3668,7 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
 
     # (3) The conflict guard consults the predicate for the quarantined
     # candidate's marking check (no inline derivation).
-    intents_source = (service_dir / "placement_intents.py").read_text(encoding="utf-8")
+    intents_source = (service_dir / predicate_module).read_text(encoding="utf-8")
     assert "manual_limit_guard_evidence(candidate)" in intents_source, (
         "the conflict guard must consult the predicate, not re-derive the marking"
     )

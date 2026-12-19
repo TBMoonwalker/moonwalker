@@ -9,9 +9,8 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.exchange_balance_manager import ExchangeBalanceManager
-from service.exchange_buy_manager import ExchangeBuyManager
-from service.exchange_capabilities import (
+from service.orders.exchange.balances import ExchangeBalanceManager
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
     UnsupportedExchangeCapability,
@@ -19,20 +18,24 @@ from service.exchange_capabilities import (
     require_exchange_placement_capabilities,
     resolve_exchange_placement_capabilities,
 )
-from service.exchange_client_manager import ExchangeClientManager
-from service.exchange_helpers import precision_step_for_amount
-from service.exchange_limit_sell_manager import ExchangeLimitSellManager
-from service.exchange_order_lookup import (
+from service.orders.exchange.clients import ExchangeClientManager
+from service.orders.exchange.evidence_types import (
+    ExchangeOrderPayload,
+    ParsedOrderStatus,
+)
+from service.orders.exchange.helpers import precision_step_for_amount
+from service.orders.exchange.lookup import (
     build_parsed_order_status,
     lookup_aggregated_trade,
 )
-from service.exchange_risk import (
+from service.orders.exchange.orders_buy import ExchangeBuyManager
+from service.orders.exchange.orders_limit_sell import ExchangeLimitSellManager
+from service.orders.exchange.orders_sell import ExchangeSellManager
+from service.orders.exchange.risk import (
     get_min_notional_for_market,
     is_notional_below_minimum,
     resolve_required_buy_quote,
 )
-from service.exchange_sell_manager import ExchangeSellManager
-from service.exchange_types import ExchangeOrderPayload, ParsedOrderStatus
 from tenacity import (
     TryAgain,
     retry,
@@ -920,7 +923,7 @@ class Exchange:
         raw_ceiling = result.get("buyLmt")
         if type(raw_ceiling) not in (str, int, float):
             raise ValueError("Bybit EU maximum buy price has an invalid type")
-        from service.exchange_types import decimal_evidence
+        from service.orders.exchange.evidence_types import decimal_evidence
 
         band_ceiling = Decimal(decimal_evidence(raw_ceiling))
         if not band_ceiling.is_finite() or band_ceiling <= 0:
@@ -935,7 +938,7 @@ class Exchange:
         self, symbol: str, maximum: str, config: dict[str, Any]
     ) -> str:
         """Clamp an exact accumulation ceiling before precision, sizing and claim."""
-        from service.exchange_types import canonical_decimal
+        from service.orders.exchange.evidence_types import canonical_decimal
 
         ceiling = Decimal(canonical_decimal(maximum, positive=True))
         await self._ensure_exchange(config)

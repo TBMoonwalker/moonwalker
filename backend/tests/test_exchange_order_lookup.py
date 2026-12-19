@@ -6,9 +6,9 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import pytest
-from service.exchange import Exchange
-from service.exchange_capabilities import ExchangeOrderLookupStatus
-from service.exchange_order_lookup import build_parsed_order_status
+from service.orders.exchange.capabilities import ExchangeOrderLookupStatus
+from service.orders.exchange.lookup import build_parsed_order_status
+from service.orders.exchange.transport import Exchange
 
 
 class _LookupExchange:
@@ -361,7 +361,7 @@ def test_fallback_status_coerces_missing_cost_to_zero() -> None:
 @pytest.mark.parametrize("side", ["buy", "sell"])
 def test_shared_report_keeps_partial_execution_distinct_from_request(side):
     from service.accumulation.fill import AccumulationFill
-    from service.exchange_types import ExchangeOrderReport
+    from service.orders.exchange.evidence_types import ExchangeOrderReport
 
     order = {
         "id": "partial-1",
@@ -403,7 +403,7 @@ def test_requested_amount_in_acknowledgement_is_not_execution_evidence():
 
 
 def test_shared_execution_report_preserves_currencies_and_missing_fee_evidence():
-    from service.exchange_types import ExchangeOrderReport
+    from service.orders.exchange.evidence_types import ExchangeOrderReport
 
     order = {
         "id": "fill-1",
@@ -438,7 +438,7 @@ def test_shared_execution_report_preserves_currencies_and_missing_fee_evidence()
 
 
 def test_shared_private_fill_aggregation_keeps_exact_fees_and_rejects_duplicates():
-    from service.exchange_helpers import aggregate_matched_trades
+    from service.orders.exchange.helpers import aggregate_matched_trades
 
     fill = {
         "id": "fill-1",

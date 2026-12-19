@@ -7,7 +7,7 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 from service.accumulation.notifications import accumulation_input_notifications
-from service.exchange_helpers import extract_free_amount
+from service.orders.exchange.helpers import extract_free_amount
 
 
 class ExchangeBalanceManager:

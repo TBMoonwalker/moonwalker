@@ -1,6 +1,6 @@
 import pytest
 from service.dca.exchange import DcaExchange as Exchange
-from service.exchange_capabilities import ExchangePostSubmissionFailure
+from service.orders.exchange.capabilities import ExchangePostSubmissionFailure
 
 
 class _FakeMarketExchange:

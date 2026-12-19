@@ -46,12 +46,12 @@ from service.accumulation.strategy import (
     rebuild_accumulation_observations,
 )
 from service.data_history_sync import HistorySyncWindow, completed_history_window
-from service.exchange import Exchange
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     exchange_execution_scope,
     require_exchange_placement_capabilities,
 )
-from service.exchange_risk import get_min_notional_for_market
+from service.orders.exchange.risk import get_min_notional_for_market
+from service.orders.exchange.transport import Exchange
 from service.strategy_runtime import load_accumulation_strategy_version
 
 # Exchanges whose spot funds live in a Unified Trading Account that the

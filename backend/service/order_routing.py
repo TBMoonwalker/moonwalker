@@ -20,7 +20,7 @@ from service.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )
-from service.placement_intents import PlacementIntentState
+from service.orders.placement.intents import PlacementIntentState
 from service.trades import Trades, TradeStateUnavailableError
 from tortoise.exceptions import BaseORMException, ConfigurationError
 

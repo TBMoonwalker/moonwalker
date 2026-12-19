@@ -4,7 +4,7 @@ import asyncio
 
 import ccxt.async_support as ccxt
 import pytest
-from service.exchange import Exchange
+from service.orders.exchange.transport import Exchange
 
 
 class _DummyHistoryExchange:

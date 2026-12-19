@@ -3,8 +3,8 @@
 from decimal import Decimal, localcontext
 from typing import Any
 
-from service.exchange_types import ExchangeOrderReport
-from service.feedback_accounting import execution_accounting
+from service.orders.exchange.evidence_types import ExchangeOrderReport
+from service.orders.exchange.feedback_accounting import execution_accounting
 
 
 def is_matching_order_id(candidate_order_id: Any, expected_order_id: str) -> bool:

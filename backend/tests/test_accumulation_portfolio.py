@@ -34,7 +34,7 @@ from service.accumulation.strategy import (
 )
 from service.capital_budget import CapitalBudgetService, load_pending_capital
 from service.lifecycle_mutation import LifecycleMutationCoordinator
-from service.placement_intents import PlacementIntentService
+from service.orders.placement.intents import PlacementIntentService
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError

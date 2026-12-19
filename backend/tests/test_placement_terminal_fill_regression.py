@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
-from service.placement_repair import PlacementRepairService
+from service.orders.placement.repair import PlacementRepairService
 
 
 class _IntentStore:

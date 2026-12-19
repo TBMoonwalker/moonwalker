@@ -15,7 +15,7 @@ from uuid import uuid4
 import helper
 import model
 from service.database import run_sqlite_write_with_retry
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     build_client_order_id,
     exchange_execution_scope,
 )

@@ -1,7 +1,7 @@
 """Tests for explicit exchange placement and reconciliation capabilities."""
 
 import pytest
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     UnsupportedExchangeCapability,
     build_client_order_id,
     build_client_order_params,
@@ -65,7 +65,7 @@ def test_client_order_id_is_stable_bounded_and_forwarded_to_ccxt() -> None:
 
 @pytest.mark.parametrize("demo", [True, False])
 def test_execution_scope_binds_environment_and_account_without_exposing_keys(demo):
-    from service.exchange_capabilities import exchange_execution_scope
+    from service.orders.exchange.capabilities import exchange_execution_scope
 
     config = {"exchange": "binance", "dry_run": demo, "key": "scope-secret"}
     scope = exchange_execution_scope(config)
@@ -78,7 +78,7 @@ def test_execution_scope_binds_environment_and_account_without_exposing_keys(dem
 
 
 def test_execution_scope_rejects_ambiguous_environment():
-    from service.exchange_capabilities import exchange_execution_scope
+    from service.orders.exchange.capabilities import exchange_execution_scope
 
     with pytest.raises(ValueError, match="boolean"):
         exchange_execution_scope({"exchange": "binance", "dry_run": "false"})

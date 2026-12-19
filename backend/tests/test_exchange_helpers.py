@@ -1,6 +1,6 @@
 """Tests for exchange helper utilities."""
 
-from service.exchange_helpers import (
+from service.orders.exchange.helpers import (
     aggregate_matched_trades,
     extract_free_amount,
     is_matching_order_id,

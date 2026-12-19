@@ -14,7 +14,7 @@ from service.order_payloads import format_trade_datetime, trade_datetime_from_ms
 from service.order_persistence import (
     persist_tp_limit_cancellation,
 )
-from service.placement_intents import (
+from service.orders.placement.intents import (
     QuarantineResolution,
     RecoveryTarget,
     mark_placement_persisted_in_transaction,
