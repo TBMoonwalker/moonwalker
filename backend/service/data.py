@@ -29,7 +29,7 @@ from service.data_timeframes import (
     resolve_required_history_window,
 )
 from service.database import run_sqlite_write_with_retry
-from service.exchange import Exchange
+from service.orders.exchange.transport import Exchange
 from service.sqlite_timestamps import build_normalized_text_timestamp_sql
 from service.watcher_runtime import get_live_candle_snapshot
 from tortoise import Tortoise

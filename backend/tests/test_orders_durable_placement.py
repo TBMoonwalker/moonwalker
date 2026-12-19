@@ -6,21 +6,21 @@ from typing import Any
 
 import model
 import pytest
-import service.placement_recovery_entry as entry_module
+import service.orders.placement.recovery_entry as entry_module
 from service.autopilot import ResolvedTradingPolicy
 from service.capital_budget import CapitalBudgetService
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,
 )
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementIntentState,
     mark_placements_persisted_in_transaction,
 )
-from service.placement_reconciliation import PlacementReconciliationSummary
-from service.placement_recovery_entry import PlacementRecoveryEntry
+from service.orders.placement.reconciliation import PlacementReconciliationSummary
+from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from tortoise import Tortoise
 from tortoise.transactions import in_transaction
 

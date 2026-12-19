@@ -6,18 +6,18 @@ from unittest.mock import AsyncMock
 import ccxt.async_support as ccxt
 import model
 import pytest
-from service.exchange_buy_manager import ExchangeBuyManager
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
     ExchangePostSubmissionFailure,
 )
-from service.placement_intents import (
+from service.orders.exchange.orders_buy import ExchangeBuyManager
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,
 )
-from service.placement_reconciliation import PlacementReconciler
+from service.orders.placement.reconciliation import PlacementReconciler
 from tortoise import Tortoise
 
 
@@ -344,7 +344,7 @@ async def test_acknowledged_ioc_rejects_untrusted_identity(case):
 async def test_acknowledged_ioc_deadline_cancels_lookup(monkeypatch):
     import asyncio
 
-    from service import exchange_buy_manager
+    from service.orders.exchange import orders_buy as exchange_buy_manager
 
     original_timeout = asyncio.timeout
     cancelled = asyncio.Event()

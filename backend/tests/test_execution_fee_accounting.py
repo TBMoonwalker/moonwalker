@@ -5,7 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from service.feedback_accounting import execution_accounting, merge_accounting_metadata
+from service.orders.exchange.feedback_accounting import (
+    execution_accounting,
+    merge_accounting_metadata,
+)
 
 
 @pytest.mark.parametrize(
@@ -54,9 +57,9 @@ def test_normalized_sell_accounting_survives_final_execution_payload(use_lookup)
     from datetime import UTC, datetime
 
     from service.dca.sell_status import finalize_sell_order_status
-    from service.exchange_helpers import aggregate_matched_trades
-    from service.exchange_order_lookup import build_parsed_order_status
     from service.order_payloads import build_final_sell_executions
+    from service.orders.exchange.helpers import aggregate_matched_trades
+    from service.orders.exchange.lookup import build_parsed_order_status
 
     fill = {
         "id": "sell-1",
@@ -94,7 +97,7 @@ def test_normalized_sell_accounting_survives_final_execution_payload(use_lookup)
 @pytest.mark.asyncio
 async def test_buy_finalization_preserves_signal_and_accounts_base_fee_once():
     from service.dca.exchange import DcaExchange
-    from service.exchange_contexts import BuyFinalizationContext
+    from service.orders.exchange.contexts import BuyFinalizationContext
 
     exchange = SimpleNamespace(
         fetch_trading_fee=AsyncMock(return_value={"taker": 0.001})
@@ -156,9 +159,9 @@ async def test_ccxt_base_fees_reach_inventory_and_metadata(
 ):
     """Fees-only fills and order fallbacks must reduce purchased inventory."""
     from service.dca.exchange import DcaExchange
-    from service.exchange_contexts import BuyFinalizationContext
-    from service.exchange_helpers import aggregate_matched_trades
-    from service.exchange_order_lookup import build_parsed_order_status
+    from service.orders.exchange.contexts import BuyFinalizationContext
+    from service.orders.exchange.helpers import aggregate_matched_trades
+    from service.orders.exchange.lookup import build_parsed_order_status
 
     fee = {"cost": 0.001, "currency": "BTC"}
     fill = {

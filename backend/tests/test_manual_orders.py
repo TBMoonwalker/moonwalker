@@ -71,7 +71,7 @@ from service.config import Config, parse_denylist_tokens
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.order_mutation_result import OrderMutationStatus
-from service.placement_intents import PlacementIntentState
+from service.orders.placement.intents import PlacementIntentState
 from tortoise import Tortoise
 
 SYMBOL = "BTC/USDC"

@@ -102,7 +102,7 @@ from service.database import Database
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.order_mutation_result import OrderMutationStatus
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,

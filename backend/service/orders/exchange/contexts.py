@@ -4,7 +4,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from service.exchange_types import ExchangeOrderPayload, ParsedOrderStatus
+from service.orders.exchange.evidence_types import (
+    ExchangeOrderPayload,
+    ParsedOrderStatus,
+)
 
 
 @dataclass(frozen=True)

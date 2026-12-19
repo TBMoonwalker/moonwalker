@@ -15,7 +15,7 @@ from service.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )
-from service.placement_intents import PlacementIntentState
+from service.orders.placement.intents import PlacementIntentState
 from service.trades import TradeStateUnavailableError
 from tortoise import Tortoise
 from tortoise.exceptions import IntegrityError

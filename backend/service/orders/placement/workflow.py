@@ -10,11 +10,11 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.exchange_capabilities import (
+from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,
 )
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,

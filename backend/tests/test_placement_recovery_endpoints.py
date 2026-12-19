@@ -25,7 +25,7 @@ import pytest
 from controller import orders as orders_controller
 from httpx import ASGITransport, AsyncClient
 from litestar import Litestar
-from service.placement_repair import (
+from service.orders.placement.repair import (
     PlacementRepairConflict,
     PlacementRepairInvalid,
     PlacementRepairNotFound,

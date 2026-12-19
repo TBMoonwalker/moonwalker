@@ -1,6 +1,6 @@
 import pytest
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.placement_recovery_entry import PlacementRecoveryEntry
+from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.runtime_services import (
     RuntimeServiceProxy,
     RuntimeServiceShutdownError,

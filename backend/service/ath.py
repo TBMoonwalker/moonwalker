@@ -8,7 +8,7 @@ import ccxt.async_support as ccxt
 import helper
 import model
 from service.config import resolve_history_lookback_days
-from service.exchange import Exchange
+from service.orders.exchange.transport import Exchange
 
 logging = helper.LoggerFactory.get_logger("logs/ath.log", "ath")
 

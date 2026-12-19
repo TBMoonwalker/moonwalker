@@ -66,12 +66,15 @@ from service.accumulation.performance import accumulation_performance
 from service.accumulation.runtime import AccumulationRuntime
 from service.accumulation.sales import AccumulationCommandExecutor
 from service.accumulation.state import AccumulationConflictError
-from service.exchange_types import canonical_decimal
 from service.lifecycle_mutation import (
     LifecycleMutationCoordinator,
     lifecycle_mutation_coordinator,
 )
-from service.placement_intents import PlacementIntentService, PlacementIntentState
+from service.orders.exchange.evidence_types import canonical_decimal
+from service.orders.placement.intents import (
+    PlacementIntentService,
+    PlacementIntentState,
+)
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 

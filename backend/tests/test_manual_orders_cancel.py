@@ -84,7 +84,7 @@ from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.order_mutation_result import OrderMutationResult, OrderMutationStatus
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,
     build_derived_operation_id,

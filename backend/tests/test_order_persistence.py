@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 import service.order_persistence as persistence_module
+from service.orders.placement.intents import PlacementIntentState
 from service.persistence_records import (
     ClosedTradePersistenceRecord,
     TradePersistenceRecord,
     UnsellableTradePersistenceRecord,
 )
-from service.placement_intents import PlacementIntentState
 from tortoise import Tortoise
 from tortoise.exceptions import IntegrityError
 

@@ -10,7 +10,6 @@ from typing import Any
 import helper
 import model
 from service.config import Config
-from service.exchange import Exchange
 from service.green_phase_logic import (
     analyze_green_phase_rows,
     apply_green_phase_guardrails,
@@ -21,6 +20,7 @@ from service.green_phase_logic import (
     to_float,
     to_int,
 )
+from service.orders.exchange.transport import Exchange
 from service.realized_trades import completed_sale_trades
 
 logging = helper.LoggerFactory.get_logger("logs/green_phase.log", "green_phase")

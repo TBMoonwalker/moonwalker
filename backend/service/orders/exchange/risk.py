@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from service.exchange_helpers import safe_float
+from service.orders.exchange.helpers import safe_float
 
 
 def get_min_notional_for_market(

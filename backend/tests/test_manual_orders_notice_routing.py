@@ -17,7 +17,7 @@ why_new=the t7b frozen suite drove the handler via ``.fn(symbol)`` and never
     through: uvicorn percent-decodes the path before Litestar routing and
     the ``str`` converter cannot match slashes, so the encoded-symbol URL
     the frontend sends 404s.
-seam=the notice lookup (``placement_intents.list_manual_order_notices``) is
+seam=the notice lookup (``intents.list_manual_order_notices``) is
     stubbed at the controller's dependency reference; the handler object and
     the Litestar router are the real ones. Requests run through httpx's
     ASGITransport (no server boot, no database): the transport presents the
@@ -77,7 +77,7 @@ class _StubNoticeIntents:
 def notice_stub(monkeypatch: pytest.MonkeyPatch) -> _StubNoticeIntents:
     """Stub the controller's notice-lookup dependency (no database)."""
     stub = _StubNoticeIntents()
-    monkeypatch.setattr(orders_controller, "placement_intents", stub)
+    monkeypatch.setattr(orders_controller, "intents", stub)
     return stub
 
 

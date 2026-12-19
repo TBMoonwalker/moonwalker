@@ -2,57 +2,6 @@
 
 ## Next up
 
-### Backend refactor Wave 1: package orders/placement/ + orders/exchange/
-
-**Status:** Planned as a separate PR after the Phase 1a guards and
-[backend design](docs/designs/backend-target-architecture.md) ship.
-The watcher queue pilot already shipped. No Wave 1 modules have moved.
-
-**Seam and invariant:** The public `service.orders` surface exposes placement
-and exchange APIs lazily. Placement may import exchange. Exchange must never
-import placement. Preserve recovery wiring and trading outcomes.
-
-**What:** Mechanically move 20 files into the new bounded-context packages:
-- 6 `placement_*` durability modules → `service/orders/placement/` (intents,
-  workflow, reconciliation, recovery, recovery_entry, repair).
-- 14 transport modules → `service/orders/exchange/` (base
-  `exchange.py` → `transport.py`, 12 supporting modules, `feedback_accounting.py`).
-
-Migrate the 6 pinned coverage floors in the same changeset
-(`placement_intents` ★84, `placement_workflow` ★87,
-`placement_reconciliation` ★65, `placement_recovery` ★71,
-`placement_recovery_entry` ★100, `exchange_capabilities` ★87 → new paths; the
-ratchet matches by path suffix and fails closed until the key moves). Add the
-lazy `service/orders/__init__.py` public surface (the `service/dca/__init__.py`
-PEP 562 pattern). Audit all imports and patch strings, including
-`backend/controller/orders.py` and `scripts/placement_crash_worker.py`.
-Move the guard membership and exception paths with the files. Preserve the
-ten approved source–target pairs, including the ledger import of placement
-intents. No consolidation until Phase 6.
-
-**Verify:** Run `test_context_dependency_guards.py`,
-`test_orders_split_guards.py`, `test_placement_recovery_entry.py` and
-`test_process_crash_recovery.py` under `backend/tests/`. Add a fresh-process
-probe showing that importing `service.orders` loads neither transport nor
-recovery implementations. Run the full shipment gate with the migrated floors.
-
-**Why:** The first real slice of the backend refactor: the most-guarded
-execution sub-step, proving the slice process on real work. The exchange domain
-lands whole ("one domain, one package"); the `Exchange` god-class split happens
-inside the package later (Phase 6).
-
-**Constraints:** Behavior-preserving — zero behavior change, no economic-result
-change. Run the `Path(__file__)` path-anchor audit first (verified: none of the
-20 files derive paths from module depth — `config.py`/`log_viewer.py` are the
-only two and both are Phase 5). Coverage floors fail closed until migrated.
-Structural guard tests stay green or are intentionally updated. No dependency
-changes ride along. Each move updates the design doc's module mapping in the
-same changeset (principle 8).
-
-**Depends on:** Phase 1a. Blocks Phases 2–6.
-
-**Priority:** P2
-
 ### Phase 5 prerequisite — live candle snapshots
 
 **Status:** Deferred until Phase 5. Separate from Wave 1.
@@ -343,6 +292,64 @@ average/price (corner case — filled orders essentially always carry
 price/cost). For a proven fill (filled > 0) without evidence figures, fail
 closed (keep armed / quarantine with a reason code) instead of booking the
 full requested quote, or clamp the fallback to evidence-only arithmetic.
+
+### Resolve INDETERMINATE placement intents at runtime (authoritative lookup)
+
+**Status:** Recorded 2026-12-19 from the TP-limit QA run (clock-skew incident:
+two proactive TP limit sells went INDETERMINATE during a binance `-1021`
+timestamp-rejection window and never landed; price then traded above TP for
+~13h (NEAR/USDC) and ~6h (BCH/USDC) while the fail-closed dedupe guard
+correctly blocked re-arming). Proposal — not shipped; behavior change in the
+orders/placement domain, so it gets its own slice and review.
+
+**Seam:** authoritative resolution of non-acknowledged placements runs only
+at startup: `PlacementRecoveryEntry`/`PlacementReconciler` are driven by the
+lifespan `_run_startup_step("exchange placement reconciliation", ...)` in
+`backend/app.py`. The per-cycle DCA TP reconciliation
+(`backend/service/dca/order_lifecycle.py`
+`_reconcile_tp_limit_order_locked`) only handles acknowledged orders
+(`tp_limit_order_id` on the trade row) and never looks up INDETERMINATE
+placements by client id.
+
+**Invariant:** never resubmit an indeterminate placement without authoritative
+venue confirmation, and never let an unresolvable intent block a fresh arm
+longer than the venue's absence can be proven. A runtime pass looks up each
+INDETERMINATE intent by `client_order_id`: FOUND resumes the existing
+reconciliation path for that intent; NOT_FOUND transitions it to the terminal
+rejection the startup pass uses (`exchange_identity_not_found`), which
+unblocks re-arming (terminal states are excluded from `prepare()`'s
+NONTERMINAL dedupe filter); UNAVAILABLE leaves the intent untouched and
+keeps waiting. The no-resend-on-uncertainty rule and the fail-closed dedupe
+stay exactly as they are — only the timing of the authoritative confirmation
+moves from startup-only to runtime.
+
+**What:** add a runtime recovery pass (periodic, or hooked into the existing
+placement-recovery wiring) that enumerates non-terminal INDETERMINATE intents
+(`PlacementIntentService.list_nonterminal`) and runs the existing
+lookup-by-client-id path for each, reusing `PlacementReconciler` /
+`intents.transition` semantics rather than new state logic. In-slice
+decision: which indeterminate actions are safe to resolve at runtime
+(limit-sell TP placements are the proven case; buy/cancel rows may need to
+keep the quarantine path).
+
+**Verify:** extend `backend/tests/test_placement_recovery_entry.py` /
+`test_process_crash_recovery.py` (or a focused new test) with: INDETERMINATE +
+venue NOT_FOUND → rejected → the next `prepare()` creates a fresh intent (re-arm
+unblocked); INDETERMINATE + lookup failure → state unchanged; the
+acknowledged-order reconciliation path unchanged. Run the full shipment gate.
+
+**Why:** in the 2026-12-19 incident the protective orders were missing for
+hours while prices sat above TP, and recovery waited for a restart because
+authoritative resolution is startup-only; FIL/TIA hit the same class (resolved
+at the next restart, trades closed shortly after, no residual exposure). With
+runtime resolution the window shrinks to one recovery cycle after venue
+reachability returns.
+
+**Constraints:** own slice — do not bundle into Wave 1 or a dependency
+changeset. Must not introduce resubmission-on-uncertainty. Coverage floors of
+touched placement modules fail closed until migrated.
+
+**Priority:** P2
 
 ## Completed
 

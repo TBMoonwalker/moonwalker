@@ -7,13 +7,13 @@ import json
 import model
 import pytest
 from service.capital_budget import CapitalBudgetService
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,
     mark_placement_persisted_in_transaction,
 )
-from service.placement_workflow import PlacementStartStatus, PlacementWorkflow
+from service.orders.placement.workflow import PlacementStartStatus, PlacementWorkflow
 from tortoise import Tortoise
 from tortoise.transactions import in_transaction
 
@@ -812,7 +812,7 @@ async def test_shared_submission_never_retries_uncertainty_or_invents_a_fill(fai
     import asyncio
     from unittest.mock import AsyncMock
 
-    from service.exchange_capabilities import (
+    from service.orders.exchange.capabilities import (
         ExchangePostSubmissionFailure,
         ExchangeSubmissionIndeterminate,
     )

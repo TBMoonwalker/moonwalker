@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import ccxt.async_support as ccxt
 import pytest
-from service.exchange_client_manager import ExchangeClientManager
+from service.orders.exchange.clients import ExchangeClientManager
 
 
 class _Logger:

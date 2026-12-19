@@ -17,7 +17,7 @@ import helper
 from service.config import Config, parse_denylist_tokens, to_base_token
 from service.filter import Filter
 from service.order_requests import normalize_order_symbol
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementIntentState,
     deserialize_placement_payload,
 )

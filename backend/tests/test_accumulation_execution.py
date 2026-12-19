@@ -36,14 +36,14 @@ from service.accumulation.strategy import (
     calculate_accumulation_market,
 )
 from service.capital_budget import CapitalBudgetService, load_pending_capital
-from service.exchange import Exchange
-from service.exchange_capabilities import (
+from service.lifecycle_mutation import LifecycleMutationCoordinator
+from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
 )
-from service.lifecycle_mutation import LifecycleMutationCoordinator
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
-from service.placement_intents import PlacementIntentService
+from service.orders.exchange.transport import Exchange
+from service.orders.placement.intents import PlacementIntentService
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError

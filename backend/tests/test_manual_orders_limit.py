@@ -65,7 +65,7 @@ from service.config import Config, parse_denylist_tokens
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.delisting_protection import DelistingProtectionService
-from service.placement_intents import PlacementIntentState
+from service.orders.placement.intents import PlacementIntentState
 from tortoise import Tortoise
 
 SYMBOL = "BTC/USDC"

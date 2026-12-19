@@ -3,9 +3,9 @@
 import ccxt.async_support as ccxt
 import pytest
 from service.dca.exchange import DcaExchange
-from service.exchange_buy_manager import ExchangeBuyManager
-from service.exchange_capabilities import ExchangePostSubmissionFailure
-from service.exchange_contexts import BuyFinalizationContext
+from service.orders.exchange.capabilities import ExchangePostSubmissionFailure
+from service.orders.exchange.contexts import BuyFinalizationContext
+from service.orders.exchange.orders_buy import ExchangeBuyManager
 
 
 class _DummyLogger:

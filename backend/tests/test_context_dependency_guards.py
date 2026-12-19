@@ -69,28 +69,28 @@ MEMBERS = {
         "shared_accumulation",
     ],
     "orders.placement": [
-        "placement_intents",
-        "placement_workflow",
-        "placement_reconciliation",
-        "placement_recovery",
-        "placement_recovery_entry",
-        "placement_repair",
+        "orders.placement.intents",
+        "orders.placement.workflow",
+        "orders.placement.reconciliation",
+        "orders.placement.recovery",
+        "orders.placement.recovery_entry",
+        "orders.placement.repair",
     ],
     "orders.exchange": [
-        "exchange",
-        "exchange_buy_manager",
-        "exchange_sell_manager",
-        "exchange_limit_order_manager",
-        "exchange_limit_sell_manager",
-        "exchange_balance_manager",
-        "exchange_client_manager",
-        "exchange_contexts",
-        "exchange_helpers",
-        "exchange_order_lookup",
-        "exchange_capabilities",
-        "exchange_risk",
-        "exchange_types",
-        "feedback_accounting",
+        "orders.exchange.transport",
+        "orders.exchange.orders_buy",
+        "orders.exchange.orders_sell",
+        "orders.exchange.orders_limit",
+        "orders.exchange.orders_limit_sell",
+        "orders.exchange.balances",
+        "orders.exchange.clients",
+        "orders.exchange.contexts",
+        "orders.exchange.helpers",
+        "orders.exchange.lookup",
+        "orders.exchange.capabilities",
+        "orders.exchange.risk",
+        "orders.exchange.evidence_types",
+        "orders.exchange.feedback_accounting",
     ],
     "orders": [
         "lifecycle_mutation",
@@ -165,15 +165,15 @@ ROOTS = {
 # Phase 4 removes each pair when its replacement is proven. A freed slot
 # cannot be reused for a different source or a different target.
 EXCEPTIONS: set[Edge] = {
-    ("service.placement_recovery_entry", "service.dca.order_lifecycle"),
+    ("service.orders.placement.recovery_entry", "service.dca.order_lifecycle"),
     ("service.order_persistence", "service.dca.recovery_sizing"),
     ("service.trading_controls", "service.dca.order_lifecycle"),
     ("service.capital_budget", "service.accumulation.contracts"),
-    ("service.exchange_balance_manager", "service.accumulation.notifications"),
+    ("service.orders.exchange.balances", "service.accumulation.notifications"),
     ("service.lifecycle_snapshot", "service.accumulation.contracts"),
     ("service.trades", "service.order_payloads"),
     ("service.trades", "service.order_persistence"),
-    ("service.trades", "service.placement_intents"),
+    ("service.trades", "service.orders.placement.intents"),
     ("service.trades", "service.trading_controls"),
 }
 
@@ -216,6 +216,35 @@ def _owner(module: str) -> str:
     return context
 
 
+def _lazy_surface(backend: Path) -> dict[tuple[str, str], str]:
+    """Map (package, name) -> module for lazy PEP 562 surface exports.
+
+    Parses each ``_LAZY_EXPORTS`` dict so the guard cannot drift from the
+    surface it guards; a context that adopts the same dict pattern joins
+    automatically. A facade import then resolves to the owning module, so
+    the lazy surface cannot hide a reverse arrow (Wave 1 review repro:
+    ``from service.orders import PlacementWorkflow`` inside an exchange
+    module used to resolve to the ``service.orders`` package itself).
+    """
+    mapping: dict[tuple[str, str], str] = {}
+    for init_path in sorted((backend / "service").rglob("__init__.py")):
+        relative = init_path.relative_to(backend).with_suffix("")
+        package = ".".join(relative.parts[:-1])
+        tree = ast.parse(init_path.read_text(encoding="utf-8"), filename=str(init_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Dict):
+                continue
+            if not any(
+                isinstance(target, ast.Name) and target.id == "_LAZY_EXPORTS"
+                for target in node.targets
+            ):
+                continue
+            for key, value in zip(node.value.keys, node.value.values):
+                if isinstance(key, ast.Constant) and isinstance(value, ast.Constant):
+                    mapping[(package, str(key.value))] = str(value.value)
+    return mapping
+
+
 def _modules(backend: Path) -> dict[str, Path]:
     modules = {}
     for root in ROOTS:
@@ -240,7 +269,12 @@ def _check_membership(modules: set[str]) -> None:
         _owner(module)
 
 
-def _targets(tree: ast.Module, package: str, modules: set[str]) -> set[str]:
+def _targets(
+    tree: ast.Module,
+    package: str,
+    modules: set[str],
+    lazy: dict[tuple[str, str], str] | None = None,
+) -> set[str]:
     targets: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -249,7 +283,11 @@ def _targets(tree: ast.Module, package: str, modules: set[str]) -> set[str]:
             base = resolve_name("." * node.level + (node.module or ""), package)
             for alias in node.names:
                 child = f"{base}.{alias.name}"
-                targets.add(child if child in modules else base)
+                if child in modules:
+                    targets.add(child)
+                    continue
+                lazy_module = (lazy or {}).get((base, alias.name))
+                targets.add(lazy_module if lazy_module else base)
     return {name for name in targets if name.partition(".")[0] in ROOTS}
 
 
@@ -257,11 +295,14 @@ def _graph(backend: Path) -> set[Edge]:
     paths = _modules(backend)
     modules = set(paths)
     _check_membership(modules)
+    lazy = _lazy_surface(backend)
     edges = set()
     for source, path in paths.items():
         package = source if path.name == "__init__.py" else source.rpartition(".")[0]
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        edges.update((source, target) for target in _targets(tree, package, modules))
+        edges.update(
+            (source, target) for target in _targets(tree, package, modules, lazy)
+        )
     return edges
 
 
@@ -332,22 +373,57 @@ def test_forbidden_edge(edge: Edge) -> None:
         _check_boundaries(EXCEPTIONS | {edge})
 
 
+@pytest.mark.parametrize(
+    ("statement", "expected"),
+    [
+        (
+            "from service.orders import PlacementWorkflow",
+            "service.orders.placement.workflow",
+        ),
+        (
+            "from .. import PlacementRecoveryEntry",
+            "service.orders.placement.recovery_entry",
+        ),
+    ],
+)
+def test_facade_import_cannot_hide_reverse_arrow(statement: str, expected: str) -> None:
+    """A lazy-surface import resolves to its owner and trips the guard.
+
+    Value: protects=the exchange->placement one-way arrow against a facade
+    bypass; fails_when=_targets stops resolving _LAZY_EXPORTS names to
+    their owning modules; why_new=the Wave 1 lazy surface introduced the
+    bypass path (a repro inside an exchange module passed the guard before
+    the fix); seam=none (AST only); no_claim=runtime import behavior (the
+    package guard probe pins that separately).
+    """
+    modules = set(_modules(BACKEND))
+    lazy = _lazy_surface(BACKEND)
+    assert lazy.get(("service.orders", "PlacementWorkflow")) is not None
+    targets = _targets(ast.parse(statement), "service.orders.exchange", modules, lazy)
+    assert targets == {expected}
+    with pytest.raises(AssertionError, match="Unexpected dependencies"):
+        _check_boundaries(
+            EXCEPTIONS | {("service.orders.exchange.transport", expected)}
+        )
+
+
 def test_exception_replacement() -> None:
     """A same-count target swap must not inherit an old exception."""
     edges = EXCEPTIONS - {
-        ("service.placement_recovery_entry", "service.dca.order_lifecycle")
+        ("service.orders.placement.recovery_entry", "service.dca.order_lifecycle")
     }
     with pytest.raises(AssertionError, match="Remove stale exceptions"):
         _check_boundaries(edges)
-    edges.add(("service.placement_recovery_entry", "service.dca.engine"))
+    edges.add(("service.orders.placement.recovery_entry", "service.dca.engine"))
     with pytest.raises(AssertionError, match="Unexpected dependencies"):
         _check_boundaries(edges)
 
 
 def test_missing_member() -> None:
     """An unrecorded move cannot shrink the guard's scope."""
+    moved = {"service.orders.exchange.transport"}
     with pytest.raises(AssertionError, match="Missing mapped modules"):
-        _check_membership((set(OWNERS) | {"model"}) - {"service.exchange"})
+        _check_membership((set(OWNERS) | {"model"}) - moved)
 
 
 def test_unmapped_service_module() -> None:

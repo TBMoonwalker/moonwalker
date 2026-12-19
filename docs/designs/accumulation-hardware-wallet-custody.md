@@ -175,7 +175,7 @@ off-exchange and reconciles the balance against it (a near-relative of the exist
 **Approach B, with a balance cross-check, a per-base-asset custody ledger, a LATCH on
 the sell leg, and a dust-tolerant, self-correcting "returned" gate.** Concretely:
 
-1. **New read-only seam on the exchange client** (`backend/service/exchange.py` +
+1. **New read-only seam on the exchange client** (`backend/service/orders/exchange/transport.py` +
    `ccxt.async_support`): `fetch_account_movements(base_asset, since_ms, …)` that
    prefers `fetch_ledger`, then `fetch_withdrawals`/`fetch_deposits`, then
    `fetch_transfers`, each guarded by `exchange.has[...]`; returns a normalized

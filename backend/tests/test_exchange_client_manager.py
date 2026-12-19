@@ -1,7 +1,7 @@
 """Tests for exchange client manager."""
 
 import pytest
-from service.exchange_client_manager import ExchangeClientManager
+from service.orders.exchange.clients import ExchangeClientManager
 
 
 class _DummyLogger:
@@ -173,7 +173,7 @@ async def test_init_exchange_uses_demo_without_sandbox_when_dry_run(
 ) -> None:
     manager = ExchangeClientManager(_DummyLogger())
     monkeypatch.setattr(
-        "service.exchange_client_manager.ccxt.binance", _ConfigurableExchange
+        "service.orders.exchange.clients.ccxt.binance", _ConfigurableExchange
     )
 
     exchange = await manager._init_exchange(
@@ -195,7 +195,7 @@ async def test_init_exchange_uses_sandbox_only_when_not_dry_run(
 ) -> None:
     manager = ExchangeClientManager(_DummyLogger())
     monkeypatch.setattr(
-        "service.exchange_client_manager.ccxt.binance", _ConfigurableExchange
+        "service.orders.exchange.clients.ccxt.binance", _ConfigurableExchange
     )
 
     exchange = await manager._init_exchange(
@@ -219,7 +219,7 @@ async def test_init_bybit_exchange_acknowledges_fetch_order_contract(
 ) -> None:
     manager = ExchangeClientManager(_DummyLogger())
     monkeypatch.setattr(
-        f"service.exchange_client_manager.ccxt.{exchange_id}",
+        f"service.orders.exchange.clients.ccxt.{exchange_id}",
         _ConfigurableExchange,
     )
 
@@ -244,7 +244,7 @@ async def test_init_bybit_exchange_acknowledges_fetch_order_contract(
 async def test_accumulation_preflighted_orders_use_demo_client_without_live_fallback(
     monkeypatch: pytest.MonkeyPatch, supported: bool
 ) -> None:
-    from service.exchange import Exchange
+    from service.orders.exchange.transport import Exchange
 
     clients = []
 
@@ -269,7 +269,7 @@ async def test_accumulation_preflighted_orders_use_demo_client_without_live_fall
                 symbol, "market", "sell", amount, None, params
             )
 
-    monkeypatch.setattr("service.exchange_client_manager.ccxt.binance", DemoExchange)
+    monkeypatch.setattr("service.orders.exchange.clients.ccxt.binance", DemoExchange)
     exchange = Exchange()
     config = {
         "exchange": "binance",
@@ -322,7 +322,7 @@ def test_mode_packages_keep_lazy_engine_export_and_shared_transport_boundary():
     script = """
 import sys
 from service.dca.exchange import DcaExchange
-from service.exchange import Exchange
+from service.orders.exchange.transport import Exchange
 from service.accumulation.exchange import AccumulationExchangeAdapter
 assert 'service.dca.engine' not in sys.modules
 assert not hasattr(Exchange, 'finalize_market_buy')

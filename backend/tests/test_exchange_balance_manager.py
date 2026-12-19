@@ -4,8 +4,8 @@ import asyncio
 
 import ccxt.async_support as ccxt
 import pytest
-from service.exchange import Exchange
-from service.exchange_balance_manager import ExchangeBalanceManager
+from service.orders.exchange.balances import ExchangeBalanceManager
+from service.orders.exchange.transport import Exchange
 
 
 class _DummyLogger:

@@ -30,13 +30,16 @@ from service.accumulation.performance import accumulation_performance
 from service.accumulation.recovery import AccumulationPlacementRecovery
 from service.accumulation.state import AccumulationConflictError
 from service.database import Database
-from service.exchange_capabilities import (
+from service.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
 )
-from service.lifecycle_mutation import LifecycleMutationCoordinator
-from service.placement_intents import PlacementIntentService, PlacementIntentState
-from service.placement_reconciliation import PlacementReconciler
+from service.orders.placement.intents import (
+    PlacementIntentService,
+    PlacementIntentState,
+)
+from service.orders.placement.reconciliation import PlacementReconciler
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
@@ -435,7 +438,7 @@ def _order(*, filled="10", cost="100", status="closed", fees=None, side="buy"):
 
 async def _rebind_fixture():
     from service.accumulation.exchange import AccumulationWalletEvidence
-    from service.exchange_capabilities import build_client_order_id
+    from service.orders.exchange.capabilities import build_client_order_id
 
     activation, _, placement = await _buy()
     placement.operation_id = "buy-" + "a" * 32
@@ -728,7 +731,7 @@ async def test_rebind_checks_first_and_last_order_and_preserves_close_semantics(
     sale = await _sell(
         activation, action="sell_partial" if mode == "partial" else "close"
     )
-    from service.exchange_capabilities import build_client_order_id
+    from service.orders.exchange.capabilities import build_client_order_id
 
     sale.operation_id = "sell-" + "b" * 32
     sale.client_order_id = build_client_order_id(sale.operation_id)
@@ -1837,7 +1840,7 @@ async def test_native_missing_ids_can_be_repaired_under_rotated_credentials_only
     accounting_db, wrong_client
 ):
     from service.accumulation.repair import AccumulationOrderRepair
-    from service.exchange_capabilities import build_client_order_id
+    from service.orders.exchange.capabilities import build_client_order_id
 
     activation, _, placement = await _buy()
     placement.operation_id = "buy-" + "a" * 32

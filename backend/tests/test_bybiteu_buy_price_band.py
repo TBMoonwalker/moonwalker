@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import ccxt.async_support as ccxt
 import pytest
 from service.dca.exchange import DcaExchange as Exchange
-from service.exchange_buy_manager import ExchangeBuyManager
+from service.orders.exchange.orders_buy import ExchangeBuyManager
 
 
 def prepare(monkeypatch, bands=("0.07051",), exchange_id="bybiteu"):
@@ -155,7 +155,7 @@ async def test_retries_bounded_and_only_known_price_rejections(monkeypatch, fail
         result = await exchange.create_spot_market_buy(intent(), {})
         assert result is None
     except Exception as exc:
-        from service.exchange_capabilities import ExchangeSubmissionIndeterminate
+        from service.orders.exchange.capabilities import ExchangeSubmissionIndeterminate
 
         assert isinstance(failure, ccxt.RequestTimeout)
         assert isinstance(exc, ExchangeSubmissionIndeterminate)

@@ -7,7 +7,7 @@ from typing import Any
 import model
 from service.accumulation.commands import ENTRY_ACTIONS
 from service.accumulation.imports import AccumulationImport
-from service.exchange_capabilities import build_client_order_id
+from service.orders.exchange.capabilities import build_client_order_id
 
 
 def recoverable_client_order_id(placement: Any) -> str | None:

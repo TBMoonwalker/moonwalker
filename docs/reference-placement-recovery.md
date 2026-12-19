@@ -34,7 +34,7 @@ transport uncertainty never grants permission to resend.
 
 ## Intent states
 
-`PlacementIntentState` (backend/service/placement_intents.py):
+`PlacementIntentState` (backend/service/orders/placement/intents.py):
 
 | State | Meaning |
 | --- | --- |
@@ -185,4 +185,4 @@ resolution from one that needs exchange-side investigation.
 - [Operations: startup recovery](operations.md#startup-recovery) — the operator workflow and recovery-only mode.
 - [Trade ledger reference](reference-trade-ledger.md) — the ledger tables the journal protects.
 - [How a ticker becomes a DCA order](explanation-dca-trading.md) — where these submissions originate.
-- [Implementation: placement modules](../backend/service/placement_intents.py), [placement_workflow.py](../backend/service/placement_workflow.py), [placement_reconciliation.py](../backend/service/placement_reconciliation.py), [placement_repair.py](../backend/service/placement_repair.py).
+- [Implementation: placement modules](../backend/service/orders/placement/intents.py), [workflow.py](../backend/service/orders/placement/workflow.py), [reconciliation.py](../backend/service/orders/placement/reconciliation.py), [repair.py](../backend/service/orders/placement/repair.py).

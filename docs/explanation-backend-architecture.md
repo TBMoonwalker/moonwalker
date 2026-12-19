@@ -37,12 +37,15 @@ trusting a specific count after large changes; the method is recorded under
                                          |
         +--------------------------------+--------------------------------+
         |                                |                                |
-  service/dca/                   service/accumulation/               ~108 flat service/*.py
-  (Dynamic DCA engine,           (accumulation holdings               (shared execution, config,
-   16 modules, 10.3k)             lifecycle, 48 mods, 17k)            watcher, market data,
-                                                                       strategies, analytics, ...)
-        |                                |                                |
-        +------------- PlacementWorkflow + shared exchange_* transport ---+
+  service/dca/                   service/accumulation/               service/orders/
+  (Dynamic DCA engine,           (accumulation holdings               (placement durability +
+   16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
+        |                                |                             Wave 1 packages)
+        |                                |                       + ~88 flat
+        |                                |                       service/*.py (config,
+        |                                |                        watcher, market data,
+        |                                |                        strategies, ...)
+        +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
                                   model/  (Tortoise ORM, 24 modules)
                                          |
@@ -84,7 +87,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split three ways:
+This is where the weight is, and it is split four ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -97,15 +100,24 @@ This is where the weight is, and it is split three ways:
   (the mode's exchange adapter). See
   [Why accumulation has its own lifecycle](explanation-accumulation-lifecycle.md)
   and the [accumulation reference](accumulation.md).
-- **~108 flat `service/*.py` modules** — everything else, organized by name
-  prefix rather than packages. The largest prefix groups: `exchange_*` (12),
-  `strategy_*` (8), `order_*` (7), `config_*` (6), `placement_*` (6),
-  `lifecycle_*` (4), `data_*` (3), `watcher_*` (3), `trade_*` (3). Each
-  domain's god class is the unpinned base module (`exchange.py`, `config.py`,
-  `data.py`, `watcher.py`, `trades.py`) sitting alongside its prefixed helpers
-  — e.g. `Exchange` in `exchange.py` delegates to the twelve `exchange_*`
-  managers. This flat namespace is the backend's main structural pressure point
-  (see [Coupling and the flat namespace](#coupling-and-the-flat-namespace)).
+- **`service/orders/`** — the shared order machinery, packaged by backend
+  refactor Wave 1 (2026-12-19): `placement/` (the durable intent journal,
+  workflow, reconciliation, recovery, and repair) and `exchange/`
+  (`transport.py` — the `Exchange` facade — plus its submission managers
+  and evidence types). The package carries a lazy public surface
+  (`from service.orders import PlacementWorkflow`); deep paths serve
+  internal arrows, tests, and guards, and the one-way placement → exchange
+  arrow is guard-tested. See the
+  [backend target architecture](designs/backend-target-architecture.md).
+- **~88 flat `service/*.py` modules** — everything else, organized by name
+  prefix rather than packages. The largest prefix groups: `strategy_*` (8),
+  `order_*` (7), `config_*` (6), `lifecycle_*` (4), `data_*` (3),
+  `watcher_*` (3), `trade_*` (3). Each domain's god class is the unpinned
+  base module (`config.py`, `data.py`, `watcher.py`, `trades.py`) sitting
+  alongside its prefixed helpers. This flat namespace is the backend's main
+  structural pressure point (see
+  [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
+  orders cluster was its first packaged slice.
 
 ### `model/` — 24 modules, 1,076 LOC
 
@@ -149,9 +161,9 @@ signals / operator / recovery
   retains its transactional activation/capital checks when claiming its orders.
   Once claimed, both modes use `PlacementWorkflow.submit` to journal accepted
   evidence or uncertain outcomes.
-- The shared `exchange_*` managers own CCXT submission, precision, balance, fee
-  evidence, and bounded order lookup. `ExchangeOrderReport` (in
-  `exchange_types.py`) owns exact cumulative fill facts.
+- The shared `orders/exchange/` managers own CCXT submission, precision,
+  balance, fee evidence, and bounded order lookup. `ExchangeOrderReport` (in
+  `orders/exchange/evidence_types.py`) owns exact cumulative fill facts.
 - The common workflow does **not** choose strategies, acquire capital, or
   authorize sales. The shared layer never substitutes DCA deal accounting for
   accumulation inventory accounting.
@@ -171,7 +183,7 @@ have blast radius:
 |---|---|---:|---:|---|
 | `Watcher` | `service/watcher.py` | 59 | 1,248 | Most methods; publishes shared state at construction |
 | `DcaOrderLifecycle` | `service/dca/order_lifecycle.py` | 57 | 4,092 | Largest module; DCA execution lifecycle |
-| `Exchange` | `service/exchange.py` | 47 | 1,317 | Already delegates client/order work to `exchange_*` managers |
+| `Exchange` | `service/orders/exchange/transport.py` | 47 | 1,317 | Already delegates client/order work to the exchange managers |
 | `Database` | `service/database.py` | 46 | 2,059 | Init + schema migration + residue gates |
 | `Trades` | `service/trades.py` | 41 | 1,078 | Trade queries/pagination |
 | `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
@@ -211,6 +223,15 @@ being the main structural pressure point: only `dca/` and `accumulation/` are
 packaged, while ~108 modules share one flat directory and are organized by name
 prefix alone.
 
+**Baseline note (2026-12-19):** backend refactor Wave 1 moved the orders
+cluster (the twelve `exchange_*` modules, base `exchange.py`,
+`feedback_accounting.py`, and the six `placement_*` modules) into
+`service/orders/placement/` and `service/orders/exchange/` after this table
+was measured. The flat-target columns predate that move: an edge like
+accumulation → `placement_intents` is now accumulation →
+`service.orders.placement.intents`, and the flat `service/*.py` count is ~88.
+Re-run the scan before citing current coupling counts.
+
 Two more coupling facts worth knowing before repackaging:
 
 - **`model/` is a widely-imported leaf, not the top target.** 33 accumulation
@@ -244,7 +265,8 @@ A change here is only as safe as the net that catches it. The backend carries
 179 test modules (~84k LOC, more than 1:1 against source), a file-path-pinned
 coverage ratchet (`scripts/check_coverage_thresholds.py`, 24 critical module
 paths), structural guard tests (for example
-`backend/tests/test_orders_split_guards.py`), and `cd scripts && ./ci.sh` as
+`backend/tests/test_context_dependency_guards.py` and
+`backend/tests/test_orders_package_guards.py`), and `cd scripts && ./ci.sh` as
 the shipment gate. Behavior-preserving change is the expectation for most
 backend work; the CI policy is in [AGENTS.md](../AGENTS.md).
 

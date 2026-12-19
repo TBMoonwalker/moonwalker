@@ -21,13 +21,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import service.placement_recovery_entry as entry_module
+import service.orders.placement.recovery_entry as entry_module
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.placement_intents import PlacementAction, PlacementIntentState
-from service.placement_reconciliation import (
+from service.orders.placement.intents import PlacementAction, PlacementIntentState
+from service.orders.placement.reconciliation import (
     PlacementReconciliationSummary,
 )
-from service.placement_recovery_entry import PlacementRecoveryEntry
+from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 
 
 class _CaptureReconciler:

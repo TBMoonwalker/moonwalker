@@ -32,7 +32,7 @@ from service.config import (
 )
 from service.data import Data
 from service.database import run_sqlite_write_with_retry
-from service.placement_intents import (
+from service.orders.placement.intents import (
     NONTERMINAL_PLACEMENT_STATES,
     TERMINAL_PLACEMENT_STATES,
     is_terminal_placement_state,

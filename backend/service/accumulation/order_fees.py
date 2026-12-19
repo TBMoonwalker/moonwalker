@@ -3,7 +3,7 @@
 from typing import Any
 
 from service.accumulation.contracts import AccumulationStateError
-from service.exchange_order_lookup import hydrate_spot_order_fees
+from service.orders.exchange.lookup import hydrate_spot_order_fees
 
 
 async def hydrate_accumulation_order(

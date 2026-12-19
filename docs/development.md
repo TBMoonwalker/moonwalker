@@ -12,7 +12,7 @@ understand and maintain the system without access to an individual machine.
 | Configuration | [config.py](../backend/service/config.py) persists settings; [config_contract.py](../backend/service/config_contract.py) defines the shared high-risk configuration contract; [config_migrations.py](../backend/service/config_migrations.py) applies versioned config migrations (the signal-settings migration). |
 | MSV baseline | [msv.py](../backend/service/msv.py) owns the minimum-supported-version preflight and the floor marker; [database.py](../backend/service/database.py) records the floor marker for a fresh install during init, before schema history, and runs the gated ledger-hygiene prune (retention policy: [operations](operations.md), "Migration ledger retention"). |
 | Signal entry | [signal_runtime.py](../backend/service/signal_runtime.py) coordinates admission; the order service remains the central execution boundary. |
-| Trading data | [trading_contracts.py](../backend/service/trading_contracts.py), [exchange_types.py](../backend/service/exchange_types.py), and [persistence_records.py](../backend/service/persistence_records.py) define intent, execution, and persistence contracts. |
+| Trading data | [trading_contracts.py](../backend/service/trading_contracts.py), [orders/exchange/evidence_types.py](../backend/service/orders/exchange/evidence_types.py), and [persistence_records.py](../backend/service/persistence_records.py) define intent, execution, and persistence contracts. |
 | AI work | [ai_work_queue.py](../backend/service/ai_work_queue.py) bounds background work; provider transport, analytics, and calibration have separate modules behind the AI Trust facade. |
 | Accumulation | [accumulation/runtime.py](../backend/service/accumulation/runtime.py) owns orchestration; shared Strategy Builder graphs feed pure calculations while the execution journal, capital checks and fill accounting enforce purchases. See [lifecycle boundaries](explanation-accumulation-lifecycle.md). |
 | Recovery sizing | [dca/recovery_sizing.py](../backend/service/dca/recovery_sizing.py) contains pure calculations; [dca/engine.py](../backend/service/dca/engine.py) integrates strategy signals, balances, diagnostics, and order execution. |
@@ -161,10 +161,10 @@ verify relative links, source-backed claims, and `git diff --check`.
 `PlacementWorkflow.begin` prepares and claims classic orders; accumulation retains
 its transactional activation/capital checks when claiming its orders. Once claimed,
 both modes use `PlacementWorkflow.submit` to journal accepted evidence or uncertain
-outcomes. Shared `exchange_*.py` managers own CCXT submission, precision, balance,
-fee evidence and bounded order lookup. `ExchangeOrderReport` in `exchange_types.py`
-owns exact cumulative fill facts. The common workflow does not choose strategies,
-acquire capital or authorize sales.
+outcomes. The shared `service/orders/exchange/` managers own CCXT submission,
+precision, balance, fee evidence and bounded order lookup. `ExchangeOrderReport`
+in `evidence_types.py` owns exact cumulative fill facts. The common workflow does
+not choose strategies, acquire capital or authorize sales.
 
 Mode-owned services live in `service/dca/` and `service/accumulation/`:
 
@@ -200,7 +200,7 @@ Mode-owned services live in `service/dca/` and `service/accumulation/`:
   accumulation symbols, snapshot-currency validation, trade-state loading,
   and the operator mutation-result contract. It is shared by
   `PlacementRecoveryEntry` and `DcaOrderLifecycle`.
-- `placement_recovery_entry.py` is the mode-neutral startup recovery entry
+- `orders/placement/recovery_entry.py` is the mode-neutral startup recovery entry
   (`PlacementRecoveryEntry`): it receives a caller-constructed
   `DcaOrderLifecycle` (the application owns both constructions), owns the
   `accumulation_recovery` seam and the startup reconciliation entry point

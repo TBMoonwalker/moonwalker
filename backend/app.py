@@ -36,13 +36,13 @@ from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.delisting_protection import DelistingProtectionService
 from service.green_phase import GreenPhaseService
 from service.housekeeper import Housekeeper
+from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.origin_policy import (
     TrustedLanHttpMiddleware,
     WebSocketOriginMiddleware,
     parse_allowed_hosts,
     parse_allowed_origins,
 )
-from service.placement_recovery_entry import PlacementRecoveryEntry
 from service.redis import redis_client, start_redis
 from service.replay_repair_queue import replay_repair_queue
 from service.runtime_services import (

@@ -2,8 +2,8 @@
 
 import pytest
 from service.dca.limit_fills import DcaLimitSellManager as ExchangeLimitSellManager
-from service.exchange_capabilities import ExchangeSubmissionIndeterminate
-from service.exchange_contexts import LimitSellFillContext
+from service.orders.exchange.capabilities import ExchangeSubmissionIndeterminate
+from service.orders.exchange.contexts import LimitSellFillContext
 
 
 class _DummyLogger:
@@ -45,7 +45,9 @@ async def test_wait_for_limit_sell_fill_returns_closed_status(
     async def fake_sleep(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr("service.exchange_limit_sell_manager.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr(
+        "service.orders.exchange.orders_limit_sell.asyncio.sleep", fake_sleep
+    )
 
     status = await manager.wait_for_limit_sell_fill("BTC/USDT", "123", 1)
 
@@ -71,7 +73,9 @@ async def test_cancel_order_and_confirm_returns_final_state_when_canceled(
     async def fake_sleep(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr("service.exchange_limit_sell_manager.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr(
+        "service.orders.exchange.orders_limit_sell.asyncio.sleep", fake_sleep
+    )
 
     final_state = await manager.cancel_order_and_confirm("BTC/USDT", "123")
 

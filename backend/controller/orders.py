@@ -8,9 +8,10 @@ from litestar.connection import Request
 from litestar.exceptions import SerializationException
 from litestar.handlers import get, post
 from litestar.params import FromPath
-from service import manual_orders, placement_intents
+from service import manual_orders
 from service.config import Config
-from service.placement_repair import (
+from service.orders.placement import intents
+from service.orders.placement.repair import (
     PlacementRepairConflict,
     PlacementRepairError,
     PlacementRepairNotFound,
@@ -415,8 +416,8 @@ async def list_manual_order_notices(symbol: FromPath[str]) -> dict[str, Any]:
     if symbol.startswith("/"):
         symbol = symbol[1:]
     try:
-        notices = await placement_intents.list_manual_order_notices(symbol)
-    except placement_intents.ManualOrderNoticeReadError:
+        notices = await intents.list_manual_order_notices(symbol)
+    except intents.ManualOrderNoticeReadError:
         # Scoped re-verification #5 P2 (T47): a journal read failure is a
         # distinguishable HTTP failure — never 200 + empty (the client
         # would cache the erroneous empty as a successful read). The

@@ -10,10 +10,10 @@ from service.backup_restore import BackupService
 from service.data import Data
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.delisting_protection import DelistingProtectionService
-from service.exchange import Exchange
 from service.log_viewer import LogViewerService
-from service.placement_recovery_entry import PlacementRecoveryEntry
-from service.placement_repair import PlacementRepairService
+from service.orders.exchange.transport import Exchange
+from service.orders.placement.recovery_entry import PlacementRecoveryEntry
+from service.orders.placement.repair import PlacementRepairService
 from service.statistic import Statistic
 from service.trade_replay_indicators import TradeReplayIndicatorService
 from service.trades import Trades

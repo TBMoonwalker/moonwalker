@@ -1,6 +1,6 @@
 """Tests for exchange risk helper utilities."""
 
-from service.exchange_risk import (
+from service.orders.exchange.risk import (
     build_buy_precheck_result,
     get_min_notional_for_market,
     is_notional_below_minimum,

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from service.accumulation.notifications import AccumulationInputNotifications
 from service.accumulation.runtime import AccumulationRuntime
-from service.exchange_balance_manager import ExchangeBalanceManager
+from service.orders.exchange.balances import ExchangeBalanceManager
 from service.watcher import Watcher
 
 
@@ -45,7 +45,7 @@ async def test_quote_and_wallet_producers_publish_only_change_hints(monkeypatch)
         "service.watcher.accumulation_input_notifications", notifications
     )
     monkeypatch.setattr(
-        "service.exchange_balance_manager.accumulation_input_notifications",
+        "service.orders.exchange.balances.accumulation_input_notifications",
         notifications,
     )
     watcher = Watcher.__new__(Watcher)

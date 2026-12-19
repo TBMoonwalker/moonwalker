@@ -1,8 +1,12 @@
 # Design: Backend target architecture — bounded contexts and the migration plan
 
-Status: **APPROVED target — not yet implemented.** The backend is mid-transition:
-today the business layer is mostly a flat `service/` namespace; this document is
-the approved target and the migration plan toward it. Shipped behavior is
+Status: **APPROVED target — migration in progress.** Phase 1a (dependency
+guards) shipped 2026-12-19 (PR #228) and Phase 1 wave 1
+(`orders/placement/` + `orders/exchange/`) is implemented on
+`feature/backend-refactoring`; every other section is still the approved
+target, not yet implemented. The backend is mid-transition: today the
+business layer is mostly a flat `service/` namespace; this document is the
+approved target and the migration plan toward it. Shipped behavior is
 described by the current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -240,7 +244,10 @@ change. Keep that change separate from mechanical package moves.
 
 ### `service/orders/` — the shared order machinery (Phases 1 + 3)
 
-`placement/` — durability (Phase 1, wave 1; 6 files, 3,668 LOC):
+`placement/` — durability (Phase 1, wave 1 — **landed 2026-12-19 on
+`feature/backend-refactoring`**; the target column is the live path and the
+source column records the pre-move flat name; 6 files, 3,668 LOC, 5 pinned
+floors migrated):
 
 | Source (LOC) | Target |
 |---|---|
@@ -251,7 +258,10 @@ change. Keep that change separate from mechanical package moves.
 | `placement_recovery_entry.py` (63) ★100 | `orders/placement/recovery_entry.py` |
 | `placement_repair.py` (949) | `orders/placement/repair.py` |
 
-`exchange/` — transport (Phase 1, wave 1; 14 files, 3,586 LOC):
+`exchange/` — transport (Phase 1, wave 1 — **landed 2026-12-19 on
+`feature/backend-refactoring`**; the target column is the live path and the
+source column records the pre-move flat name; 14 files, 3,586 LOC, 1 pinned
+floor migrated):
 
 | Source (LOC) | Target |
 |---|---|
@@ -387,13 +397,13 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 
 | # | Edge (evidence) | Remediation |
 |---|---|---|
-| 1 | `placement_recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | protocol seam owned by `orders`; DCA provides the implementation |
-| 2 | `exchange_balance_manager.py:9` → `accumulation.notifications` | injected notifier (dependency inversion) |
+| 1 | `orders/placement/recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | protocol seam owned by `orders`; DCA provides the implementation |
+| 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | injected notifier (dependency inversion) |
 | 3 | `order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `kernel` |
 | 4 | `lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `kernel` |
-| 5 | `capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `kernel`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `exchange_types` (which is itself non-leaf: `exchange_types.py:10` → `order_requests`), so extract the underlying bounded-decimal validator into `kernel` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
+| 5 | `capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `kernel`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `order_requests`), so extract the underlying bounded-decimal validator into `kernel` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
 | 6 | `trading_controls.py:115` → lazy `dca.order_lifecycle` (cycle smell) | injected seam; lazy import removed |
-| 7 | `trades.py:12-24` → `order_payloads`, `order_persistence`, `placement_intents`, `trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:595-617` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:706` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Kernel types / model reads alone cannot replace these responsibilities |
+| 7 | `trades.py:13-24` → `order_payloads`, `order_persistence`, `orders.placement.intents`, `trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:595-617` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:706` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Kernel types / model reads alone cannot replace these responsibilities |
 | 8 | `model/opentrades.py:3` → `service.lifecycle_types` (model → service) | fixed by Phase 2 (kernel extraction) |
 
 ## Phase 1a matrix results
@@ -408,8 +418,10 @@ distinct module-pair count, including directions with no reverse dependency.
 The scanner maps current files to their destination contexts using
 `MEMBERS`. It includes packages, nested files, function-local imports and
 relative imports. It resolves `from package import name` to a discovered
-submodule when possible, otherwise to the named package. It counts each
-source–target module pair once. Dynamic imports and runtime object wiring
+submodule when possible, then to a lazy `_LAZY_EXPORTS` surface entry
+(both import forms, so a facade cannot hide a reverse arrow), and
+otherwise to the named package. It counts each source–target module pair
+once. Dynamic imports and runtime object wiring
 need separate probes. This differs from the historical top-level package
 counts in [Baseline](#baseline-and-reproduction).
 
@@ -422,9 +434,9 @@ fails. All ten are checked now, including files outside Wave 1.
 
 | Pair | Edges | Source → target |
 |---|---:|---|
-| `orders → dca` | 3 | `placement_recovery_entry` → `dca.order_lifecycle` (#1); `order_persistence` → `dca.recovery_sizing` (#3); `trading_controls` → `dca.order_lifecycle` (#6, lazy) |
-| `orders → accumulation` | 3 | `capital_budget` → `accumulation.contracts` (#5); `exchange_balance_manager` → `accumulation.notifications` (#2); `lifecycle_snapshot` → `accumulation.contracts` (#4) |
-| `ledger → orders` | 4 | `trades` → `order_payloads`, `order_persistence`, `placement_intents`, `trading_controls` (#7 — transaction ownership, OV-1) |
+| `orders → dca` | 3 | `orders.placement.recovery_entry` → `dca.order_lifecycle` (#1); `order_persistence` → `dca.recovery_sizing` (#3); `trading_controls` → `dca.order_lifecycle` (#6, lazy) |
+| `orders → accumulation` | 3 | `capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `lifecycle_snapshot` → `accumulation.contracts` (#4) |
+| `ledger → orders` | 4 | `trades` → `order_payloads`, `order_persistence`, `orders.placement.intents`, `trading_controls` (#7 — transaction ownership, OV-1) |
 
 `model → service` (#8) is **not** ratcheted: `lifecycle_types` is already a
 kernel member, so the edge is `model → kernel` (sanctioned) and resolves fully
@@ -454,6 +466,11 @@ describes dependencies between contexts and need not be a Python import cycle.
 - **Signals and orders.** `signal_runtime` reads `trading_controls` and
   `csv_signal_import` reads `lifecycle_routing`. In reverse, `manual_orders`
   reads the filter policy. `trading_contracts` belongs to kernel.
+- **Orders public surface (Wave 1 review follow-up).** Cross-context callers
+  still reach the curated classes through deep paths (~25–30 import sites;
+  the mature `dca/` context shows the same mixed pattern). Routing them
+  through `service.orders` is a scope-expansion follow-up slice of its own —
+  it was deliberately not bundled into the mechanical Wave 1 move.
 - **Strategies.** Route accumulation's 13 distinct strategy imports through
   the public surface in Phase 5. Review the five reverse pairs, including
   `strategy_runtime` reading accumulation contracts and the presets bridge.
@@ -474,7 +491,9 @@ wiring parity, logger ownership).
 
 - **Phase 1:** Keep all ten exception identities aligned with moved paths.
   Preserve the placement → exchange direction. A fresh interpreter importing
-  `service.orders` must load neither transport nor recovery implementations.
+  `service.orders` must load neither transport nor recovery implementations
+  (the fresh-process probe lives in
+  `backend/tests/test_orders_package_guards.py`).
 - **Phase 2:** Keep kernel a leaf and switch `model/opentrades.py` to the
   kernel public surface.
 - **Phase 3:** contracts/admission layering; all 10 `orders` floors migrated.
@@ -496,7 +515,8 @@ contain multiple slices; the TODO entries schedule them.
 - **Phase 1a — dependency guards (this change).** Reproduce the
   [matrix](#phase-1a-matrix-results), verify the exception inventory and
   run the guard regressions before the first move.
-- **Phase 1 — wave 1: `orders/placement/` + `orders/exchange/`.** 20 files
+- **Phase 1 — wave 1: `orders/placement/` + `orders/exchange/` (implemented
+  2026-12-19 on `feature/backend-refactoring`).** 20 files
   (6 placement + 12 exchange support modules + base `exchange.py` +
   `feedback_accounting.py`), prefix-stripped names; 6 pinned floors migrate
   (★84/★87/★65/★71/★100/★87); audit all imports, including
@@ -541,8 +561,8 @@ contain multiple slices; the TODO entries schedule them.
   constraints from the outside-voice review (2026-12-19, verified):
   1. **No consolidation may create a module-level import cycle** — verify each
      merge with an import probe in the same changeset. Verified cycle cases to
-     avoid or restructure: `evidence_types ↔ flow` (`exchange_types.py:10` →
-     `order_requests` vs `order_payloads.py:7` → `exchange_types`) and
+     avoid or restructure: `evidence_types ↔ flow` (`orders/exchange/evidence_types.py:10` →
+     `order_requests` vs `order_payloads.py:7` → `evidence_types`) and
      `persistence ↔ flow` (`order_payloads.py:12` → `persistence_records` vs
      `order_persistence.py:29` → `order_payloads`). Where a merge would cycle,
      preserve the independent leaf modules or extract the shared helper (e.g.

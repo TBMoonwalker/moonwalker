@@ -35,8 +35,8 @@ from service.dca.recovery_sizing import (
     calculate_recovery_spacing_percent,
     calculate_recovery_trigger_price,
 )
-from service.exchange import Exchange
 from service.indicators import Indicators
+from service.orders.exchange.transport import Exchange
 from service.strategy_capability import get_strategy_min_history_candles
 from service.strategy_chart_indicators import StrategyChartIndicatorBuilder
 from service.strategy_runtime import evaluate_strategy_graph

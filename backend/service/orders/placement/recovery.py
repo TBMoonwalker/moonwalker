@@ -8,15 +8,15 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from helper.utils import Utils
-from service.exchange_types import ExchangeOrderPayload, SoldCheckStatus
-from service.placement_intents import (
+from service.orders.exchange.evidence_types import ExchangeOrderPayload, SoldCheckStatus
+from service.orders.placement.intents import (
     BUY_RECOVERY_CONTEXT_KEYS,
     PlacementAction,
     QuarantineResolution,
     RecoveryTarget,
     deserialize_placement_payload,
 )
-from service.placement_repair import (
+from service.orders.placement.repair import (
     has_terminal_partial_sell,
     has_valid_stored_partial_sell,
 )

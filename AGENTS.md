@@ -288,10 +288,13 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~108 top-level modules: `exchange*.py`, `placement_*.py`, `lifecycle_*.py`,
-  `order_*.py`, `config*.py`, `watcher*.py`, `signal*.py`, `strategy_*.py`,
-  `ai_*.py`, risk/admission controls, analytics/replay/backtest, and the schema
-  migration ledger), plus the packaged mode engines `dca/` and `accumulation/`.
+  (~88 top-level modules: `lifecycle_*.py`, `order_*.py`, `config*.py`,
+  `watcher*.py`, `signal*.py`, `strategy_*.py`, `ai_*.py`,
+  risk/admission controls, analytics/replay/backtest, and the schema
+  migration ledger), plus the packaged mode engines `dca/` and
+  `accumulation/` and the packaged `orders/` context (Wave 1:
+  `orders/placement/` durability + `orders/exchange/` transport, with a
+  lazy public surface).
   The target packaging is in the design doc above.
 - `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
   WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.

@@ -33,8 +33,8 @@ from service.accumulation.strategy import SUPPORTED_TIMEFRAMES
 from service.accumulation.trade_notifications import notify_accumulation_trade
 from service.database import run_sqlite_write_with_retry
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.placement_intents import deserialize_placement_payload
-from service.placement_workflow import PlacementWorkflow
+from service.orders.placement.intents import deserialize_placement_payload
+from service.orders.placement.workflow import PlacementWorkflow
 from tortoise.transactions import in_transaction
 
 

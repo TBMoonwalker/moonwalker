@@ -38,11 +38,6 @@ from service.dca.finalization import (
 )
 from service.dca.limit_sell import build_partial_status_from_fallback
 from service.delisting_protection import DelistingProtectionService
-from service.exchange_capabilities import (
-    ExchangePostSubmissionFailure,
-    ExchangeSubmissionIndeterminate,
-    UnsupportedExchangeCapability,
-)
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
@@ -77,7 +72,12 @@ from service.order_requests import (
     parse_positive_float,
 )
 from service.order_routing import OrderLifecycleRouting
-from service.placement_intents import (
+from service.orders.exchange.capabilities import (
+    ExchangePostSubmissionFailure,
+    ExchangeSubmissionIndeterminate,
+    UnsupportedExchangeCapability,
+)
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,
     build_derived_operation_id,
@@ -88,9 +88,9 @@ from service.placement_intents import (
     placement_scope_matches,
     serialize_placement_payload,
 )
-from service.placement_reconciliation import PlacementReconciler
-from service.placement_recovery import PlacementRecoveryHandler
-from service.placement_workflow import PlacementWorkflow
+from service.orders.placement.reconciliation import PlacementReconciler
+from service.orders.placement.recovery import PlacementRecoveryHandler
+from service.orders.placement.workflow import PlacementWorkflow
 from service.sell_fallback_workflow import DurableSellFallback
 from service.trade_math import calculate_order_size, calculate_so_percentage
 from service.trades import Trades, TradeStateUnavailableError

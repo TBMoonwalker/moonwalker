@@ -10,12 +10,12 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.exchange_capabilities import (
+from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.exchange.capabilities import (
     ExchangeOrderLookupStatus,
     require_exchange_placement_capabilities,
 )
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
-from service.placement_intents import (
+from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
     PlacementIntentState,
@@ -25,7 +25,7 @@ from service.placement_intents import (
     manual_limit_guard_evidence,
     placement_scope_matches,
 )
-from service.placement_repair import (
+from service.orders.placement.repair import (
     has_complete_sell_fill,
     has_confirmed_sell_proceeds,
     has_reliable_cancel_evidence,

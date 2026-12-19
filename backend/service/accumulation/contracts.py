@@ -9,7 +9,9 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-from service.exchange_types import canonical_decimal as exchange_canonical_decimal
+from service.orders.exchange.evidence_types import (
+    canonical_decimal as exchange_canonical_decimal,
+)
 
 MAX_OBSERVATION_BYTES = 32_768
 OBSERVATION_SCHEMA_VERSION = 1

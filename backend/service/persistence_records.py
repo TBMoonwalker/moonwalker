@@ -2,7 +2,7 @@
 
 from typing import Any, NotRequired, TypedDict
 
-from service.exchange_types import TradeExecutionPayload
+from service.orders.exchange.evidence_types import TradeExecutionPayload
 
 
 class TradePersistenceRecord(TypedDict):

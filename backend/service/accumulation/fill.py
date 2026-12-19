@@ -12,10 +12,12 @@ from typing import Any
 
 from helper.utils import canonical_json
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
-from service.exchange_types import (
+from service.orders.exchange.evidence_types import (
     ExchangeOrderReport,
 )
-from service.exchange_types import decimal_evidence as exchange_decimal_evidence
+from service.orders.exchange.evidence_types import (
+    decimal_evidence as exchange_decimal_evidence,
+)
 
 
 def decimal_evidence(value: Any) -> str:

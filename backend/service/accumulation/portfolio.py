@@ -41,9 +41,9 @@ from service.accumulation.strategy import (
 )
 from service.capital_budget import CapitalBudgetService
 from service.database import run_sqlite_write_with_retry
-from service.exchange_capabilities import build_client_order_id
 from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.placement_intents import (
+from service.orders.exchange.capabilities import build_client_order_id
+from service.orders.placement.intents import (
     serialize_placement_payload,
 )
 from service.strategy_runtime import load_accumulation_strategy_version
