@@ -11,7 +11,11 @@ paths moved with the files, and the lazy `service/orders/__init__.py`
 public surface added. The fresh-process probe required by the Verify
 section lives in `backend/tests/test_orders_package_guards.py` (import
 loads neither transport nor recovery implementations; curated surface
-resolves lazily). The Phase 1a guards and the
+resolves lazily). A pre-ship review hardened the slice: the context
+guard now resolves lazy-surface imports to their owner modules (the
+facade can no longer hide the reverse arrow) and the probe covers all
+seven exports; the exception-inventory tables were synced to the moved
+paths. The Phase 1a guards and the
 [backend design](docs/designs/backend-target-architecture.md) shipped
 first (PR #228); the watcher queue pilot had already shipped.
 

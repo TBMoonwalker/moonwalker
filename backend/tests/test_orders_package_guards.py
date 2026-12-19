@@ -37,6 +37,16 @@ CURATED_SURFACE = [
     "PlacementWorkflow",
 ]
 
+EXPECTED_OWNERS = {
+    "Exchange": "service.orders.exchange.transport",
+    "PlacementIntentService": "service.orders.placement.intents",
+    "PlacementReconciler": "service.orders.placement.reconciliation",
+    "PlacementRecoveryEntry": "service.orders.placement.recovery_entry",
+    "PlacementRecoveryHandler": "service.orders.placement.recovery",
+    "PlacementRepairService": "service.orders.placement.repair",
+    "PlacementWorkflow": "service.orders.placement.workflow",
+}
+
 
 def _run_probe(probe: str, tmp_path: Path) -> str:
     """Run one probe in a fresh interpreter and return its stdout."""
@@ -73,18 +83,29 @@ def test_importing_service_orders_loads_no_orders_submodule(
 
 
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
-    """Each curated name loads exactly its owner module on first access."""
+    """Every curated name resolves to its owner module on first access.
+
+    Value: protects=all seven lazy exports against a missing or wrong
+    _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a name
+    or resolves it to the wrong module; why_new=the Wave 1 review found
+    the original probe exercised only PlacementWorkflow, so a dropped
+    mapping for any other export passed green; seam=none (fresh-process
+    probe); no_claim=runtime wiring beyond attribute resolution.
+    """
+    assert set(EXPECTED_OWNERS) == set(CURATED_SURFACE)
+    checks = "\n".join(
+        f"assert getattr(service.orders, {name!r}).__module__ == {owner!r}, {name!r}"
+        for name, owner in EXPECTED_OWNERS.items()
+    )
     stdout = _run_probe(
         "import sys\n"
         "import service.orders\n"
-        "assert 'service.orders.placement.workflow' not in sys.modules\n"
-        "workflow = service.orders.PlacementWorkflow\n"
-        "assert 'service.orders.placement.workflow' in sys.modules\n"
-        "assert workflow.__module__ == 'service.orders.placement.workflow'\n"
-        "print(workflow.__name__)\n",
+        "assert not [n for n in sys.modules if n.startswith('service.orders.')]\n"
+        f"{checks}\n"
+        "print('resolved')\n",
         tmp_path,
     )
-    assert stdout == "PlacementWorkflow"
+    assert stdout == "resolved"
 
 
 def test_public_surface_is_curated() -> None:
