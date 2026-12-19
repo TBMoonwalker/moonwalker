@@ -22,6 +22,13 @@ All notable changes to Moonwalker are documented in this file.
 - **Recovery notices for interrupted order work.** A notices banner and the
   placement-recovery surface show quarantined or unresolved order work so a
   restart never hides a live order.
+- **A map and guardrails for the backend refactor.** The approved target
+  architecture (docs/designs/backend-target-architecture.md) assigns every
+  backend module to the area that owns it, fixes the allowed dependency
+  directions, and lays out the migration phases; a new static guard suite
+  enforces the boundaries on every test run, so a change that crosses one
+  fails the build instead of slipping through. The contributor guide carries
+  the same principles.
 
 ### Changed
 

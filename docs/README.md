@@ -40,6 +40,7 @@ dashboard clients can connect to that instance.
 ## Architecture explanations
 
 - [Backend architecture: the map of Moonwalker's Python side](explanation-backend-architecture.md)
+- [Backend target architecture: bounded contexts and the migration plan](designs/backend-target-architecture.md)
 - [How a ticker becomes a DCA order](explanation-dca-trading.md)
 - [How market data flows: tickers, candles, and the watcher](explanation-market-data.md)
 - [Signal admission and entry sizing](explanation-signal-admission.md)
