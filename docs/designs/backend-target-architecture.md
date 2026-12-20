@@ -3,12 +3,16 @@
 Status: **APPROVED target — migration in progress.** Phase 1a (dependency
 guards) shipped 2026-12-19 (PR #228), Phase 1 wave 1
 (`orders/placement/` + `orders/exchange/`) is implemented on
-`feature/backend-refactoring`, and Phase 2 (`service/trading/`) is
-implemented on `codex/phase-2-kernel`; every other section is still the
-approved target, not yet implemented. The backend is mid-transition: today
-the business layer is mostly a flat `service/` namespace; this document is
-the approved target and the migration plan toward it. Shipped behavior is
-described by the current-state map
+`feature/backend-refactoring`, Phase 2 (`service/trading/`) is
+implemented on `codex/phase-2-kernel`, Phase 3a (`orders/contracts/`)
+landed on `codex/phase-3-orders` (PR #232, merged into `main` at
+`d8e80742`), and Phase 3b (`orders/admission/`) is implemented on
+`codex/phase-3b-admission`; the remaining sections (Phase 3c root and
+Phases 4–6) are still the approved target, not yet implemented. The
+backend is mid-transition: today the business layer is mostly a flat
+`service/` namespace; this document is the approved target and the
+migration plan toward it. Shipped behavior is described by the
+current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
 
