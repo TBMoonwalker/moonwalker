@@ -14,7 +14,10 @@ from service.accumulation.imports import (
     parse_accumulation_csv,
 )
 from service.database import run_sqlite_write_with_retry
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    load_lifecycle_route,
+)
 from service.trading import (
     calculate_order_size,
     calculate_so_percentage,

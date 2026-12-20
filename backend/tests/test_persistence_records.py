@@ -1,6 +1,6 @@
 """Regression coverage for required persistence record contracts."""
 
-from service.persistence_records import (
+from service.orders.contracts.persistence_records import (
     ClosedTradePersistenceRecord,
     ClosedTradeSummaryRecord,
     OpenTradeCreateRecord,

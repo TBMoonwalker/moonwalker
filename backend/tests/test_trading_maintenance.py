@@ -10,7 +10,7 @@ import pytest
 import service.dca.engine as dca_module
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.trading_maintenance import TradingMaintenanceBarrier
 
 

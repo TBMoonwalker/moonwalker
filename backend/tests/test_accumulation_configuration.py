@@ -14,7 +14,10 @@ from service.accumulation.strategy import build_accumulation_strategy_document
 from service.config import Config
 from service.csv_signal_import import CSVSignalImportService
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    load_lifecycle_route,
+)
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 

@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import cast
 
 import pytest
-from service.order_close_context import (
+from service.orders.contracts.order_close_context import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
 )

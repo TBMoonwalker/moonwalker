@@ -66,7 +66,7 @@ from service.accumulation.performance import accumulation_performance
 from service.accumulation.runtime import AccumulationRuntime
 from service.accumulation.sales import AccumulationCommandExecutor
 from service.accumulation.state import AccumulationConflictError
-from service.lifecycle_mutation import (
+from service.orders.contracts.lifecycle_mutation import (
     LifecycleMutationCoordinator,
     lifecycle_mutation_coordinator,
 )

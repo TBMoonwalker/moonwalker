@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from service.order_payloads import (
+from service.orders.contracts.order_payloads import (
     build_buy_monitor_payload,
     build_buy_trade_payload,
     build_closed_trade_payloads,

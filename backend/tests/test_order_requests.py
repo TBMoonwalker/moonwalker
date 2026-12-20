@@ -1,4 +1,4 @@
-from service.order_requests import (
+from service.orders.contracts.order_requests import (
     ManualBuyAddRequest,
     normalize_order_symbol,
     parse_manual_buy_add_request,

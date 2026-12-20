@@ -6,19 +6,19 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from service.order_payloads import (
+from service.orders.contracts.order_payloads import (
     calculate_trade_duration,
     format_trade_datetime,
     normalize_trade_datetime,
     trade_datetime_from_ms,
 )
+from service.orders.contracts.persistence_records import (
+    ClosedTradeSummaryRecord,
+    UnsellableTradePersistenceRecord,
+)
 from service.orders.exchange.evidence_types import (
     PartialSellStatus,
     TradeExecutionPayload,
-)
-from service.persistence_records import (
-    ClosedTradeSummaryRecord,
-    UnsellableTradePersistenceRecord,
 )
 
 

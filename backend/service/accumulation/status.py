@@ -28,7 +28,7 @@ from service.accumulation.reporting import (
     accumulation_order_history,
     accumulation_portfolio,
 )
-from service.order_requests import normalize_order_symbol
+from service.orders.contracts.order_requests import normalize_order_symbol
 from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.transactions import in_transaction
 

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from service.dca import finalization
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.order_payloads import build_buy_trade_payload
+from service.orders.contracts.order_payloads import build_buy_trade_payload
 
 
 def _buy_order_status(**overrides: Any) -> dict[str, Any]:

@@ -70,7 +70,9 @@ def _isolate_lifecycle_mutation_locks():
     would otherwise inherit a lock bound to a previous test's dead loop and
     fail with a cross-loop RuntimeError.
     """
-    from service.lifecycle_mutation import lifecycle_mutation_coordinator
+    from service.orders.contracts.lifecycle_mutation import (
+        lifecycle_mutation_coordinator,
+    )
 
     lifecycle_mutation_coordinator._locks.clear()
     yield
@@ -84,12 +86,16 @@ def classic_lifecycle_route(monkeypatch):
     Opt in explicitly; real-database order and routing tests must use the actual
     ownership query, including its fail-closed behavior.
     """
-    from service.lifecycle_routing import LifecycleRoute, LifecycleRoutingDecision
+    from service.orders.contracts.lifecycle_routing import (
+        LifecycleRoute,
+        LifecycleRoutingDecision,
+    )
 
     async def load_classic_route(_symbol):
         return LifecycleRoutingDecision(LifecycleRoute.CLASSIC_DCA, "classic_dca")
 
     monkeypatch.setattr(
-        "service.order_routing.load_lifecycle_route", load_classic_route
+        "service.orders.contracts.order_routing.load_lifecycle_route",
+        load_classic_route,
     )
     monkeypatch.setattr("service.dca.engine.load_lifecycle_route", load_classic_route)

@@ -8,8 +8,11 @@ import pytest
 import pytest_asyncio
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    load_lifecycle_route,
+)
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
 
@@ -195,7 +198,7 @@ async def test_unknown_mode_and_database_failure_block_order_admission(
     result = await lifecycle.receive_sell_signal_result("BTC/USDC", {})
     assert result.reason_code == "unknown_lifecycle_mode"
     monkeypatch.setattr(
-        "service.order_routing.load_lifecycle_route",
+        "service.orders.contracts.order_routing.load_lifecycle_route",
         AsyncMock(side_effect=OperationalError("read failure")),
     )
     assert not await lifecycle.receive_buy_order({"symbol": "BTC/USDC"}, {})

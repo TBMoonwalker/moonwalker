@@ -22,7 +22,7 @@ from service.accumulation.lifecycle import (
     _validate_scope,
 )
 from service.accumulation.state import AccumulationConflictError
-from service.order_requests import normalize_order_symbol
+from service.orders.contracts.order_requests import normalize_order_symbol
 from tortoise.transactions import in_transaction
 
 

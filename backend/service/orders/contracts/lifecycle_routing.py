@@ -8,7 +8,7 @@ from enum import StrEnum
 from uuid import UUID
 
 import model
-from service.order_requests import normalize_order_symbol
+from service.orders.contracts.order_requests import normalize_order_symbol
 from service.trading import TradeLifecycleMode, parse_lifecycle_mode
 from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.expressions import Q

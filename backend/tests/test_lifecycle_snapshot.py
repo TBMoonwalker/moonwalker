@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.lifecycle_snapshot import (
+from service.orders.contracts.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
     build_config_revision,
     snapshots_match,

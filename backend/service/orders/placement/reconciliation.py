@@ -10,7 +10,10 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    load_lifecycle_route,
+)
 from service.orders.exchange.capabilities import (
     ExchangeOrderLookupStatus,
     require_exchange_placement_capabilities,

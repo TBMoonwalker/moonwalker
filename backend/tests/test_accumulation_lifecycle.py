@@ -14,7 +14,7 @@ from service.accumulation.lifecycle import (
     AccumulationReadiness,
 )
 from service.accumulation.state import AccumulationConflictError
-from service.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.trading_controls import TradingControlsService
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise

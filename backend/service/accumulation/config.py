@@ -9,8 +9,8 @@ from typing import Any
 import model
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
 from service.config_runtime_store import ConfigUpdateAction
-from service.lifecycle_routing import has_pending_accumulation_work
-from service.order_requests import normalize_order_symbol
+from service.orders.contracts.lifecycle_routing import has_pending_accumulation_work
+from service.orders.contracts.order_requests import normalize_order_symbol
 from service.strategy_runtime import load_accumulation_strategy_version
 from service.trading_maintenance import trading_maintenance_barrier
 from tortoise.exceptions import ConfigurationError, OperationalError

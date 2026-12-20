@@ -11,7 +11,7 @@ from service.accumulation.accounting import _inventory
 from service.accumulation.repair import AccumulationOrderRepair
 from service.accumulation.state import AccumulationConflictError
 from service.accumulation.status import get_accumulation_status
-from service.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 
