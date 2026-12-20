@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -24,10 +25,6 @@ from service.dca.recovery_sizing import (
     LEGACY_SIZING_MODE,
     RecoverySizingPolicy,
     normalize_recovery_sizing_mode,
-)
-from service.orders.contracts.order_payloads import (
-    format_trade_datetime,
-    trade_datetime_from_ms,
 )
 from service.orders.contracts.persistence_records import (
     ClosedTradePersistenceRecord,
@@ -50,7 +47,14 @@ from service.orders.placement.intents import (
 )
 from service.replay_candles import archive_replay_candles_for_deal
 from service.replay_repair_queue import replay_repair_queue
-from service.trading import TradeExposureState, TradeLifecycleMode, parse_date_to_ms
+from service.trading import (
+    TradeExposureState,
+    TradeLifecycleMode,
+    format_trade_datetime,
+    parse_date_to_ms,
+    trade_datetime_from_ms,
+)
+from tortoise.exceptions import BaseORMException
 from tortoise.expressions import F
 from tortoise.functions import Sum
 from tortoise.transactions import in_transaction
@@ -947,6 +951,76 @@ async def persist_partial_sell_execution(
     )
 
 
+async def persist_tp_limit_arming(
+    symbol: str,
+    *,
+    order_id: str,
+    price: float,
+    amount: float,
+    placement_operation_id: str | None = None,
+    resolution: QuarantineResolution | None = None,
+    recovery_target: RecoveryTarget | None = None,
+    trades: Any | None = None,
+) -> bool:
+    """Atomically persist the armed proactive TP limit order for a symbol.
+
+    Orders owns both TP-limit writes (design doc violation #7): the one
+    transaction keeps repair-eligibility validation, the trade-row update and
+    the placement-persisted marking atomic, so a failed write never leaves an
+    armed exchange order without durable metadata, nor a marked intent without
+    its trade row. ``ValueError`` from a repair-target mismatch propagates;
+    database failures return ``False`` after one incident log. ``trades`` is
+    the optional ledger collaborator whose cached trade reads are invalidated
+    after a committed write.
+    """
+
+    async def _persist_tp_limit_arming() -> int:
+        async with in_transaction() as conn:
+            await validate_repair_target_in_transaction(
+                resolution, conn, symbol=symbol, recovery_target=recovery_target
+            )
+            updated_count = (
+                await model.OpenTrades.filter(symbol=symbol)
+                .using_db(conn)
+                .update(
+                    tp_limit_order_id=order_id,
+                    tp_limit_order_price=float(price),
+                    tp_limit_order_amount=float(amount),
+                    tp_limit_order_armed_at=datetime.now(timezone.utc).isoformat(),
+                )
+            )
+            if updated_count <= 0:
+                return updated_count
+            await mark_placement_persisted_in_transaction(
+                placement_operation_id,
+                conn,
+                **({"resolution": resolution} if resolution else {}),
+            )
+            return updated_count
+
+    try:
+        updated_count = await run_sqlite_write_with_retry(
+            _persist_tp_limit_arming,
+            f"setting proactive TP limit order for {symbol}",
+        )
+    except BaseORMException as exc:
+        logging.error(
+            "Error setting proactive TP limit order for %s. Cause: %s",
+            symbol,
+            exc,
+        )
+        return False
+    if updated_count <= 0:
+        logging.error(
+            "Could not persist proactive TP limit order for %s: open trade missing.",
+            symbol,
+        )
+        return False
+    if trades is not None:
+        await trades.invalidate_trade_caches()
+    return True
+
+
 async def persist_tp_limit_cancellation(
     symbol: str,
     exchange_status: dict[str, Any] | None,
@@ -956,8 +1030,17 @@ async def persist_tp_limit_cancellation(
     recovery: bool = False,
     recovery_deal_id: str | None = None,
     recovery_tp_order_id: str | None = None,
+    trades: Any | None = None,
 ) -> bool:
-    """Atomically record a cancel fill, clear TP metadata, and persist intent."""
+    """Atomically record a cancel fill, clear TP metadata, and persist intent.
+
+    The orders-side twin of :func:`persist_tp_limit_arming` (design doc
+    violation #7): cancellation accounting applies exactly once inside the
+    placement-intent state machine. ``ValueError`` from invalid recovery
+    totals propagates; database failures return ``False`` after one incident
+    log. ``trades`` is the optional ledger collaborator whose cached trade
+    reads are invalidated after a committed write.
+    """
     status = exchange_status or {}
     filled_amount = max(0.0, float(status.get("filled") or 0.0))
     average_price = float(status.get("average") or status.get("price") or 0.0)
@@ -1074,12 +1157,23 @@ async def persist_tp_limit_cancellation(
             )
             return True
 
-    return bool(
-        await run_sqlite_write_with_retry(
-            _persist_tp_limit_cancellation,
-            f"persisting proactive TP cancellation for {symbol}",
+    try:
+        persisted = bool(
+            await run_sqlite_write_with_retry(
+                _persist_tp_limit_cancellation,
+                f"persisting proactive TP cancellation for {symbol}",
+            )
         )
-    )
+    except BaseORMException as exc:
+        logging.error(
+            "Error clearing proactive TP limit order for %s. Cause: %s",
+            symbol,
+            exc,
+        )
+        return False
+    if persisted and trades is not None:
+        await trades.invalidate_trade_caches()
+    return persisted
 
 
 async def persist_unsellable_remainder(

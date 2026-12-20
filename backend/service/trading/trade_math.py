@@ -1,9 +1,9 @@
-"""Shared trading math helpers for manual buy and CSV import flows."""
+"""Shared trading math and timestamp helpers."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 DATE_FORMATS = (
@@ -72,6 +72,23 @@ def parse_date_to_ms(value: str) -> int | None:
             continue
 
     return None
+
+
+def normalize_trade_datetime(value: datetime) -> datetime:
+    """Normalize trade timestamps to timezone-aware UTC datetimes."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def trade_datetime_from_ms(timestamp_ms: float) -> datetime:
+    """Return a UTC datetime for a Unix millisecond timestamp."""
+    return datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc)
+
+
+def format_trade_datetime(value: datetime) -> str:
+    """Return a stable text timestamp with an explicit UTC offset."""
+    return normalize_trade_datetime(value).isoformat(sep=" ")
 
 
 def count_decimal_places(value: str) -> int:

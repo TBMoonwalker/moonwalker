@@ -15,23 +15,11 @@ from service.orders.exchange.evidence_types import (
     SoldCheckStatus,
     TradeExecutionPayload,
 )
-
-
-def normalize_trade_datetime(value: datetime) -> datetime:
-    """Normalize trade timestamps to timezone-aware UTC datetimes."""
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
-def trade_datetime_from_ms(timestamp_ms: float) -> datetime:
-    """Return a UTC datetime for a Unix millisecond timestamp."""
-    return datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc)
-
-
-def format_trade_datetime(value: datetime) -> str:
-    """Return a stable text timestamp with an explicit UTC offset."""
-    return normalize_trade_datetime(value).isoformat(sep=" ")
+from service.trading import (
+    format_trade_datetime,
+    normalize_trade_datetime,
+    trade_datetime_from_ms,
+)
 
 
 def calculate_trade_duration(start_date_ms: float, end_date_ms: float) -> str:

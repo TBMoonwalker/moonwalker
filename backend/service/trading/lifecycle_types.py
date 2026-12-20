@@ -1,4 +1,4 @@
-"""Shared trade-lifecycle close-reason constants and helpers."""
+"""Shared trade-lifecycle state constants and helpers."""
 
 from __future__ import annotations
 
@@ -48,3 +48,17 @@ def normalize_close_reason(value: Any) -> str:
         if normalized == reason.value:
             return reason.value
     return TradeCloseReason.TAKE_PROFIT.value
+
+
+def resolve_mission_pause_fields(
+    *,
+    open_trade: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Return normalized mission pause fields from existing persistence truth."""
+    return {
+        "automation_paused": bool((open_trade or {}).get("automation_paused", False)),
+        "automation_paused_at": (
+            str((open_trade or {}).get("automation_paused_at") or "").strip() or None
+        ),
+        "automation_pause_source": "open_trade" if open_trade else None,
+    }

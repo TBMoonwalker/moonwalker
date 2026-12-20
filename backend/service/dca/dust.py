@@ -14,12 +14,12 @@ from service.orders.contracts.order_close_context import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
 )
-from service.orders.contracts.order_payloads import trade_datetime_from_ms
 from service.orders.contracts.order_persistence import persist_unsellable_remainder
 from service.orders.exchange.evidence_types import PartialSellStatus
 from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import QuarantineResolution
 from service.trades import Trades
+from service.trading import trade_datetime_from_ms
 
 
 @dataclass(frozen=True)

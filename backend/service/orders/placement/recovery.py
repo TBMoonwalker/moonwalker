@@ -26,6 +26,8 @@ FinalizeBuy = Callable[..., Awaitable[bool]]
 FinalizeSell = Callable[..., Awaitable[None]]
 BuildSellPayload = Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
 PersistLimitFallback = Callable[..., Awaitable[bool]]
+PersistTpArming = Callable[..., Awaitable[bool]]
+PersistTpCancellation = Callable[..., Awaitable[bool]]
 
 
 def _positive_finite(value: Any) -> float | None:
@@ -95,6 +97,8 @@ class PlacementRecoveryHandler:
     finalize_sell: FinalizeSell
     build_limit_sell_payload: BuildSellPayload
     persist_limit_fallback: PersistLimitFallback
+    persist_tp_arming: PersistTpArming
+    persist_tp_cancellation: PersistTpCancellation
 
     async def resume(
         self,
@@ -421,7 +425,7 @@ class PlacementRecoveryHandler:
             if amount > requested and not math.isclose(amount, requested, rel_tol=1e-9):
                 return False
             return bool(
-                await self.trades.set_tp_limit_order(
+                await self.persist_tp_arming(
                     str(intent.symbol),
                     order_id=order_id,
                     price=price,
@@ -498,7 +502,7 @@ class PlacementRecoveryHandler:
             return True
 
         return bool(
-            await self.trades.clear_tp_limit_order(
+            await self.persist_tp_cancellation(
                 symbol,
                 placement_operation_id=operation_id,
                 exchange_status=evidence,

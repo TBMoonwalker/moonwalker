@@ -478,6 +478,109 @@ async def test_tp_cancel_partial_fill_and_intent_persist_atomically(tmp_path) ->
         assert execution.order_id == "tp-limit-1"
         await intent.refresh_from_db()
         assert intent.state == PlacementIntentState.PERSISTED.value
+
+        # Exactly once: a repeated cancellation attempt cannot re-book the
+        # fill. The intent is already PERSISTED, so marking raises mid-
+        # transaction and the committed totals stay intact.
+        with pytest.raises(ValueError, match="Cannot mark placement"):
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC",
+                exchange_status,
+                placement_operation_id="cancel-tp-limit",
+            )
+        await open_trade.refresh_from_db()
+        assert open_trade.sold_amount == pytest.approx(0.4)
+        assert open_trade.sold_proceeds == pytest.approx(4.4)
+        assert await model.TradeExecutions.filter(deal_id="deal-tp-cancel").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_tp_limit_arming_rolls_back_before_intent_mark_and_retries_once(
+    tmp_path,
+) -> None:
+    """A pre-commit failure leaves no partial TP metadata; retry commits once."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-arm-atomic.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-arm",
+            amount=2.0,
+            cost=20.0,
+        )
+        intent = await model.PlacementIntent.create(
+            operation_id="arm-tp-limit",
+            client_order_id="mw-arm-tp-limit",
+            exchange_order_id="tp-limit-1",
+            exchange_name="binance",
+            symbol="XPL/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.REJECTED.value,
+        )
+
+        # Failure before commit: the intent is not markable, so the persisted
+        # marking raises mid-transaction and the whole write must roll back —
+        # no armed metadata without its durable placement marking.
+        with pytest.raises(ValueError, match="Cannot mark placement"):
+            await persistence_module.persist_tp_limit_arming(
+                "XPL/USDC",
+                order_id="tp-limit-1",
+                price=11.0,
+                amount=2.0,
+                placement_operation_id="arm-tp-limit",
+            )
+
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.tp_limit_order_id is None
+        assert open_trade.tp_limit_order_price is None
+        assert open_trade.tp_limit_order_amount is None
+        assert open_trade.tp_limit_order_armed_at is None
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.REJECTED.value
+
+        # Restart-equivalent retry once the intent is markable: exactly one
+        # committed write.
+        intent.state = PlacementIntentState.ACCEPTED.value
+        await intent.save(update_fields=["state"])
+        persisted = await persistence_module.persist_tp_limit_arming(
+            "XPL/USDC",
+            order_id="tp-limit-1",
+            price=11.0,
+            amount=2.0,
+            placement_operation_id="arm-tp-limit",
+        )
+        assert persisted is True
+        await open_trade.refresh_from_db()
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert open_trade.tp_limit_order_price == pytest.approx(11.0)
+        assert open_trade.tp_limit_order_amount == pytest.approx(2.0)
+        assert open_trade.tp_limit_order_armed_at
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.PERSISTED.value
+
+        # A repeated attempt cannot re-apply: the intent is already PERSISTED,
+        # so marking raises and the rolled-back transaction leaves the
+        # committed metadata untouched.
+        with pytest.raises(ValueError, match="Cannot mark placement"):
+            await persistence_module.persist_tp_limit_arming(
+                "XPL/USDC",
+                order_id="tp-limit-1",
+                price=11.0,
+                amount=2.0,
+                placement_operation_id="arm-tp-limit",
+            )
+        await open_trade.refresh_from_db()
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert open_trade.tp_limit_order_price == pytest.approx(11.0)
     finally:
         await Tortoise.close_connections()
 

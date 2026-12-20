@@ -59,6 +59,8 @@ from service.orders.contracts.order_payloads import (
 from service.orders.contracts.order_persistence import (
     persist_closed_trade,
     persist_manual_buy_add,
+    persist_tp_limit_arming,
+    persist_tp_limit_cancellation,
 )
 from service.orders.contracts.order_requests import (
     normalize_order_symbol,
@@ -275,6 +277,12 @@ class DcaOrderLifecycle:
                     **kwargs,
                 )
             ),
+            persist_tp_arming=lambda symbol, **kwargs: persist_tp_limit_arming(
+                symbol, trades=self.trades, **kwargs
+            ),
+            persist_tp_cancellation=lambda symbol, **kwargs: (
+                persist_tp_limit_cancellation(symbol, trades=self.trades, **kwargs)
+            ),
         )
 
     def _build_placement_reconciler(self) -> PlacementReconciler:
@@ -376,7 +384,9 @@ class DcaOrderLifecycle:
                             config,
                             dependencies=self.finalization,
                         )
-                        await self.trades.clear_tp_limit_order(symbol)
+                        await persist_tp_limit_cancellation(
+                            symbol, None, trades=self.trades
+                        )
                         logging.info(
                             "Processed partial proactive TP limit fill for %s from order %s.",
                             symbol,
@@ -403,9 +413,8 @@ class DcaOrderLifecycle:
                 )
                 return True
             if is_exchange_order_inactive(exchange_status):
-                await self.trades.clear_tp_limit_order(
-                    symbol,
-                    exchange_status=exchange_status,
+                await persist_tp_limit_cancellation(
+                    symbol, exchange_status, trades=self.trades
                 )
                 logging.info(
                     "Cleared inactive proactive TP limit order %s for %s.",
@@ -559,10 +568,11 @@ class DcaOrderLifecycle:
                     exchange_order_id=order_id,
                     result=dict(exchange_status),
                 )
-                await self.trades.clear_tp_limit_order(
+                await persist_tp_limit_cancellation(
                     symbol,
+                    exchange_status,
                     placement_operation_id=placement.operation_id,
-                    exchange_status=exchange_status,
+                    trades=self.trades,
                 )
                 await self.placement_intents.transition(
                     placement.operation_id,
@@ -777,19 +787,21 @@ class DcaOrderLifecycle:
                     result=dict(order_status),
                 )
                 if placement.operation_id:
-                    persisted = await self.trades.set_tp_limit_order(
+                    persisted = await persist_tp_limit_arming(
                         symbol,
                         order_id=order_id,
                         price=price,
                         amount=amount,
                         placement_operation_id=placement.operation_id,
+                        trades=self.trades,
                     )
                 else:
-                    persisted = await self.trades.set_tp_limit_order(
+                    persisted = await persist_tp_limit_arming(
                         symbol,
                         order_id=order_id,
                         price=price,
                         amount=amount,
+                        trades=self.trades,
                     )
                 if not persisted:
                     compensation_reason = await self._cancel_unpersisted_tp_limit_order(
@@ -2975,10 +2987,11 @@ class DcaOrderLifecycle:
                 exchange_order_id=order_id,
                 result=dict(exchange_status),
             )
-            await self.trades.clear_tp_limit_order(
+            await persist_tp_limit_cancellation(
                 symbol,
+                exchange_status,
                 placement_operation_id=placement.operation_id,
-                exchange_status=exchange_status,
+                trades=self.trades,
             )
             await self.placement_intents.transition(
                 placement.operation_id,

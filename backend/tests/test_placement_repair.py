@@ -2825,7 +2825,7 @@ async def test_repair_business_write_is_bound_to_intent_symbol(
     tmp_path, monkeypatch: pytest.MonkeyPatch, target_symbol: str
 ) -> None:
     """The transaction cannot update another symbol even with a verified intent."""
-    from service.trades import Trades
+    from service.orders.contracts.order_persistence import persist_tp_limit_arming
 
     await _init_database(tmp_path)
     try:
@@ -2837,7 +2837,7 @@ async def test_repair_business_write_is_bound_to_intent_symbol(
         await model.OpenTrades.create(symbol="ETH/USDC", deal_id="other-deal")
 
         async def resume(intent, exchange_order, config, *, resolution):
-            return await Trades().set_tp_limit_order(
+            return await persist_tp_limit_arming(
                 target_symbol,
                 order_id="7788",
                 price=0.2,
