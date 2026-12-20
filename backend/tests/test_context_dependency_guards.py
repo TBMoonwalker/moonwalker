@@ -23,11 +23,11 @@ Edge = tuple[str, str]
 # Paths relative to service, grouped by destination. Update these names and
 # the approved exception endpoints in the same commit as each mechanical move.
 MEMBERS = {
-    "kernel": [
-        "lifecycle_types",
-        "trade_math",
-        "trading_contracts",
-        "trade_lifecycle_config",
+    "trading": [
+        "trading.lifecycle_types",
+        "trading.trade_math",
+        "trading.trading_contracts",
+        "trading.trade_lifecycle_config",
     ],
     "config": [
         "config",
@@ -324,10 +324,10 @@ def _check_boundaries(edges: set[Edge]) -> None:
         source, target = _contexts(edge)
         if (
             (source, target) in restricted
-            or source == "kernel"
+            or source == "trading"
             and source != target
             or source == "model"
-            and target not in {"model", "kernel"}
+            and target not in {"model", "trading"}
             or _owner(edge[0]) == "orders.exchange"
             and _owner(edge[1]) == "orders.placement"
         ):
@@ -361,7 +361,7 @@ def test_context_boundaries() -> None:
 @pytest.mark.parametrize(
     "edge",
     [
-        ("service.trade_math", "helper.logger"),
+        ("service.trading.trade_math", "helper.logger"),
         ("model.opentrades", "service.orders"),
         ("service.orders.placement.recovery", "service.accumulation"),
         ("service.ledger.trades", "service.orders.placement.intents"),

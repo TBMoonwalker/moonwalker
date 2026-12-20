@@ -41,10 +41,13 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~88 flat
+        |                                |                       + ~84 flat
         |                                |                       service/*.py (config,
         |                                |                        watcher, market data,
         |                                |                        strategies, ...)
+        |                                |                       + service/trading/
+        |                                |                         (stdlib-only leaf,
+        |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
                                   model/  (Tortoise ORM, 24 modules)
@@ -87,7 +90,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split four ways:
+This is where the weight is, and it is split five ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -109,10 +112,16 @@ This is where the weight is, and it is split four ways:
   internal arrows, tests, and guards, and the one-way placement → exchange
   arrow is guard-tested. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **~88 flat `service/*.py` modules** — everything else, organized by name
+- **`service/trading/`** — the shared trading vocabulary, packaged by backend
+  refactor Phase 2 (2026-12-20): lifecycle states, order intents, calculations,
+  and trade-mode configuration errors in a stdlib-only leaf with a lazy public
+  surface (`from service.trading import ...`). It imports no other
+  first-party context, and it is the only service context `model/` may import.
+  See the [backend target architecture](designs/backend-target-architecture.md).
+- **~84 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `strategy_*` (8),
-  `order_*` (7), `config_*` (6), `lifecycle_*` (4), `data_*` (3),
-  `watcher_*` (3), `trade_*` (3). Each domain's god class is the unpinned
+  `order_*` (7), `config_*` (6), `data_*` (3), `watcher_*` (3),
+  `lifecycle_*` (3), `trade_*` (1). Each domain's god class is the unpinned
   base module (`config.py`, `data.py`, `watcher.py`, `trades.py`) sitting
   alongside its prefixed helpers. This flat namespace is the backend's main
   structural pressure point (see
@@ -230,17 +239,21 @@ cluster (the twelve `exchange_*` modules, base `exchange.py`,
 was measured. The flat-target columns predate that move: an edge like
 accumulation → `placement_intents` is now accumulation →
 `service.orders.placement.intents`, and the flat `service/*.py` count is ~88.
-Re-run the scan before citing current coupling counts.
+Phase 2 (2026-12-20) then moved the four shared trading modules into
+`service/trading/`, bringing the flat count to 84. Re-run the scan before
+citing current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
 
 - **`model/` is a widely-imported leaf, not the top target.** 33 accumulation
   modules import it (mostly bare `import model`, ~one target per module);
   `controller` → `model` reaches only 2 modules.
-- **The ORM dependency runs bidirectionally.** `backend/model/opentrades.py`
-  imports `service.lifecycle_types` for persisted defaults. That is a
-  package-level cycle risk: when you package the flat `service/` namespace,
-  keep this edge in mind so you do not tighten it into a real import cycle.
+- **The ORM dependency ran bidirectionally; Phase 2 resolved the edge.**
+  `backend/model/opentrades.py` imports the `service.trading` public API
+  (lifecycle vocabulary) for persisted defaults. `trading` is a stdlib-only
+  leaf context and the only service context `model` may import
+  (guard-tested), so the remaining repackaging cannot tighten this edge
+  into a real import cycle.
 
 ## Runtime ownership (what imports do not show)
 

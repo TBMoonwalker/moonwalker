@@ -38,7 +38,7 @@ from service.orders.placement.intents import (
     is_terminal_placement_state,
     quarantine_restored_intent,
 )
-from service.trade_lifecycle_config import build_invalid_backup_shape_error
+from service.trading import build_invalid_backup_shape_error
 from tortoise import fields
 from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.transactions import in_transaction

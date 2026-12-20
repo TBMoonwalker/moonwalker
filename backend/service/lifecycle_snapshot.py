@@ -8,8 +8,8 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from service.accumulation.contracts import AccumulationIdentity
-from service.lifecycle_types import TradeLifecycleMode, parse_lifecycle_mode
 from service.order_requests import normalize_order_symbol
+from service.trading import TradeLifecycleMode, parse_lifecycle_mode
 
 
 def _stable_revision(value: Any) -> str:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from service.trade_math import parse_date_to_ms
+from service.trading import parse_date_to_ms
 
 NORMALIZED_TEXT_TIMESTAMP_SQL_TEMPLATE = (
     "CASE "

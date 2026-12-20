@@ -91,7 +91,7 @@ prior baseline after the marker was written.
 Raising the floor to `6.3.0.0` is what let the last deferred Phase 4
 data-compat shims be removed:
 
-- The CSV fee-provenance fallback in `service/trade_math.py`, which inferred
+- The CSV fee-provenance fallback in `service/trading/trade_math.py`, which inferred
   fee-inclusive costs from `csv-signal-*` order IDs for rows created before
   the `cost_includes_fees` column existed (migration 016, released in
   `5.3.0.0`). Such rows no longer have fee-inclusive cost inferred; they are

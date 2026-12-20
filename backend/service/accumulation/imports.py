@@ -11,7 +11,7 @@ from typing import Any
 
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
 from service.accumulation.fill import AccumulationInventory
-from service.trade_math import parse_date_to_ms
+from service.trading import parse_date_to_ms
 
 CSV_RETURN_BASIS = "csv_declared_fees"
 RETURN_BASES = frozenset({"exchange_fills", CSV_RETURN_BASIS})

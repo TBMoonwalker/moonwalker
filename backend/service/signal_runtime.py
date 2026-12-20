@@ -13,7 +13,7 @@ from service.autopilot_memory import AutopilotMemoryService, SymbolAdmissionProf
 from service.config import resolve_timeframe
 from service.signal_settings import canonicalize_signal_settings
 from service.statistic import Statistic
-from service.trading_contracts import BuyIntent
+from service.trading import BuyIntent
 from service.trading_controls import is_global_trading_paused
 
 logging = helper.LoggerFactory.get_logger("logs/signal.log", "signal")

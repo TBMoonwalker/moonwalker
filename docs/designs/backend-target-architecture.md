@@ -1,12 +1,13 @@
 # Design: Backend target architecture — bounded contexts and the migration plan
 
 Status: **APPROVED target — migration in progress.** Phase 1a (dependency
-guards) shipped 2026-12-19 (PR #228) and Phase 1 wave 1
+guards) shipped 2026-12-19 (PR #228), Phase 1 wave 1
 (`orders/placement/` + `orders/exchange/`) is implemented on
-`feature/backend-refactoring`; every other section is still the approved
-target, not yet implemented. The backend is mid-transition: today the
-business layer is mostly a flat `service/` namespace; this document is the
-approved target and the migration plan toward it. Shipped behavior is
+`feature/backend-refactoring`, and Phase 2 (`service/trading/`) is
+implemented on `codex/phase-2-kernel`; every other section is still the
+approved target, not yet implemented. The backend is mid-transition: today
+the business layer is mostly a flat `service/` namespace; this document is
+the approved target and the migration plan toward it. Shipped behavior is
 described by the current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -46,7 +47,7 @@ They are persisted in condensed form in [AGENTS.md](../../AGENTS.md).
    domain language and one state boundary: `config`, `marketdata`, `signals`,
    `strategies`, `orders`, `ledger`, `autopilot`, `analytics`, `operations`,
    `infra`, plus the mode engines `dca/` and `accumulation/`, and the leaf
-   `kernel`. `service/` stays the business-layer container (historical name;
+   `trading`. `service/` stays the business-layer container (historical name;
    renaming it is out of scope).
 2. **Modules own responsibility nouns, not method fragments.** Name a module
    for what it owns (`orders`, `capital`, `reconciliation`), never for a single
@@ -108,11 +109,11 @@ backend/
   app.py, staging_check.py              entry/lifespan (unchanged)
   controller/                           API layer (unchanged; runtime proxies)
   signals/                              signal PLUGINS (unchanged: asap, sym, csv, websocket)
-  model/                                ORM leaf (unchanged except the kernel-edge fix)
+  model/                                ORM leaf (unchanged except the lifecycle import update)
   helper/                               cross-cutting foundations (unchanged)
   service/
     __init__.py  runtime_services.py    composition root (unchanged location)
-    kernel/                             LEAF contracts (4 files, 274 LOC)
+    trading/                            Shared trading definitions and calculations (4 files + lazy surface, 274 LOC)
     config/                             configuration (7 files → 6 modules)
     marketdata/                         market data (9 files → 4 modules)
       data.py  indicators.py  enrichment.py  housekeeper.py
@@ -138,7 +139,7 @@ backend/
     accumulation/                       UNCHANGED package
 ```
 
-Moved-file accounting: 106 flat files = kernel 4 + config 7 + marketdata 9 +
+Moved-file accounting: 106 flat files = trading 4 + config 7 + marketdata 9 +
 orchestration 4 + signals 5 + strategies 9 + orders 38 + ledger 2 + autopilot
 10 + analytics 6 + operations 3 + infra 8 + 1 (`sell_fallback_workflow.py` →
 `dca/`); `runtime_services.py` stays at the `service/` root.
@@ -150,16 +151,27 @@ orchestration 4 + signals 5 + strategies 9 + orders 38 + ledger 2 + autopilot
 file). Consolidation targets are Phase 6; move phases keep 1:1 files with
 prefix-stripped names (the `dca/` precedent).
 
-### `service/kernel/` — leaf contracts (Phase 2)
+### `service/trading/` (Phase 2)
+
+**Landed 2026-12-20 on `codex/phase-2-kernel`**; the target column below is
+the live path and the source column records the pre-move flat name. This
+package owns the lifecycle vocabulary, order intents, calculations and
+configuration errors shared across trading modes. It has no dependencies on
+other first-party contexts. Order placement stays in `orders`. The `Trades`
+service and its database writes belong to `ledger` and stay in place during
+Phase 2.
 
 | Source (LOC) | Target | Note |
 |---|---|---|
-| `lifecycle_types.py` (50) | `kernel/lifecycle_types.py` | `model/opentrades.py:3` imports it — the cycle fix |
-| `trade_math.py` (81) | `kernel/trade_math.py` | 8 import sites across contexts |
-| `trading_contracts.py` (66) | `kernel/trading_contracts.py` | service-boundary intent/fill contracts |
-| `trade_lifecycle_config.py` (77) | `kernel/trade_lifecycle_config.py` | config↔backup validation vocabulary |
+| `lifecycle_types.py` (50) | `trading/lifecycle_types.py` | `model/opentrades.py:3` imports it — the cycle fix |
+| `trade_math.py` (81) | `trading/trade_math.py` | 8 import sites across contexts |
+| `trading_contracts.py` (66) | `trading/trading_contracts.py` | service-boundary intent/fill contracts |
+| `trade_lifecycle_config.py` (77) | `trading/trade_lifecycle_config.py` | config↔backup validation vocabulary |
 
-All four verified stdlib-only (leaf rule). Kernel imports no first-party module.
+All four modules use only the standard library (leaf rule). Their shared
+types and functions are exposed through the lazy `service.trading` public
+surface (16 curated names); the fresh-process probe lives in
+`backend/tests/test_trading_package_guards.py`.
 
 ### `service/config/` (Phase 5)
 
@@ -304,7 +316,7 @@ uses an allowed arrow — modes→orders, delisting is orders-internal).
 
 | Source (LOC) | Target |
 |---|---|
-| `trades.py` (1,078) | `ledger/trades.py` (`Trades` — dual role refined in Phase 4: it imports four orders modules plus kernel lifecycle types) |
+| `trades.py` (1,078) | `ledger/trades.py` (`Trades` — dual role refined in Phase 4: it imports four orders modules plus lifecycle types from `trading`) |
 | `realized_trades.py` (31) | `ledger/realized.py` |
 
 ### `service/autopilot/` (Phase 5)
@@ -366,20 +378,20 @@ Target rules. Phase 1a enforces the subset listed under [matrix results](#phase-
 |---|---|
 | entry (`app.py`, `runtime_services.py`) | everything (composition root) |
 | `controller/` | context public surfaces (via runtime proxies) |
-| any context | `kernel`, `model`, `helper`, `infra` |
-| `dca/`, `accumulation/` | `orders` public, `kernel`, `model`; **never each other** (0 edges today, verified) |
-| `orders` | `kernel`, `model`; **never `dca/`/`accumulation/`** (target — current 6 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
-| `signals` (intake) | `kernel`, `orders` (admission), `model` |
-| `strategies` | `marketdata` (read), `kernel`, `model`, `accumulation.strategy` (presets bridge) |
-| `marketdata` | `kernel`, `model`, `infra` |
-| `orchestration` | trading-context reads — the orchestrator arrow (`dca/`, `accumulation/`, `orders`, `strategies`, `marketdata`, `ledger`), `kernel`, `model`; only `entry` imports it (D5) |
-| `ledger` | `kernel`, `model`; target: `orders` reads only (current four `orders` imports are violations, below) |
-| `analytics` | `kernel`, `model`, `ledger` (read) |
-| `autopilot` | `kernel`, `model`, `marketdata`/`ledger` (read) |
+| any context except `trading` and `model` | `trading`, `model`, `helper`, `infra` |
+| `dca/`, `accumulation/` | `orders` public, `trading`, `model`; **never each other** (0 edges today, verified) |
+| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 6 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
+| `signals` (intake) | `trading`, `orders` (admission), `model` |
+| `strategies` | `marketdata` (read), `trading`, `model`, `accumulation.strategy` (presets bridge) |
+| `marketdata` | `trading`, `model`, `infra` |
+| `orchestration` | trading-context reads — the orchestrator arrow (`dca/`, `accumulation/`, `orders`, `strategies`, `marketdata`, `ledger`), `trading`, `model`; only `entry` imports it (D5) |
+| `ledger` | `trading`, `model`; target: `orders` reads only (current four `orders` imports are violations, below) |
+| `analytics` | `trading`, `model`, `ledger` (read) |
+| `autopilot` | `trading`, `model`, `marketdata`/`ledger` (read) |
 | `operations` | `config`, `model`, `infra` |
-| `infra` | `kernel`, `model` |
-| `kernel` | no other first-party context (all four members currently use only the standard library) |
-| `model` | `kernel` only (fixes `model/opentrades.py:3`) |
+| `infra` | `trading`, `model` |
+| `trading` | no other first-party context (all four members currently use only the standard library) |
+| `model` | `trading` only (fixes `model/opentrades.py:3`) |
 
 Additional target reads include orders → ledger (trade state), orders →
 analytics (cache invalidation), orders → signals (deny-list policy) and
@@ -390,7 +402,8 @@ A direction appearing in the matrix does not authorize new dependencies.
 
 Phase 4 removes the six orders → mode dependencies and the four ledger →
 orders dependencies. Resolve transaction ownership before changing wiring.
-Phase 2 moves the kernel types without changing their ownership.
+Phase 2 moved the shared trading modules without changing their behavior
+(2026-12-20).
 
 Module-level violation table (the Phase 1a matrix completed the inventory —
 the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
@@ -399,12 +412,12 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 |---|---|---|
 | 1 | `orders/placement/recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | protocol seam owned by `orders`; DCA provides the implementation |
 | 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | injected notifier (dependency inversion) |
-| 3 | `order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `kernel` |
-| 4 | `lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `kernel` |
-| 5 | `capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `kernel`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `order_requests`), so extract the underlying bounded-decimal validator into `kernel` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
+| 3 | `order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `trading` |
+| 4 | `lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `trading` |
+| 5 | `capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `trading`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `order_requests`), so extract the underlying bounded-decimal validator into `trading` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
 | 6 | `trading_controls.py:115` → lazy `dca.order_lifecycle` (cycle smell) | injected seam; lazy import removed |
-| 7 | `trades.py:13-24` → `order_payloads`, `order_persistence`, `orders.placement.intents`, `trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:595-617` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:706` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Kernel types / model reads alone cannot replace these responsibilities |
-| 8 | `model/opentrades.py:3` → `service.lifecycle_types` (model → service) | fixed by Phase 2 (kernel extraction) |
+| 7 | `trades.py:13-24` → `order_payloads`, `order_persistence`, `orders.placement.intents`, `trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:595-617` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:706` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities |
+| 8 | `model/opentrades.py:3` → `service.lifecycle_types` (model → service) | **fixed by Phase 2** (trading package extraction): the import now goes through the `service.trading` public API (`model → trading`, sanctioned) |
 
 ## Phase 1a matrix results
 
@@ -426,8 +439,9 @@ need separate probes. This differs from the historical top-level package
 counts in [Baseline](#baseline-and-reproduction).
 
 The guard rejects missing mapped files, unmapped service modules, reverse
-exchange → placement dependencies, cross-mode imports, kernel dependencies
-on other contexts and non-kernel service imports from model. It compares
+exchange → placement dependencies, cross-mode imports, dependencies from
+`trading` to other contexts and imports from `model` into any service context
+other than `trading`. It compares
 the exact ten exception pairs below against `EXCEPTIONS`. Removing a pair
 also requires deleting its exception. A replacement with the same count
 fails. All ten are checked now, including files outside Wave 1.
@@ -438,9 +452,11 @@ fails. All ten are checked now, including files outside Wave 1.
 | `orders → accumulation` | 3 | `capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `lifecycle_snapshot` → `accumulation.contracts` (#4) |
 | `ledger → orders` | 4 | `trades` → `order_payloads`, `order_persistence`, `orders.placement.intents`, `trading_controls` (#7 — transaction ownership, OV-1) |
 
-`model → service` (#8) is **not** ratcheted: `lifecycle_types` is already a
-kernel member, so the edge is `model → kernel` (sanctioned) and resolves fully
-when Phase 2 moves the file. The guard asserts `model` imports kernel only.
+The guard classifies the four `trading` modules under `trading`, so the
+import from `model/opentrades.py` (#8) resolves to `model → trading` and
+is allowed. Phase 2 moved the modules to `service/trading/` and switched
+the import to the `service.trading` public API. This is the only service
+context that `model` may import.
 
 ### Observed bidirectional dependencies
 
@@ -465,7 +481,7 @@ describes dependencies between contexts and need not be a Python import cycle.
 
 - **Signals and orders.** `signal_runtime` reads `trading_controls` and
   `csv_signal_import` reads `lifecycle_routing`. In reverse, `manual_orders`
-  reads the filter policy. `trading_contracts` belongs to kernel.
+  reads the filter policy. `trading_contracts` belongs to `trading`.
 - **Orders public surface (Wave 1 review follow-up).** Cross-context callers
   still reach the curated classes through deep paths (~25–30 import sites;
   the mature `dca/` context shows the same mixed pattern). Routing them
@@ -494,8 +510,9 @@ wiring parity, logger ownership).
   `service.orders` must load neither transport nor recovery implementations
   (the fresh-process probe lives in
   `backend/tests/test_orders_package_guards.py`).
-- **Phase 2:** Keep kernel a leaf and switch `model/opentrades.py` to the
-  kernel public surface.
+- **Phase 2:** Keep `trading` a leaf and switch `model/opentrades.py` to the
+  `service.trading` public API (the fresh-process probe lives in
+  `backend/tests/test_trading_package_guards.py`).
 - **Phase 3:** contracts/admission layering; all 10 `orders` floors migrated.
 - **Phase 4:** zero-exception `orders →` mode-engine guard; ledger↔orders
   acyclic; production-composition proof for the recovery-path wiring.
@@ -525,8 +542,11 @@ contain multiple slices; the TODO entries schedule them.
   Decision D2 (answered 2026-12-19): base `exchange.py` rides wave 1 — the
   exchange domain lands whole ("one domain, one package"); the Exchange split
   (Phase 6) happens inside the package.
-- **Phase 2 — kernel extraction.** 4 leaf files → `service/kernel/`; fix
-  `model/opentrades.py:3`; leaf guard. ~10 import-site updates [estimated].
+- **Phase 2 — shared trading definitions and calculations (implemented
+  2026-12-20 on `codex/phase-2-kernel`).** The four modules moved into
+  `service/trading/` with the lazy `service.trading` public surface; the 20
+  direct Python imports at `876e64c3` were updated, including
+  `model/opentrades.py:3`, and the leaf guard is preserved.
 - **Phase 3 — orders completion.** Move files one-to-one into
   `contracts/` (11 files), `admission/` (4 files), root (`manual_orders.py`, `maintenance.py`,
   `monitoring.py`); 4 more floors migrate (★100/★100/★100/★90). Mechanical.
@@ -651,17 +671,20 @@ top-level functions; 108 top-level `service/*.py` files.
   (alternatives `runtime`/`pipeline` considered; `runtime` collides with
   the existing `*_runtime.py` module family) — final name confirmed at
   Phase 5 slice time or earlier by the user.
+- **D6 (approved 2026-12-20).** Name the shared domain `trading` so callers
+  can tell what the package contains. The leaf rule governs its dependencies.
+  The four modules and their responsibilities stay the same.
 
 ## Open items (resolved at slice time, not blockers)
 
 1. `shared_accumulation.py` → `strategies/presets.py`: confirmed it imports
-   `service.accumulation.strategy` (`:6`), so it is not kernel; alternative
+   `service.accumulation.strategy` (`:6`), so it cannot live in `trading`; alternative
    (accumulation owns it) revisited when strategies land.
 2. Phase 4 inversion designs (#1–#7): each is its own TODOS entry with seam +
    invariant + tests; the protocol/injection shapes are decided there with full
    evidence.
 3. `indicators.py` ownership: placed in `marketdata` (verified importers:
-   signals, strategies, analytics, both modes); `kernel` remains the alternative
+   signals, strategies, analytics, both modes); `trading` remains the alternative
    if a cycle appears.
 4. Inventory Phase 1 import sites at slice time, including scripts, test
    patch strings and package-level imports.

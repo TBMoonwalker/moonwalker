@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from service.trade_math import count_decimal_places, parse_date_to_ms
+from service.trading import count_decimal_places, parse_date_to_ms
 
 
 @dataclass(frozen=True)

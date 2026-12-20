@@ -7,6 +7,49 @@ newest first.
 
 ## Completed
 
+### Backend refactor Phase 2 — extract shared trading definitions and calculations
+
+**Completed:** 2026-12-20 (branch `codex/phase-2-kernel`; ship policy
+bump=never, no version write). All Verify items executed on the shipped
+tree: the fresh-process import probe, `test_context_dependency_guards.py`
+and `test_accumulation_foundation.py` (45/45 with the new
+`test_trading_package_guards.py`), the stale-import check, and the full
+shipment gate `cd scripts && ./ci.sh` (backend 3128 tests, coverage
+floors, frontend 562 Vitest). The lone E2E plan-check failure (local
+Playwright firefox profile) was risk-accepted by name; CI re-runs E2E on
+push.
+
+**Status:** Implemented on `codex/phase-2-kernel` (2026-12-20), pending
+ship. The four modules moved into `service/trading/` with the lazy
+`service.trading` public surface (16 curated names); all 20 direct imports
+were updated (including `model/opentrades.py:3`), the guard inventory and
+the design map moved with the files, and the fresh-process probe lives in
+`backend/tests/test_trading_package_guards.py`. Base: [PR #230](https://github.com/TBMoonwalker/moonwalker/pull/230)
+fixed the Playwright failures; [CI passed on main](https://github.com/TBMoonwalker/moonwalker/actions/runs/50589497616)
+at `876e64c3`.
+
+**Boundary:** Share lifecycle states, order intents, calculations and trade-mode
+configuration errors across callers. The `Trades` service and its database
+writes belong to the ledger and stay in place during Phase 2.
+
+**Scope:** Follow the [trading package mapping](docs/designs/backend-target-architecture.md#servicetrading-phase-2).
+Move `lifecycle_types.py`, `trade_math.py`, `trading_contracts.py` and
+`trade_lifecycle_config.py` from `backend/service/` into `service/trading/`.
+Expose the shared contracts through a lazy public API. Update all callers,
+including `backend/model/opentrades.py`, the guard inventory and the design
+map in the same PR.
+
+**Invariant:** `trading` imports no other first-party context. Model depends
+only on `trading` within the service layer. Preserve type identity, persisted
+values, trading behavior and existing coverage floors.
+
+**Verify:** Add a fresh-process import probe for the `service.trading` public API and
+model imports. Run `backend/tests/test_context_dependency_guards.py` and
+`backend/tests/test_accumulation_foundation.py`, check for stale import paths,
+then run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`.
+
+**Priority:** P2. Precedes Phase 3.
+
 ### Backend refactor Wave 1: package orders/placement/ + orders/exchange/
 
 **Completed:** 2026-12-19 (PR #229; ship policy bump=never, no version
