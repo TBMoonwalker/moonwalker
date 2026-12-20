@@ -2,24 +2,29 @@
 
 Value: protects=the lazy public surface of the trading context: importing
     service.trading must load none of its member modules, every curated
-    name resolves to its owner on first access, and the model leaf reaches
-    the lifecycle vocabulary through the public API without pulling in any
-    other service context.
+    name resolves to its owner's own object on first access, the model leaf
+    reaches the lifecycle vocabulary through the public API without pulling
+    in any other service context, and the trading members stay stdlib-only.
 fails_when=service/trading/__init__.py regrows an eager first-party import,
-    a curated name stops resolving, the surface grows beyond the curated
-    list without an update here, or the model import pulls in a service
-    module outside the trading leaf.
+    a curated name stops resolving or resolves to a different object than
+    its owner exports, the surface grows beyond the curated list without an
+    update here, the model import pulls in a service module outside the
+    trading leaf or reverts to a deep trading import, a probe passes green
+    under PYTHONOPTIMIZE, or a trading member gains a non-stdlib import.
 why_new=Phase 2 moved four shared modules into service/trading/ and fixed
     the model→service cycle (model/opentrades.py); the context guard pins
     the static import graph, but no test pinned the package surface or the
-    runtime model edge.
+    runtime model edge; the Phase 2 review added the identity, fail-closed,
+    public-surface, and stdlib-leaf guards.
 seam=none (subprocess import probes with the venv interpreter and an
-    isolated log directory, mirroring test_orders_package_guards.py).
+    isolated log directory, mirroring test_orders_package_guards.py;
+    AST-only checks for the import-shape and leaf rules).
 no_claim=runtime wiring, trading outcomes, or economic results.
 """
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -77,6 +82,9 @@ def _run_probe(probe: str, tmp_path: Path) -> str:
         "PYTHONPATH": str(BACKEND_DIR),
         "MOONWALKER_LOG_DIR": str(tmp_path),
     }
+    # Probe checks are assert statements: an optimized interpreter would
+    # strip them and turn every guard into a no-op that passes green.
+    env.pop("PYTHONOPTIMIZE", None)
     result = subprocess.run(
         [sys.executable, "-c", probe],
         capture_output=True,
@@ -104,31 +112,70 @@ def test_importing_service_trading_loads_no_member_module(
     assert stdout == "[]"
 
 
-def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
-    """Every curated name resolves to its owner module on first access.
+def _resolution_probe(owners: dict[str, str]) -> str:
+    """Build the probe that resolves every curated export in a fresh process.
 
-    Value: protects=all sixteen lazy exports against a missing or wrong
-    _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a name
-    or resolves it to the wrong module; why_new=the Phase 2 review required
-    every export to be probed (the Wave 1 lesson: a probe that exercises
-    only one export lets a dropped mapping pass green); seam=none
-    (fresh-process probe); no_claim=runtime wiring beyond attribute
-    resolution.
+    Each export is checked two ways: ``__module__`` must name its owner, and
+    the resolved object must be the owner module's own attribute (``is``).
+    The identity leg catches a same-module substitution (two curated names
+    sharing one owner) that ``__module__`` alone cannot distinguish.
     """
-    assert set(EXPECTED_OWNERS) == set(CURATED_SURFACE)
     checks = "\n".join(
-        f"assert getattr(service.trading, {name!r}).__module__ == {owner!r}, {name!r}"
-        for name, owner in EXPECTED_OWNERS.items()
+        f"_exported = getattr(service.trading, {name!r})\n"
+        f"assert _exported is getattr(import_module({owner!r}), {name!r}), {name!r}\n"
+        f"assert _exported.__module__ == {owner!r}, {name!r}"
+        for name, owner in owners.items()
     )
-    stdout = _run_probe(
+    return (
         "import sys\n"
+        "from importlib import import_module\n"
         "import service.trading\n"
         "assert not [n for n in sys.modules if n.startswith('service.trading.')]\n"
         f"{checks}\n"
-        "print('resolved')\n",
-        tmp_path,
+        "print('resolved')\n"
     )
+
+
+def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
+    """Every curated name resolves to its owner module on first access.
+
+    Value: protects=all sixteen lazy exports against a missing, wrong, or
+    aliased _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a
+    name, resolves it to the wrong module, or resolves it to a different
+    object than the owner module exports under that name; why_new=the Phase
+    2 review required every export to be probed (the Wave 1 lesson: a probe
+    that exercises only one export lets a dropped mapping pass green) and
+    the outside review reproduced a same-module substitution passing a
+    __module__-only check; seam=none (fresh-process probe); no_claim=runtime
+    wiring beyond attribute resolution.
+    """
+    assert set(EXPECTED_OWNERS) == set(CURATED_SURFACE)
+    stdout = _run_probe(_resolution_probe(EXPECTED_OWNERS), tmp_path)
     assert stdout == "resolved"
+
+
+def test_probe_fails_closed_under_python_optimize(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A broken export must fail the probe even with PYTHONOPTIMIZE set.
+
+    Value: protects=every subprocess probe against an optimized interpreter
+        silently stripping their assert checks; fails_when=_run_probe stops
+        scrubbing PYTHONOPTIMIZE from the probe environment, letting a
+        green probe pass over a broken surface; why_new=the Phase 2 review
+        reproduced a resolution probe passing over a wrong export mapping
+        under PYTHONOPTIMIZE=2 because the asserts were compiled out;
+        seam=none (fresh-process probe under a monkeypatched environment);
+        no_claim=anything beyond the probe's own failure behavior.
+    """
+    monkeypatch.setenv("PYTHONOPTIMIZE", "2")
+    broken = dict(EXPECTED_OWNERS)
+    # A wrong owner whose module lacks the name: the identity check must
+    # raise AttributeError in the probe and fail it closed.
+    broken["BuyIntent"] = "service.trading.lifecycle_types"
+    with pytest.raises(AssertionError):
+        _run_probe(_resolution_probe(broken), tmp_path)
 
 
 def test_public_surface_is_curated() -> None:
@@ -177,3 +224,79 @@ def test_model_opentrades_imports_only_the_trading_leaf(tmp_path: Path) -> None:
         tmp_path,
     )
     assert stdout == "['service', 'service.trading', 'service.trading.lifecycle_types']"
+
+
+def test_model_imports_trading_through_the_public_surface() -> None:
+    """The model layer may import the trading surface, never its members.
+
+    Value: protects=the documented model -> trading public-API boundary
+        (design doc violation #8) against a silent revert to a deep import;
+        fails_when=any model module imports service.trading.<member>
+        directly — a form the runtime module-inventory probe and the static
+        context guard both resolve to the same sanctioned edge, so the
+        convention itself was unpinned; why_new=the Phase 2 review found a
+        deep-import revert passing both existing guards; seam=none (AST
+        only); no_claim=runtime import behavior (the fresh-process probe
+        pins that separately).
+    """
+    for path in sorted((BACKEND_DIR / "model").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        relative = path.relative_to(BACKEND_DIR)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module == "service.trading" or module.startswith("service.trading."):
+                    assert module == "service.trading", (
+                        f"{relative} imports {module!r}; the model layer must "
+                        "reach trading through the service.trading public surface"
+                    )
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "service.trading" or alias.name.startswith(
+                        "service.trading."
+                    ):
+                        assert alias.name == "service.trading", (
+                            f"{relative} imports {alias.name!r}; the model layer "
+                            "must reach trading through the service.trading "
+                            "public surface"
+                        )
+
+
+def test_trading_members_import_only_the_standard_library() -> None:
+    """Every trading member module must stay stdlib-only.
+
+    Value: protects=the stdlib-only leaf rule stated by the package
+        docstring and the design doc; fails_when=a trading member gains a
+        first-party or third-party import; why_new=the static context guard
+        drops imports whose root sits outside the tracked packages, so a
+        third-party dependency would land silently, and the runtime probes
+        pin import inventories rather than member dependencies; seam=none
+        (AST only); no_claim=runtime behavior beyond the import inventory.
+    """
+    for path in sorted((BACKEND_DIR / "service" / "trading").glob("*.py")):
+        if path.name == "__init__.py":
+            # The package surface itself re-exports its members under
+            # TYPE_CHECKING; that is the sanctioned PEP 562 mechanism, and
+            # the no-members-loaded probe pins the surface separately.
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                roots = {alias.name.partition(".")[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    # Level-1 relatives stay inside the package; anything
+                    # escaping it would break the leaf rule.
+                    assert node.level == 1, (
+                        f"{path.name} escapes the package with a level-"
+                        f"{node.level} relative import"
+                    )
+                    continue
+                roots = {(node.module or "").partition(".")[0]}
+            else:
+                continue
+            for root in roots:
+                assert root in sys.stdlib_module_names, (
+                    f"{path.name} imports non-stdlib {root!r}; the trading "
+                    "context must stay stdlib-only"
+                )
