@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
-from service.trading_maintenance import TradingMaintenanceBarrier
+from service.orders.maintenance import TradingMaintenanceBarrier
 
 
 @pytest.mark.asyncio

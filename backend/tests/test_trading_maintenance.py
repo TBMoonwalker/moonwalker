@@ -11,7 +11,7 @@ import service.dca.engine as dca_module
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
-from service.trading_maintenance import TradingMaintenanceBarrier
+from service.orders.maintenance import TradingMaintenanceBarrier
 
 
 @pytest.mark.asyncio

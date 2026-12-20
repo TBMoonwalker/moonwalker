@@ -10,7 +10,6 @@ import sqlite3
 from typing import Any
 
 import helper
-from service.manual_orders import recorded_placement_is_resolved
 from service.orders.contracts.lifecycle_routing import (
     LifecycleRoute,
     load_lifecycle_route,
@@ -23,6 +22,7 @@ from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )
+from service.orders.manual_orders import recorded_placement_is_resolved
 from service.orders.placement.intents import PlacementIntentState
 from service.trades import Trades, TradeStateUnavailableError
 from tortoise.exceptions import BaseORMException, ConfigurationError

@@ -36,16 +36,6 @@ from service.dca.finalization import (
     persist_reconciled_limit_fallback,
 )
 from service.dca.limit_sell import build_partial_status_from_fallback
-from service.manual_orders import (
-    MANUAL_ORDER_TYPE_LIMIT,
-    MANUAL_ORDER_TYPE_MARKET,
-    assemble_manual_buy_receipt,
-    manual_buy_admission_blocked,
-    recorded_placement_is_resolved,
-    replay_matches_recorded_order_type,
-    retry_request_matches_intent,
-)
-from service.monitoring import MonitoringService
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.admission.trading_controls import evaluate_buy_like_gate
@@ -81,6 +71,16 @@ from service.orders.exchange.capabilities import (
     ExchangeSubmissionIndeterminate,
     UnsupportedExchangeCapability,
 )
+from service.orders.manual_orders import (
+    MANUAL_ORDER_TYPE_LIMIT,
+    MANUAL_ORDER_TYPE_MARKET,
+    assemble_manual_buy_receipt,
+    manual_buy_admission_blocked,
+    recorded_placement_is_resolved,
+    replay_matches_recorded_order_type,
+    retry_request_matches_intent,
+)
+from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,

@@ -79,6 +79,7 @@ from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from service.orders.exchange.capabilities import exchange_execution_scope
+from service.orders.maintenance import TradingMaintenanceBarrier
 from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,
@@ -86,7 +87,6 @@ from service.orders.placement.intents import (
     is_terminal_placement_state,
     list_manual_order_notices,
 )
-from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import IntegrityError, OperationalError
 

@@ -35,12 +35,12 @@ from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
 )
+from service.orders.maintenance import TradingMaintenanceBarrier
 from service.orders.placement.intents import (
     PlacementIntentService,
     PlacementIntentState,
 )
 from service.orders.placement.reconciliation import PlacementReconciler
-from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
 

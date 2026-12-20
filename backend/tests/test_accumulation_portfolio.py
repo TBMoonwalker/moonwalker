@@ -37,8 +37,8 @@ from service.orders.admission.capital_budget import (
     load_pending_capital,
 )
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.maintenance import TradingMaintenanceBarrier
 from service.orders.placement.intents import PlacementIntentService
-from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
 from tortoise.transactions import in_transaction

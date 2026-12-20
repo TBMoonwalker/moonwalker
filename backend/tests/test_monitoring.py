@@ -1,6 +1,6 @@
 import pytest
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.monitoring import MonitoringService
+from service.orders.monitoring import MonitoringService
 
 
 @pytest.mark.asyncio

@@ -57,8 +57,8 @@ from service.database import run_sqlite_write_with_retry
 from service.orders.admission.trading_controls import is_global_trading_paused
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.maintenance import trading_maintenance_barrier
 from service.strategy_runtime import load_accumulation_strategy_version
-from service.trading_maintenance import trading_maintenance_barrier
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")

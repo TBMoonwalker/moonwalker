@@ -6,12 +6,14 @@ guards) shipped 2026-12-19 (PR #228), Phase 1 wave 1
 `feature/backend-refactoring`, Phase 2 (`service/trading/`) is
 implemented on `codex/phase-2-kernel`, Phase 3a (`orders/contracts/`)
 landed on `codex/phase-3-orders` (PR #232, merged into `main` at
-`d8e80742`), and Phase 3b (`orders/admission/`) is implemented on
-`codex/phase-3b-admission`; the remaining sections (Phase 3c root and
-Phases 4–6) are still the approved target, not yet implemented. The
-backend is mid-transition: today the business layer is mostly a flat
-`service/` namespace; this document is the approved target and the
-migration plan toward it. Shipped behavior is described by the
+`d8e80742`), Phase 3b (`orders/admission/`) landed on
+`codex/phase-3b-admission` (PR #233, merged into `main` at `703225d1`),
+and Phase 3c (`orders/` root: `manual_orders.py`, `maintenance.py`,
+`monitoring.py`) is implemented on `codex/phase-3c-orders`; the
+remaining sections (Phases 4–6) are still the approved target, not yet
+implemented. The backend is mid-transition: today the business layer is
+mostly a flat `service/` namespace; this document is the approved target
+and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -340,11 +342,22 @@ Phase 6 consolidation candidates (not landed): `capital_budget` +
 calculations separate from budget state (the Phase 3b invariant) and
 follow the coverage-preservation policy.
 
-Root (Phase 3): `manual_orders.py` (276); `trading_maintenance.py` (69) →
-`orders/maintenance.py` (coordinates destructive maintenance with order
-execution; imported by both modes + contracts); `monitoring.py` (167) →
-`orders/monitoring.py` (trade monitoring + outbound messaging; every importer
-uses an allowed arrow — modes→orders, delisting is orders-internal).
+Root — manual orders, maintenance and monitoring (Phase 3c landed
+2026-12-20 on `codex/phase-3c-orders`; the target column is the live path
+and the source column records the pre-move flat name; 3 files, no pinned
+floors; all three are byte-identical moves):
+
+| Source (LOC) | Target |
+|---|---|
+| `manual_orders.py` (276) | `orders/manual_orders.py` |
+| `trading_maintenance.py` (69) | `orders/maintenance.py` (coordinates destructive maintenance with order execution; imported by both modes + contracts) |
+| `monitoring.py` (167) | `orders/monitoring.py` (trade monitoring + outbound messaging; every importer uses an allowed arrow — modes→orders, delisting is orders-internal) |
+
+The context-root lazy surface in `orders/__init__.py` is unchanged: it
+curates the cross-context entry-point classes, and these three modules are
+consumed through deep module paths like the contracts/admission modules
+(routing callers through the surface remains the deferred Wave 1
+follow-up slice).
 
 ### `service/ledger/` (Phase 5; refinement Phase 4)
 
@@ -515,7 +528,7 @@ describes dependencies between contexts and need not be a Python import cycle.
 
 - **Signals and orders.** `signal_runtime` reads
   `orders.admission.trading_controls` and
-  `csv_signal_import` reads `orders.contracts.lifecycle_routing`. In reverse, `manual_orders`
+  `csv_signal_import` reads `orders.contracts.lifecycle_routing`. In reverse, `orders.manual_orders`
   reads the filter policy. `trading_contracts` belongs to `trading`.
 - **Orders public surface (Wave 1 review follow-up).** Cross-context callers
   still reach the curated classes through deep paths (~25–30 import sites;
@@ -588,7 +601,11 @@ contain multiple slices; the TODO entries schedule them.
   Slice 3a (contracts — 11 files, the 4 ★ floors migrated with their path
   keys) implemented 2026-12-20 on `codex/phase-3-orders`; slice 3b
   (admission — 4 files, no pinned floors) implemented 2026-12-20 on
-  `codex/phase-3b-admission`; 3c (root) remains as a separate slice.
+  `codex/phase-3b-admission`; slice 3c (root — 3 files, no pinned floors,
+  `trading_maintenance.py` renamed to `maintenance.py` on the move)
+  implemented 2026-12-20 on `codex/phase-3c-orders`. All 18 Phase 3 files
+  now live in the orders package and all 10 `orders` coverage floors
+  resolve; Phase 4 starts from a complete package.
 - **Phase 4 — decoupling.** Invert the 6 `orders →` mode edges (#1–#6) and
   resolve ledger → orders (#7); land the zero-exception guard. Behavior-
   preserving wiring changes; production-composition bar (recovery path).

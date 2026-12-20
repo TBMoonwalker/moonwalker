@@ -14,7 +14,7 @@ from service.accumulation.repair import AccumulationOrderRepair
 from service.accumulation.staged_entry import StagedEntryCommand, stage_entry_command
 from service.accumulation.state import AccumulationConflictError
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
-from service.trading_maintenance import TradingMaintenanceBarrier
+from service.orders.maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 
 NOW = 1_700_000_000_000

@@ -51,15 +51,14 @@ and `test_order_persistence.py`. Confirm all four floors resolve to the moved fi
 
 #### Phase 3b — capital allocation, admission and risk controls
 
-**Status:** Implemented 2026-12-20 on `codex/phase-3b-admission`: the four
-modules now live in `service/orders/admission/` (one-to-one, file names
-kept; budget calculation stays separate from budget state). None carries a
-pinned coverage floor, so no floor keys migrate; the guard inventory
-(`MEMBERS`/`EXCEPTIONS`) and the module mapping are updated with the move.
-**Priority:** P2.
+**Status:** Complete. [PR #233](https://github.com/TBMoonwalker/moonwalker/pull/233)
+merged into `main` at `703225d1`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/50652488033)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50652487889) passed.
 
 **Scope:** Moved `capital_budget.py`, `capital_budget_logic.py`,
 `trading_controls.py` and `delisting_protection.py` into `service/orders/admission/`.
+Updated the guard inventory and module mapping. None of the four modules had
+a pinned coverage threshold to migrate.
 
 **Invariant:** Keep capital reservations, preview and execution decisions,
 trading restrictions and delisting protection identical in both modes.
@@ -70,7 +69,14 @@ Keep budget calculations separate from budget state.
 
 #### Phase 3c — manual orders, maintenance and monitoring
 
-**Status:** Depends on 3b merging and passing CI. **Priority:** P2.
+**Status:** Implemented 2026-12-20 on `codex/phase-3c-orders`: the three
+modules now live at the root of `service/orders/` — `manual_orders.py` and
+`monitoring.py` keep their names, `trading_maintenance.py` moves to
+`maintenance.py`. All three are byte-identical moves; none carries a pinned
+coverage floor, so no floor keys migrate. The guard inventory (`MEMBERS`) and
+the module mapping are updated with the move; the context-root lazy surface
+is unchanged.
+**Priority:** P2.
 
 **Scope:** Move `manual_orders.py` and `monitoring.py` to the root of
 `service/orders/`. Move `trading_maintenance.py` to `service/orders/maintenance.py`.

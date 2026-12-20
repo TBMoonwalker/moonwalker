@@ -22,7 +22,6 @@ from service.dca.dust import DcaDustContext, handle_unsellable_remainder
 from service.dca.exchange import DcaExchange
 from service.dca.limit_sell import build_partial_status_from_fallback
 from service.dca.recovery_sizing import build_recovery_sizing_policy
-from service.monitoring import MonitoringService
 from service.orders.contracts.order_payloads import (
     build_buy_monitor_payload,
     build_buy_trade_payload,
@@ -38,6 +37,7 @@ from service.orders.exchange.evidence_types import (
     PartialSellStatus,
     SoldCheckStatus,
 )
+from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import QuarantineResolution, RecoveryTarget
 from service.orders.placement.workflow import PlacementWorkflow
 from service.trades import Trades

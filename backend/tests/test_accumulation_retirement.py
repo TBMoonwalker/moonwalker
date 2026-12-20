@@ -15,7 +15,7 @@ from service.accumulation.staged_entry import StagedEntryCommand, stage_entry_co
 from service.accumulation.state import AccumulationConflictError
 from service.accumulation.status import get_accumulation_status
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
-from service.trading_maintenance import TradingMaintenanceBarrier
+from service.orders.maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 
 
