@@ -9,7 +9,6 @@ from uuid import UUID
 import helper
 import model
 from service.database import run_sqlite_write_with_retry
-from service.lifecycle_types import TradeExposureState
 from service.order_payloads import format_trade_datetime, trade_datetime_from_ms
 from service.order_persistence import (
     persist_tp_limit_cancellation,
@@ -20,7 +19,7 @@ from service.orders.placement.intents import (
     mark_placement_persisted_in_transaction,
     validate_repair_target_in_transaction,
 )
-from service.trade_math import has_fee_inclusive_cost, parse_date_to_ms
+from service.trading import TradeExposureState, has_fee_inclusive_cost, parse_date_to_ms
 from service.trading_controls import resolve_mission_pause_fields
 from tortoise.exceptions import BaseORMException
 from tortoise.expressions import F

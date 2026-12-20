@@ -237,10 +237,12 @@ Two more coupling facts worth knowing before repackaging:
 - **`model/` is a widely-imported leaf, not the top target.** 33 accumulation
   modules import it (mostly bare `import model`, ~one target per module);
   `controller` → `model` reaches only 2 modules.
-- **The ORM dependency runs bidirectionally.** `backend/model/opentrades.py`
-  imports `service.lifecycle_types` for persisted defaults. That is a
-  package-level cycle risk: when you package the flat `service/` namespace,
-  keep this edge in mind so you do not tighten it into a real import cycle.
+- **The ORM dependency ran bidirectionally; Phase 2 resolved the edge.**
+  `backend/model/opentrades.py` imports the `service.trading` public API
+  (lifecycle vocabulary) for persisted defaults. `trading` is a stdlib-only
+  leaf context and the only service context `model` may import
+  (guard-tested), so the remaining repackaging cannot tighten this edge
+  into a real import cycle.
 
 ## Runtime ownership (what imports do not show)
 

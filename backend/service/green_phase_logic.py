@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
-from service.trade_math import parse_date_to_ms
+from service.trading import parse_date_to_ms
 
 
 @dataclass(frozen=True)

@@ -64,7 +64,7 @@ Declared CSV purchases appear in the executions history as CSV entries
 ## Close reasons
 
 `ClosedTrades.close_reason` uses the stable values of
-[TradeCloseReason](../backend/service/lifecycle_types.py):
+[TradeCloseReason](../backend/service/trading/lifecycle_types.py):
 
 | Value | Meaning |
 | --- | --- |

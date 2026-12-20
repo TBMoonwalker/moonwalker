@@ -1,6 +1,6 @@
 """Open trade model."""
 
-from service.lifecycle_types import TradeExposureState, TradeLifecycleMode
+from service.trading import TradeExposureState, TradeLifecycleMode
 from tortoise import fields
 from tortoise.models import Model
 

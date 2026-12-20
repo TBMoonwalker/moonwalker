@@ -254,18 +254,21 @@ target placement; refactor slices follow the migration plan.
 
 ### Architecture principles (govern all backend changes)
 
-1. **Bounded contexts as packages under `service/`** — `kernel`, `config`,
+1. **Bounded contexts as packages under `service/`** — `trading`, `config`,
    `marketdata`, `orchestration`, `signals`, `strategies`, `orders`, `ledger`,
    `autopilot`, `analytics`, `operations`, `infra`, plus the mode engines
    `dca/` and `accumulation/`. Each context owns one domain language and one
-   state boundary.
+   state boundary. `trading` owns shared lifecycle states, order intents,
+   calculations and trade-mode configuration errors. `orders` owns execution
+   and `ledger` owns trade records and persistence.
 2. **Modules own responsibility nouns, not method fragments** — name a module
    for what it owns (`orders`, `capital`, `reconciliation`), never for a single
    operation (`buy_manager`, `close_context`).
 3. **Explicit, guard-tested dependency arrows** — contexts import only along
-   the allowed arrows in the design doc: kernel is a leaf; `model` imports
-   kernel only; `dca` ↔ `accumulation` never; `orders/placement → orders/exchange`
-   one-way; mode engines consume `orders`, never the reverse. Cross-context
+   the allowed arrows in the design doc. `trading` imports no other first-party
+   context. Within the service layer, `model` may import only `trading`.
+   The mode engines never import each other. Keep these imports one-way
+   (`orders/placement → orders/exchange` and mode engines → `orders`). Cross-context
    imports go through the context's public surface. During migration, keep
    the exact exception paths and module ownership in
    `backend/tests/test_context_dependency_guards.py` aligned with each move.
@@ -288,13 +291,15 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~88 top-level modules: `lifecycle_*.py`, `order_*.py`, `config*.py`,
+  (~84 top-level modules: `lifecycle_*.py`, `order_*.py`, `config*.py`,
   `watcher*.py`, `signal*.py`, `strategy_*.py`, `ai_*.py`,
   risk/admission controls, analytics/replay/backtest, and the schema
-  migration ledger), plus the packaged mode engines `dca/` and
-  `accumulation/` and the packaged `orders/` context (Wave 1:
-  `orders/placement/` durability + `orders/exchange/` transport, with a
-  lazy public surface).
+  migration ledger), plus the packaged `trading/` leaf (Phase 2: shared
+  lifecycle states, order intents, calculations, and trade-mode
+  configuration errors, with a lazy public surface), the packaged mode
+  engines `dca/` and `accumulation/`, and the packaged `orders/` context
+  (Wave 1: `orders/placement/` durability + `orders/exchange/` transport,
+  with a lazy public surface).
   The target packaging is in the design doc above.
 - `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
   WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.

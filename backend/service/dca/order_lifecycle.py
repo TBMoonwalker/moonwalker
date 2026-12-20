@@ -92,9 +92,13 @@ from service.orders.placement.reconciliation import PlacementReconciler
 from service.orders.placement.recovery import PlacementRecoveryHandler
 from service.orders.placement.workflow import PlacementWorkflow
 from service.sell_fallback_workflow import DurableSellFallback
-from service.trade_math import calculate_order_size, calculate_so_percentage
 from service.trades import Trades, TradeStateUnavailableError
-from service.trading_contracts import BuyIntent, SellIntent
+from service.trading import (
+    BuyIntent,
+    SellIntent,
+    calculate_order_size,
+    calculate_so_percentage,
+)
 from service.trading_controls import evaluate_buy_like_gate
 from tortoise.exceptions import (
     BaseORMException,

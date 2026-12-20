@@ -25,7 +25,6 @@ from service.dca.recovery_sizing import (
     RecoverySizingPolicy,
     normalize_recovery_sizing_mode,
 )
-from service.lifecycle_types import TradeExposureState, TradeLifecycleMode
 from service.order_payloads import format_trade_datetime, trade_datetime_from_ms
 from service.orders.placement.intents import (
     QuarantineResolution,
@@ -48,7 +47,7 @@ from service.persistence_records import (
 )
 from service.replay_candles import archive_replay_candles_for_deal
 from service.replay_repair_queue import replay_repair_queue
-from service.trade_math import parse_date_to_ms
+from service.trading import TradeExposureState, TradeLifecycleMode, parse_date_to_ms
 from tortoise.expressions import F
 from tortoise.functions import Sum
 from tortoise.transactions import in_transaction

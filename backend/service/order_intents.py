@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from service.trading_contracts import BuyIntent, SellIntent
+from service.trading import BuyIntent, SellIntent
 
 
 def build_manual_sell_order_intent(

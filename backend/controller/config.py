@@ -25,7 +25,7 @@ from service.config_redaction import (
 from service.runtime_services import runtime_service_proxy
 from service.signal_settings import SignalSettingsError, canonicalize_signal_settings
 from service.strategy_builder import list_strategy_options, list_strategy_summaries
-from service.trade_lifecycle_config import TradeModeConfigError
+from service.trading import TradeModeConfigError
 from service.trading_controls import GLOBAL_TRADING_PAUSED_KEY
 from service.trading_maintenance import trading_maintenance_barrier
 
