@@ -10,8 +10,8 @@ import { expect, test, type Page } from '@playwright/test'
  *   the tablet outcome is a measured, recorded exception).
  * - V3 compact table typography: body 16px; statistics ledger at the
  *   documented 12px headers / 14px cells; trade ledger tables at the
- *   documented compact exception (11px headers / 13px cells, see the
- *   DESIGN.md deviation log); control-center mission summary 16px.
+ *   documented compact exception (12px headers / 13px cells, see the
+ *   DESIGN.md typography section); control-center mission summary 16px.
  * - V1 rendered half of dark-mode contrast: the forced dark/light themes
  *   resolve the token map — the `--mw-*` custom properties on `:root` match
  *   `frontend/src/theme/tokens.ts` and real elements resolve to their token
@@ -278,10 +278,8 @@ test('document typography matches the rendered DESIGN.md scale in light', async 
     }
   })
   expect(tradeMetrics.body).toBe('16px')
-  // The trade ledger is the documented compact exception (DESIGN.md
-  // deviation log): 11px uppercase headers, 13px cells — intentionally
-  // outside the 12/14/16 scale, pinned here so it cannot drift silently.
-  expect(tradeMetrics.th).toBe('11px')
+  // Trade headers follow the 12px floor. Only the cells use the compact scale.
+  expect(tradeMetrics.th).toBe('12px')
   expect(tradeMetrics.td).toBe('13px')
   expect(tradeMetrics.mutedToken).toBe('#65656f')
   expect(tradeMetrics.primaryToken).toBe('#276b47')
@@ -519,7 +517,7 @@ test('mission alert title renders at the declared 600 emphasis', async ({ page, 
 //   receipt stacks inside the row; every menu row / type toggle / Cancel
 //   control measures >=44x44px (enumerated by name); long order ids wrap
 //   instead of clipping.
-// - Criterion 4: body and consequence copy render at 16px, menu hint lines
+// - Criterion 4: body and consequence copy render at 16px, menu labels
 //   at >=12px, no sub-scale type (<12px) anywhere on the new surfaces, and
 //   all new text meets 4.5:1 contrast in both light and dark schemes with
 //   the washes re-theming through the scheme-aware tokens.
@@ -682,12 +680,15 @@ async function closeManualRowDetails(page: Page) {
   await expect(page.locator('.open-trade-mobile-details')).toBeHidden()
 }
 
+const MANUAL_BUY_LABEL = 'Manual buy (real order)'
+const RECORD_BUY_LABEL = 'Record buy (ledger only)'
+
 // The overflow menu must already be open (the callers measure the menu
 // rows first); select the Manual buy row and wait for the confirm dialog.
 async function openManualBuyDialog(page: Page) {
   const manualBuyOption = page
     .locator('.n-dropdown-option')
-    .filter({ hasText: 'Manual buy' })
+    .filter({ hasText: MANUAL_BUY_LABEL })
   await expect(manualBuyOption).toBeVisible()
   await manualBuyOption.click()
   const dialog = page
@@ -988,29 +989,33 @@ test('manual-order surfaces meet the 375px sheet, target, stacking and wrap cont
       ]
       await closeManualRowDetails(themedPage)
 
-      // -- The menu rows and their hint lines. --
+      // Keep the consequence on the same line as the action, inside its hit area.
       await themedPage.getByRole('button', { name: 'More trade actions' }).click()
       const menuTargets = []
-      for (const label of ['Manual buy', 'Record buy']) {
-        const option = themedPage
-          .locator('.n-dropdown-option')
-          .filter({ hasText: label })
-        menuTargets.push(
-          await measureTarget(themedPage, `menu row: ${label}`, option),
-        )
-      }
-      for (const hint of ['places a real order', 'ledger only, no order']) {
-        const hintLocator = themedPage
-          .locator('.n-dropdown-option')
-          .getByText(hint)
-        await expect(hintLocator).toBeVisible()
-        const size = parseFloat(
-          await hintLocator.evaluate((el) => getComputedStyle(el).fontSize),
-        )
-        expect(
-          size,
-          `${theme}: the '${hint}' menu hint must render at >=12px`,
-        ).toBeGreaterThanOrEqual(12)
+      for (const [action, label] of [
+        ['Manual buy', MANUAL_BUY_LABEL],
+        ['Record buy', RECORD_BUY_LABEL],
+      ] as const) {
+        const option = themedPage.locator('.n-dropdown-option').filter({ hasText: label })
+        menuTargets.push(await measureTarget(themedPage, `menu row: ${action}`, option))
+        const text = option.getByText(label, { exact: true })
+        await expect(text).toBeVisible()
+        const fits = await text.evaluate((el) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          const lines = range.getClientRects()
+          const row = el.closest('.n-dropdown-option')!.getBoundingClientRect()
+          const line = lines[0]
+          return (
+            lines.length === 1 &&
+            !!line &&
+            line.left >= row.left &&
+            line.right <= row.right &&
+            line.top >= row.top &&
+            line.bottom <= row.bottom
+          )
+        })
+        expect(fits, `${theme}: ${label} must fit on one line inside the menu row`).toBe(true)
       }
 
       // -- The confirm dialog: full-width sheet, toggle and Cancel targets. --
@@ -1106,16 +1111,12 @@ test('manual-order surfaces render the 16px body scale, no sub-scale type and 4.
       await closeManualRowDetails(themedPage)
 
       await themedPage.getByRole('button', { name: 'More trade actions' }).click()
-      for (const hint of ['places a real order', 'ledger only, no order']) {
-        const size = parseFloat(
-          await themedPage
-            .locator('.n-dropdown-option')
-            .getByText(hint)
-            .evaluate((el) => getComputedStyle(el).fontSize),
-        )
+      for (const label of [MANUAL_BUY_LABEL, RECORD_BUY_LABEL]) {
+        const text = themedPage.locator('.n-dropdown-option').getByText(label, { exact: true })
+        await expect(text).toBeVisible()
         expect(
-          size,
-          `${theme}: the '${hint}' menu hint must render at >=12px`,
+          parseFloat(await fontSizeOf(themedPage, text)),
+          `${theme}: '${label}' must render at >=12px`,
         ).toBeGreaterThanOrEqual(12)
       }
 
