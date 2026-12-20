@@ -12,7 +12,7 @@ understand and maintain the system without access to an individual machine.
 | Configuration | [config.py](../backend/service/config.py) persists settings; [config_contract.py](../backend/service/config_contract.py) defines the shared high-risk configuration contract; [config_migrations.py](../backend/service/config_migrations.py) applies versioned config migrations (the signal-settings migration). |
 | MSV baseline | [msv.py](../backend/service/msv.py) owns the minimum-supported-version preflight and the floor marker; [database.py](../backend/service/database.py) records the floor marker for a fresh install during init, before schema history, and runs the gated ledger-hygiene prune (retention policy: [operations](operations.md), "Migration ledger retention"). |
 | Signal entry | [signal_runtime.py](../backend/service/signal_runtime.py) coordinates admission; the order service remains the central execution boundary. |
-| Trading data | [trading/trading_contracts.py](../backend/service/trading/trading_contracts.py), [orders/exchange/evidence_types.py](../backend/service/orders/exchange/evidence_types.py), and [persistence_records.py](../backend/service/persistence_records.py) define intent, execution, and persistence contracts. |
+| Trading data | [trading/trading_contracts.py](../backend/service/trading/trading_contracts.py), [orders/exchange/evidence_types.py](../backend/service/orders/exchange/evidence_types.py), and [orders/contracts/persistence_records.py](../backend/service/orders/contracts/persistence_records.py) define intent, execution, and persistence contracts. |
 | AI work | [ai_work_queue.py](../backend/service/ai_work_queue.py) bounds background work; provider transport, analytics, and calibration have separate modules behind the AI Trust facade. |
 | Accumulation | [accumulation/runtime.py](../backend/service/accumulation/runtime.py) owns orchestration; shared Strategy Builder graphs feed pure calculations while the execution journal, capital checks and fill accounting enforce purchases. See [lifecycle boundaries](explanation-accumulation-lifecycle.md). |
 | Recovery sizing | [dca/recovery_sizing.py](../backend/service/dca/recovery_sizing.py) contains pure calculations; [dca/engine.py](../backend/service/dca/engine.py) integrates strategy signals, balances, diagnostics, and order execution. |
@@ -179,8 +179,8 @@ Mode-owned services live in `service/dca/` and `service/accumulation/`:
   `limit_sell.py`, `sell_execution.py` and `sell_status.py` modules; these reuse
   shared submission, lookup and cancellation mechanics.
 - `dca/dust.py` owns DCA remainder orchestration. `DcaOrderLifecycle`
-  delegates its existing dependencies; `order_persistence.py` retains
-  atomic execution/history/archive writes. Cache invalidation and
+  delegates its existing dependencies; `orders/contracts/order_persistence.py`
+  retains atomic execution/history/archive writes. Cache invalidation and
   notifications occur after persistence.
 - `dca/finalization.py` owns classic-DCA trade finalization: persistence,
   closed-trade statistics, TP limit sell payload building, entry-size retry,
@@ -193,9 +193,9 @@ Mode-owned services live in `service/dca/` and `service/accumulation/`:
   (`DcaOrderLifecycle`): buy/sell receipt, TP limit arm/cancel/reconcile,
   stop signals, manual operations, and the durable placement-intent
   transitions behind them. It calls `dca/finalization.py` for persistence
-  and `order_routing.py` for ownership, snapshot and operator-result
-  decisions.
-- `order_routing.py` owns the mode-neutral lifecycle routing
+  and `orders/contracts/order_routing.py` for ownership, snapshot and
+  operator-result decisions.
+- `orders/contracts/order_routing.py` owns the mode-neutral lifecycle routing
   (`OrderLifecycleRouting`): the legacy-mutation ownership guard for
   accumulation symbols, snapshot-currency validation, trade-state loading,
   and the operator mutation-result contract. It is shared by
