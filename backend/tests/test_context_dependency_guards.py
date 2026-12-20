@@ -175,10 +175,6 @@ EXCEPTIONS: set[Edge] = {
     ("service.orders.admission.capital_budget", "service.accumulation.contracts"),
     ("service.orders.exchange.balances", "service.accumulation.notifications"),
     ("service.orders.contracts.lifecycle_snapshot", "service.accumulation.contracts"),
-    ("service.trades", "service.orders.contracts.order_payloads"),
-    ("service.trades", "service.orders.contracts.order_persistence"),
-    ("service.trades", "service.orders.placement.intents"),
-    ("service.trades", "service.orders.admission.trading_controls"),
 }
 
 
@@ -198,7 +194,6 @@ BIDIRECTIONAL = {
     ("config", "signals"),
     ("controller", "entry"),
     ("dca", "orders"),
-    ("ledger", "orders"),
     ("marketdata", "orchestration"),
     ("marketdata", "strategies"),
     ("orders", "signals"),

@@ -852,7 +852,9 @@ async def test_compensation_intent_inherits_verified_parent_deal(
         async def fail_attachment(*_args: Any, **_kwargs: Any) -> bool:
             return False
 
-        monkeypatch.setattr(lifecycle.trades, "set_tp_limit_order", fail_attachment)
+        monkeypatch.setattr(
+            "service.dca.order_lifecycle.persist_tp_limit_arming", fail_attachment
+        )
         assert not await lifecycle.arm_tp_limit_order(
             {
                 "operation_id": "parent-tp",

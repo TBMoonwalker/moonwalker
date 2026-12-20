@@ -22,6 +22,9 @@ if TYPE_CHECKING:
     from service.trading.lifecycle_types import (
         parse_lifecycle_mode as parse_lifecycle_mode,
     )
+    from service.trading.lifecycle_types import (
+        resolve_mission_pause_fields as resolve_mission_pause_fields,
+    )
     from service.trading.trade_lifecycle_config import (
         TradeModeConfigError as TradeModeConfigError,
     )
@@ -40,9 +43,18 @@ if TYPE_CHECKING:
     )
     from service.trading.trade_math import count_decimal_places as count_decimal_places
     from service.trading.trade_math import (
+        format_trade_datetime as format_trade_datetime,
+    )
+    from service.trading.trade_math import (
         has_fee_inclusive_cost as has_fee_inclusive_cost,
     )
+    from service.trading.trade_math import (
+        normalize_trade_datetime as normalize_trade_datetime,
+    )
     from service.trading.trade_math import parse_date_to_ms as parse_date_to_ms
+    from service.trading.trade_math import (
+        trade_datetime_from_ms as trade_datetime_from_ms,
+    )
     from service.trading.trading_contracts import BuyIntent as BuyIntent
     from service.trading.trading_contracts import SellIntent as SellIntent
 
@@ -59,10 +71,14 @@ __all__ = [
     "calculate_order_size",
     "calculate_so_percentage",
     "count_decimal_places",
+    "format_trade_datetime",
     "has_fee_inclusive_cost",
     "normalize_close_reason",
+    "normalize_trade_datetime",
     "parse_date_to_ms",
     "parse_lifecycle_mode",
+    "resolve_mission_pause_fields",
+    "trade_datetime_from_ms",
 ]
 
 _LAZY_EXPORTS = {
@@ -78,10 +94,14 @@ _LAZY_EXPORTS = {
     "calculate_order_size": "service.trading.trade_math",
     "calculate_so_percentage": "service.trading.trade_math",
     "count_decimal_places": "service.trading.trade_math",
+    "format_trade_datetime": "service.trading.trade_math",
     "has_fee_inclusive_cost": "service.trading.trade_math",
     "normalize_close_reason": "service.trading.lifecycle_types",
+    "normalize_trade_datetime": "service.trading.trade_math",
     "parse_date_to_ms": "service.trading.trade_math",
     "parse_lifecycle_mode": "service.trading.lifecycle_types",
+    "resolve_mission_pause_fields": "service.trading.lifecycle_types",
+    "trade_datetime_from_ms": "service.trading.trade_math",
 }
 
 

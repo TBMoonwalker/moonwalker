@@ -119,7 +119,7 @@ backend/
   helper/                               cross-cutting foundations (unchanged)
   service/
     __init__.py  runtime_services.py    composition root (unchanged location)
-    trading/                            Shared trading definitions and calculations (4 files + lazy surface, 274 LOC)
+    trading/                            Shared trading definitions and calculations (4 files + lazy surface, 305 LOC)
     config/                             configuration (7 files → 6 modules)
     marketdata/                         market data (9 files → 4 modules)
       data.py  indicators.py  enrichment.py  housekeeper.py
@@ -176,8 +176,9 @@ Phase 2.
 
 All four modules use only the standard library (leaf rule). Their shared
 types and functions are exposed through the lazy `service.trading` public
-surface (16 curated names); the fresh-process probe lives in
-`backend/tests/test_trading_package_guards.py`.
+surface (20 curated names; Phase 4 #7 added the trade-datetime helpers and
+`resolve_mission_pause_fields` moved out of `orders`); the fresh-process
+probe lives in `backend/tests/test_trading_package_guards.py`.
 
 ### `service/config/` (Phase 5)
 
@@ -311,7 +312,7 @@ Phase 6 evaluates consolidation):
 | `order_requests.py` (66) | `orders/contracts/order_requests.py` |
 | `order_intents.py` (45) | `orders/contracts/order_intents.py` |
 | `order_close_context.py` (198) | `orders/contracts/order_close_context.py` |
-| `order_persistence.py` (1,176) | `orders/contracts/order_persistence.py` |
+| `order_persistence.py` (1,176) | `orders/contracts/order_persistence.py` (Phase 4 #7: owns both proactive TP-limit writes — `persist_tp_limit_arming` + `persist_tp_limit_cancellation`) |
 | `persistence_records.py` (197) | `orders/contracts/persistence_records.py` |
 
 Phase 6 consolidation candidates (not landed): the three `lifecycle_*`
@@ -363,7 +364,7 @@ follow-up slice).
 
 | Source (LOC) | Target |
 |---|---|
-| `trades.py` (1,078) | `ledger/trades.py` (`Trades` — dual role refined in Phase 4: it imports four orders modules plus lifecycle types from `trading`) |
+| `trades.py` (1,078) | `ledger/trades.py` (`Trades` — Phase 4 #7 resolved the dual role: the four orders imports are gone and both proactive TP-limit writes live in `orders/contracts/order_persistence.py` as `persist_tp_limit_arming`/`persist_tp_limit_cancellation`; the ledger keeps pure trade records) |
 | `realized_trades.py` (31) | `ledger/realized.py` |
 
 ### `service/autopilot/` (Phase 5)
@@ -432,7 +433,7 @@ Target rules. Phase 1a enforces the subset listed under [matrix results](#phase-
 | `strategies` | `marketdata` (read), `trading`, `model`, `accumulation.strategy` (presets bridge) |
 | `marketdata` | `trading`, `model`, `infra` |
 | `orchestration` | trading-context reads — the orchestrator arrow (`dca/`, `accumulation/`, `orders`, `strategies`, `marketdata`, `ledger`), `trading`, `model`; only `entry` imports it (D5) |
-| `ledger` | `trading`, `model`; target: `orders` reads only (current four `orders` imports are violations, below) |
+| `ledger` | `trading`, `model`; target: `orders` reads only (0 edges today — violation #7 resolved 2026-12-20, below) |
 | `analytics` | `trading`, `model`, `ledger` (read) |
 | `autopilot` | `trading`, `model`, `marketdata`/`ledger` (read) |
 | `operations` | `config`, `model`, `infra` |
@@ -448,9 +449,11 @@ A direction appearing in the matrix does not authorize new dependencies.
 ## Current coupling violations and remediation
 
 Phase 4 removes the six orders → mode dependencies and the four ledger →
-orders dependencies. Resolve transaction ownership before changing wiring.
-Phase 2 moved the shared trading modules without changing their behavior
-(2026-12-20).
+orders dependencies. Resolve transaction ownership before changing wiring
+(resolved 2026-12-20 for the ledger → orders edges — see violation #7:
+`orders` owns both TP-limit writes; the two pure-helper edges relocate to
+`service.trading`). Phase 2 moved the shared trading modules without changing
+their behavior (2026-12-20).
 
 Module-level violation table (the Phase 1a matrix completed the inventory —
 the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
@@ -463,7 +466,7 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 | 4 | `orders/contracts/lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `trading` |
 | 5 | `orders/admission/capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `trading`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `orders.contracts.order_requests`), so extract the underlying bounded-decimal validator into `trading` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
 | 6 | `orders/admission/trading_controls.py:118` → lazy `dca.order_lifecycle` (cycle smell) | injected seam; lazy import removed |
-| 7 | `trades.py:12-26` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `orders.admission.trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:598-620` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:708` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities |
+| 7 | `trades.py:12-26` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `orders.admission.trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:598-620` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:708` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities. **Decision (2026-12-20): `orders` owns both TP-limit writes.** The arming write moves out of `Trades.set_tp_limit_order` into `orders/contracts/order_persistence.py` as `persist_tp_limit_arming`, beside the existing `persist_tp_limit_cancellation`; both keep the full durable-write contract (retry wrapper, one transaction, bool result, `BaseORMException` → log + `False`, `ValueError` propagation, post-commit cache invalidation through an optional ledger collaborator). Rationale: the atomicity guards the placement-intent state machine (repair eligibility + persisted marking) against exchange effects — an orders invariant — and the `tp_limit_*` columns are the carrier it commits against; the cancellation side already lived in orders, so ownership follows the state machine instead of injecting order-cluster primitives into the ledger. `Trades` loses both methods; the DCA lifecycle calls the orders functions directly and `PlacementRecoveryHandler` receives them as injected callables. The other two edges are pure helpers: `normalize_trade_datetime`/`trade_datetime_from_ms`/`format_trade_datetime` and `resolve_mission_pause_fields` relocate to `service.trading` (leaf) and every consumer imports them from the public surface |
 | 8 | `model/opentrades.py:3` → `service.lifecycle_types` (model → service) | **fixed by Phase 2** (trading package extraction): the import now goes through the `service.trading` public API (`model → trading`, sanctioned) |
 
 ## Phase 1a matrix results
@@ -489,15 +492,16 @@ The guard rejects missing mapped files, unmapped service modules, reverse
 exchange → placement dependencies, cross-mode imports, dependencies from
 `trading` to other contexts and imports from `model` into any service context
 other than `trading`. It compares
-the exact ten exception pairs below against `EXCEPTIONS`. Removing a pair
+the exact six exception pairs below against `EXCEPTIONS`. Removing a pair
 also requires deleting its exception. A replacement with the same count
-fails. All ten are checked now, including files outside Wave 1.
+fails. All six are checked now, including files outside Wave 1. (The four
+`ledger → orders` pairs of violation #7 were removed on 2026-12-20 when
+Phase 4 assigned transaction ownership to `orders`.)
 
 | Pair | Edges | Source → target |
 |---|---:|---|
 | `orders → dca` | 3 | `orders.placement.recovery_entry` → `dca.order_lifecycle` (#1); `orders.contracts.order_persistence` → `dca.recovery_sizing` (#3); `orders.admission.trading_controls` → `dca.order_lifecycle` (#6, lazy) |
 | `orders → accumulation` | 3 | `orders.admission.capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `orders.contracts.lifecycle_snapshot` → `accumulation.contracts` (#4) |
-| `ledger → orders` | 4 | `trades` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `orders.admission.trading_controls` (#7 — transaction ownership, OV-1) |
 
 The guard classifies the four `trading` modules under `trading`, so the
 import from `model/opentrades.py` (#8) resolves to `model → trading` and
@@ -507,10 +511,12 @@ context that `model` may import.
 
 ### Observed bidirectional dependencies
 
-The fixture pins these 18 pairs at `c739bf73` under the D5 mapping.
-Each row lists the partners that have not appeared in an earlier row.
-Review any added or removed pair when updating `BIDIRECTIONAL`. A pair
-describes dependencies between contexts and need not be a Python import cycle.
+The fixture pins these 17 pairs under the D5 mapping (baseline `c739bf73`;
+the `ledger → orders` pair was removed 2026-12-20 when Phase 4 #7 made that
+edge one-way). Each row lists the partners that have not appeared in an
+earlier row. Review any added or removed pair when updating
+`BIDIRECTIONAL`. A pair describes dependencies between contexts and need
+not be a Python import cycle.
 
 | Context | Partners |
 |---|---|
@@ -520,7 +526,6 @@ describes dependencies between contexts and need not be a Python import cycle.
 | config | dca, signals |
 | controller | entry |
 | dca | orders |
-| ledger | orders |
 | marketdata | orchestration, strategies |
 | orders | signals |
 

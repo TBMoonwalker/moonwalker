@@ -14,15 +14,12 @@ from service.config import Config
 from service.database import run_sqlite_write_with_retry
 from service.green_phase import AVAILABLE_QUOTE_UNSET
 from service.orders.admission.capital_budget import CapitalBudgetService
-from service.orders.contracts.order_payloads import (
-    format_trade_datetime,
-    trade_datetime_from_ms,
-)
 from service.realized_trades import (
     has_unverified_manual_stop_profit,
     realized_closed_trades,
 )
 from service.trades import Trades
+from service.trading import format_trade_datetime, trade_datetime_from_ms
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
 from tortoise.functions import Sum
