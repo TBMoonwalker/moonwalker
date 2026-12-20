@@ -14,7 +14,7 @@ from service.accumulation.trade_notifications import (
     notify_accumulation_trade,
 )
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
-from service.trading_maintenance import TradingMaintenanceBarrier
+from service.orders.maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 
 CONFIG = {"exchange": "binance", "dry_run": False, "market": "spot"}

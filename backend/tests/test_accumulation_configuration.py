@@ -18,7 +18,7 @@ from service.orders.contracts.lifecycle_routing import (
     LifecycleRoute,
     load_lifecycle_route,
 )
-from service.trading_maintenance import TradingMaintenanceBarrier
+from service.orders.maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 
 

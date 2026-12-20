@@ -60,6 +60,15 @@ All notable changes to Moonwalker are documented in this file.
   architecture. Every import site was updated, behavior is unchanged, budget
   calculations stay separate from budget state, and the dependency guards and
   architecture docs moved with the files to the new paths.
+- **Manual orders, maintenance, and monitoring now live in `service.orders`.**
+  The shared manual-order service, the maintenance barrier that drains order
+  work for destructive maintenance (renamed `trading_maintenance` →
+  `maintenance` on the move), and the Telegram trade-monitoring service moved
+  unchanged into the orders package root — Phase 3c, completing the orders
+  package of the approved backend target architecture. Every import site was
+  updated, all three files are byte-identical moves, manual buys still place
+  exchange orders and record buys stay ledger-only, and the dependency guards
+  and architecture docs moved with the files to the new paths.
 
 ### Fixed
 

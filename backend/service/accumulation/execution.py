@@ -40,13 +40,13 @@ from service.orders.admission.delisting_protection import DelistingProtectionSer
 from service.orders.admission.trading_controls import is_global_trading_paused
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.orders.exchange.capabilities import ExchangeSubmissionIndeterminate
+from service.orders.maintenance import trading_maintenance_barrier
 from service.orders.placement.intents import (
     PlacementIntentService,
     PlacementIntentState,
     deserialize_placement_payload,
 )
 from service.orders.placement.workflow import PlacementWorkflow
-from service.trading_maintenance import trading_maintenance_barrier
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")

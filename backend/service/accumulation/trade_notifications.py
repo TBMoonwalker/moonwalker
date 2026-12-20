@@ -12,7 +12,7 @@ from typing import Any
 
 import helper
 from service.accumulation.fill import AccumulationFill
-from service.monitoring import MonitoringService
+from service.orders.monitoring import MonitoringService
 
 logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")
 

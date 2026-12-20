@@ -4,7 +4,7 @@ Three changed behaviors of the manual-orders feature shipped without a
 regression test that would catch a real regression:
 
 1. The manual-buy admission fail-closed guarantee
-   (``service/manual_orders.manual_buy_admission_blocked``): when the config
+   (``service/orders/manual_orders.manual_buy_admission_blocked``): when the config
    state cannot be read — the ``snapshot_with_revision`` venue read or the
    fresh denylist read raises — the manual buy must be refused with a typed
    rejection and zero exchange effects. It must never proceed on an
@@ -16,7 +16,7 @@ regression test that would catch a real regression:
    JSON body — is a 400 before any lifecycle call. A typo'd type must never
    silently become a market buy.
 3. The receipt executed-cost evidence-only arithmetic
-   (``service/manual_orders._evidence_executed_cost``): when the fill
+   (``service/orders/manual_orders._evidence_executed_cost``): when the fill
    evidence carries no usable ``cost`` (absent or non-numeric), the receipt's
    executed cost is ``filled_quantity x average_price`` from the evidence
    alone — never the requested amount, never a crash. Every existing
@@ -63,9 +63,9 @@ from httpx import ASGITransport, AsyncClient
 from litestar import Litestar
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.manual_orders import assemble_manual_buy_receipt
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.contracts.order_mutation_result import OrderMutationStatus
+from service.orders.manual_orders import assemble_manual_buy_receipt
 from tortoise import Tortoise
 
 SYMBOL = "BTC/USDC"

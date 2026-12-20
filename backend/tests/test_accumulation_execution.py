@@ -49,8 +49,8 @@ from service.orders.exchange.capabilities import (
     ExchangeOrderLookupStatus,
 )
 from service.orders.exchange.transport import Exchange
+from service.orders.maintenance import TradingMaintenanceBarrier
 from service.orders.placement.intents import PlacementIntentService
-from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
 

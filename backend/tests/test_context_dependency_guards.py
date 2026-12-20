@@ -112,9 +112,9 @@ MEMBERS = {
         "orders.admission.delisting_protection",
     ],
     "orders": [
-        "manual_orders",
-        "trading_maintenance",
-        "monitoring",
+        "orders.manual_orders",
+        "orders.maintenance",
+        "orders.monitoring",
     ],
     "ledger": ["trades", "realized_trades"],
     "autopilot": [

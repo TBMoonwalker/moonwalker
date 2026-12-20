@@ -18,7 +18,7 @@ from service.accumulation.contracts import canonical_decimal, custody_fee_quote_
 from service.accumulation.csv_accounting import csv_inventory_origins
 from service.accumulation.imports import CSV_RETURN_BASIS, RETURN_BASES
 from service.accumulation.reporting import _amount, _inventory
-from service.trading_maintenance import trading_maintenance_barrier
+from service.orders.maintenance import trading_maintenance_barrier
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")

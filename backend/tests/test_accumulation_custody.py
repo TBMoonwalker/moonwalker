@@ -71,11 +71,11 @@ from service.orders.contracts.lifecycle_mutation import (
     lifecycle_mutation_coordinator,
 )
 from service.orders.exchange.evidence_types import canonical_decimal
+from service.orders.maintenance import TradingMaintenanceBarrier
 from service.orders.placement.intents import (
     PlacementIntentService,
     PlacementIntentState,
 )
-from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 
 

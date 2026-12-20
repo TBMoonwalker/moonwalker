@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
 from service.orders.contracts.order_requests import normalize_order_symbol
-from service.trading_maintenance import (
+from service.orders.maintenance import (
     TradingMaintenanceBarrier,
     trading_maintenance_barrier,
 )

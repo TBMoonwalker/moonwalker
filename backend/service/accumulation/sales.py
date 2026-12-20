@@ -38,12 +38,12 @@ from service.orders.exchange.capabilities import (
     ExchangeSubmissionIndeterminate,
     build_client_order_id,
 )
+from service.orders.maintenance import trading_maintenance_barrier
 from service.orders.placement.intents import (
     PlacementIntentService,
     PlacementIntentState,
 )
 from service.orders.placement.workflow import PlacementWorkflow
-from service.trading_maintenance import trading_maintenance_barrier
 from tortoise.transactions import in_transaction
 
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import helper
-from service.monitoring import MonitoringService
+from service.orders.monitoring import MonitoringService
 
 logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")
 
