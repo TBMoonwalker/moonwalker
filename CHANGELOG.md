@@ -38,6 +38,14 @@ All notable changes to Moonwalker are documented in this file.
 - **Operator surfaces follow the design system on small screens.** The open-
   trades More menu uses single-line labels so nothing overlaps, mobile touch
   targets meet the 44px minimum, and status links give hover feedback.
+- **The shared trading context now lives in `service.trading`.** Lifecycle
+  types, deal-order math, lifecycle contracts, and trade-mode configuration
+  errors were extracted unchanged into one lazy-loaded package with a
+  curated public API — Phase 2 of the approved backend target architecture.
+  Twenty import sites were updated, behavior is unchanged, and the
+  documented model↔service import-cycle risk is closed: models import only
+  the trading surface, and new guard tests pin the package's leaf rule, lazy
+  surface, and import boundaries.
 
 ### Fixed
 
