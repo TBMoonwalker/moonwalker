@@ -23,12 +23,12 @@ from service.dca.exchange import DcaExchange
 from service.dca.limit_sell import build_partial_status_from_fallback
 from service.dca.recovery_sizing import build_recovery_sizing_policy
 from service.monitoring import MonitoringService
-from service.order_payloads import (
+from service.orders.contracts.order_payloads import (
     build_buy_monitor_payload,
     build_buy_trade_payload,
     build_closed_trade_payloads,
 )
-from service.order_persistence import (
+from service.orders.contracts.order_persistence import (
     persist_buy_trade,
     persist_closed_trade,
     persist_partial_sell_execution,

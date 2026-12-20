@@ -79,7 +79,7 @@ from service.capital_budget import CapitalBudgetService
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.manual_orders import assemble_manual_buy_receipt
-from service.order_mutation_result import OrderMutationStatus
+from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from service.orders.placement.intents import PlacementIntentState
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from tortoise import Tortoise

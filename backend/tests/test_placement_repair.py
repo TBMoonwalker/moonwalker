@@ -24,9 +24,12 @@ from typing import Any
 
 import model
 import pytest
-import service.order_persistence as order_persistence
+import service.orders.contracts.order_persistence as order_persistence
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.lifecycle_routing import LifecycleRoute, LifecycleRoutingDecision
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    LifecycleRoutingDecision,
+)
 from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
@@ -3617,8 +3620,9 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     roles; the conflict guard (in the predicate's own module) consults
     the predicate. A pointwise re-derivation (a fifth guard) fails this
     suite until the enumeration is consciously updated. The scan covers
-    the flat service layer plus the orders package — the Wave 1 move
-    kept this guard's scope; the mode engines were never in it."""
+    the flat service layer plus the orders package — the Wave 1 and
+    Phase 3a moves kept this guard's scope; the mode engines were never
+    in it."""
     from service.orders.placement.intents import (  # noqa: F401 diff-guard-ok: scoped re-import for test reach; F401 suppressed intentionally
         manual_limit_guard_evidence,
     )
@@ -3648,14 +3652,15 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     # contract, not a guard), orders/placement/intents.py (the predicate —
     # the single guard derivation), orders/placement/recovery.py (the
     # recompute's marking scope — the T19/T25 decision, not a guard),
-    # order_payloads.py and order_persistence.py (the trade-ledger role
+    # orders/contracts/order_payloads.py and
+    # orders/contracts/order_persistence.py (the trade-ledger role
     # classification — persistence, not a guard).
     documented = {
         "manual_orders.py",
         "orders/placement/intents.py",
         "orders/placement/recovery.py",
-        "order_payloads.py",
-        "order_persistence.py",
+        "orders/contracts/order_payloads.py",
+        "orders/contracts/order_persistence.py",
     }
     readers: set[str] = set()
     for path in scanned_paths():

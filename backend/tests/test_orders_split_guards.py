@@ -23,14 +23,14 @@ import sys
 from dataclasses import fields
 from pathlib import Path
 
-from service import order_routing
 from service.dca import finalization, order_lifecycle
 from service.dca.order_lifecycle import (
     DcaOrderLifecycle,
     DefaultOrderCollaborators,
     build_default_order_collaborators,
 )
-from service.order_routing import OrderLifecycleRouting
+from service.orders.contracts import order_routing
+from service.orders.contracts.order_routing import OrderLifecycleRouting
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -41,7 +41,7 @@ def test_new_modules_do_not_import_engine(tmp_path: Path) -> None:
         "import sys\n"
         "import service.dca.finalization\n"
         "import service.dca.order_lifecycle\n"
-        "import service.order_routing\n"
+        "import service.orders.contracts.order_routing\n"
         "forbidden = [m for m in ('service.dca.engine',) "
         "if m in sys.modules]\n"
         "print(forbidden)\n"

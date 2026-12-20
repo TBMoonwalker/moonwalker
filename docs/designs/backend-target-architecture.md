@@ -289,14 +289,33 @@ floor migrated):
 | `exchange_types.py` (314) | `orders/exchange/evidence_types.py` |
 | `feedback_accounting.py` (84) | `orders/exchange/feedback_accounting.py` (exchange-internal: only `exchange_helpers` + `exchange_order_lookup` import it) |
 
-`contracts/` — mode-neutral order contracts (Phase 3 moves 11 files, Phase 6 evaluates consolidation):
+`contracts/` — mode-neutral order contracts (Phase 3a landed 2026-12-20 on
+`codex/phase-3-orders`; the target column is the live path and the source
+column records the pre-move flat name; 11 files, 4 pinned floors migrated;
+Phase 6 evaluates consolidation):
 
 | Source (LOC) | Target |
 |---|---|
-| `lifecycle_mutation.py` (77) ★100, `lifecycle_snapshot.py` (123) ★100, `lifecycle_routing.py` (145) | `orders/contracts/lifecycle.py` (consolidated) |
-| `order_mutation_result.py` (65) ★100, `order_routing.py` (332) ★90 | `orders/contracts/mutation_result.py` and `orders/contracts/routing.py` (distinct floors) |
-| `order_payloads.py` (330), `order_requests.py` (66), `order_intents.py` (45), `order_close_context.py` (195) | `orders/contracts/flow.py` (consolidated) |
-| `order_persistence.py` (1,177), `persistence_records.py` (197) | `orders/contracts/persistence.py` (consolidated) |
+| `lifecycle_mutation.py` (77) ★100 | `orders/contracts/lifecycle_mutation.py` |
+| `lifecycle_snapshot.py` (123) ★100 | `orders/contracts/lifecycle_snapshot.py` |
+| `lifecycle_routing.py` (145) | `orders/contracts/lifecycle_routing.py` |
+| `order_mutation_result.py` (65) ★100 | `orders/contracts/order_mutation_result.py` |
+| `order_routing.py` (332) ★90 | `orders/contracts/order_routing.py` |
+| `order_payloads.py` (330) | `orders/contracts/order_payloads.py` |
+| `order_requests.py` (66) | `orders/contracts/order_requests.py` |
+| `order_intents.py` (45) | `orders/contracts/order_intents.py` |
+| `order_close_context.py` (198) | `orders/contracts/order_close_context.py` |
+| `order_persistence.py` (1,176) | `orders/contracts/order_persistence.py` |
+| `persistence_records.py` (197) | `orders/contracts/persistence_records.py` |
+
+Phase 6 consolidation candidates (not landed): the three `lifecycle_*`
+modules → `contracts/lifecycle.py`; `order_payloads`, `order_requests`,
+`order_intents` and `order_close_context` → `contracts/flow.py`;
+`order_persistence` + `persistence_records` → `contracts/persistence.py`.
+`order_mutation_result` (★100) and `order_routing` (★90) carry distinct
+pinned floors and are not merge candidates; every merge must restructure the
+cycle cases listed under the Phase 6 constraints and follow the
+coverage-preservation policy.
 
 `admission/` — capital + risk gates (Phase 3 moves four files, Phase 6 evaluates consolidation):
 
@@ -412,11 +431,11 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 |---|---|---|
 | 1 | `orders/placement/recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | protocol seam owned by `orders`; DCA provides the implementation |
 | 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | injected notifier (dependency inversion) |
-| 3 | `order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `trading` |
-| 4 | `lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `trading` |
-| 5 | `capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `trading`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `order_requests`), so extract the underlying bounded-decimal validator into `trading` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
-| 6 | `trading_controls.py:115` → lazy `dca.order_lifecycle` (cycle smell) | injected seam; lazy import removed |
-| 7 | `trades.py:13-24` → `order_payloads`, `order_persistence`, `orders.placement.intents`, `trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:595-617` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:706` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities |
+| 3 | `orders/contracts/order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `trading` |
+| 4 | `orders/contracts/lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `trading` |
+| 5 | `capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `trading`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `orders.contracts.order_requests`), so extract the underlying bounded-decimal validator into `trading` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
+| 6 | `trading_controls.py:118` → lazy `dca.order_lifecycle` (cycle smell) | injected seam; lazy import removed |
+| 7 | `trades.py:12-26` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:598-620` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:708` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities |
 | 8 | `model/opentrades.py:3` → `service.lifecycle_types` (model → service) | **fixed by Phase 2** (trading package extraction): the import now goes through the `service.trading` public API (`model → trading`, sanctioned) |
 
 ## Phase 1a matrix results
@@ -448,9 +467,9 @@ fails. All ten are checked now, including files outside Wave 1.
 
 | Pair | Edges | Source → target |
 |---|---:|---|
-| `orders → dca` | 3 | `orders.placement.recovery_entry` → `dca.order_lifecycle` (#1); `order_persistence` → `dca.recovery_sizing` (#3); `trading_controls` → `dca.order_lifecycle` (#6, lazy) |
-| `orders → accumulation` | 3 | `capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `lifecycle_snapshot` → `accumulation.contracts` (#4) |
-| `ledger → orders` | 4 | `trades` → `order_payloads`, `order_persistence`, `orders.placement.intents`, `trading_controls` (#7 — transaction ownership, OV-1) |
+| `orders → dca` | 3 | `orders.placement.recovery_entry` → `dca.order_lifecycle` (#1); `orders.contracts.order_persistence` → `dca.recovery_sizing` (#3); `trading_controls` → `dca.order_lifecycle` (#6, lazy) |
+| `orders → accumulation` | 3 | `capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `orders.contracts.lifecycle_snapshot` → `accumulation.contracts` (#4) |
+| `ledger → orders` | 4 | `trades` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `trading_controls` (#7 — transaction ownership, OV-1) |
 
 The guard classifies the four `trading` modules under `trading`, so the
 import from `model/opentrades.py` (#8) resolves to `model → trading` and
@@ -480,7 +499,7 @@ describes dependencies between contexts and need not be a Python import cycle.
 ### Other migration work
 
 - **Signals and orders.** `signal_runtime` reads `trading_controls` and
-  `csv_signal_import` reads `lifecycle_routing`. In reverse, `manual_orders`
+  `csv_signal_import` reads `orders.contracts.lifecycle_routing`. In reverse, `manual_orders`
   reads the filter policy. `trading_contracts` belongs to `trading`.
 - **Orders public surface (Wave 1 review follow-up).** Cross-context callers
   still reach the curated classes through deep paths (~25–30 import sites;
@@ -550,6 +569,9 @@ contain multiple slices; the TODO entries schedule them.
 - **Phase 3 — orders completion.** Move files one-to-one into
   `contracts/` (11 files), `admission/` (4 files), root (`manual_orders.py`, `maintenance.py`,
   `monitoring.py`); 4 more floors migrate (★100/★100/★100/★90). Mechanical.
+  Slice 3a (contracts — 11 files, the 4 ★ floors migrated with their path
+  keys) implemented 2026-12-20 on `codex/phase-3-orders`; 3b (admission)
+  and 3c (root) remain as separate slices.
 - **Phase 4 — decoupling.** Invert the 6 `orders →` mode edges (#1–#6) and
   resolve ledger → orders (#7); land the zero-exception guard. Behavior-
   preserving wiring changes; production-composition bar (recovery path).
@@ -582,9 +604,9 @@ contain multiple slices; the TODO entries schedule them.
   1. **No consolidation may create a module-level import cycle** — verify each
      merge with an import probe in the same changeset. Verified cycle cases to
      avoid or restructure: `evidence_types ↔ flow` (`orders/exchange/evidence_types.py:10` →
-     `order_requests` vs `order_payloads.py:7` → `evidence_types`) and
-     `persistence ↔ flow` (`order_payloads.py:12` → `persistence_records` vs
-     `order_persistence.py:29` → `order_payloads`). Where a merge would cycle,
+     `orders.contracts.order_requests` vs `orders/contracts/order_payloads.py:13` → `evidence_types`) and
+     `persistence ↔ flow` (`orders/contracts/order_payloads.py:7` → `persistence_records` vs
+     `orders/contracts/order_persistence.py:28` → `order_payloads`). Where a merge would cycle,
      preserve the independent leaf modules or extract the shared helper (e.g.
      `normalize_order_symbol`, `format_trade_datetime`) into a leaf.
   2. **Coverage-preservation policy:** the ratchet enforces one percentage per

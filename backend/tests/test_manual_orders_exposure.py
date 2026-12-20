@@ -93,7 +93,7 @@ import model
 import pytest
 import pytest_asyncio
 import service.config as config_module
-import service.order_persistence as order_persistence_module
+import service.orders.contracts.order_persistence as order_persistence_module
 from controller import orders as orders_controller
 from service.autopilot import ResolvedTradingPolicy
 from service.capital_budget import CapitalBudgetService
@@ -101,7 +101,7 @@ from service.config import Config
 from service.database import Database
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.order_mutation_result import OrderMutationStatus
+from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,

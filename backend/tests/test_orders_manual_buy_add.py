@@ -1,7 +1,7 @@
 from typing import Any
 
 import pytest
-import service.order_persistence as persistence_module
+import service.orders.contracts.order_persistence as persistence_module
 from service.dca.order_lifecycle import DcaOrderLifecycle
 
 

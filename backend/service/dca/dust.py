@@ -11,12 +11,12 @@ from logging import Logger
 from typing import Any
 
 from service.monitoring import MonitoringService
-from service.order_close_context import (
+from service.orders.contracts.order_close_context import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
 )
-from service.order_payloads import trade_datetime_from_ms
-from service.order_persistence import persist_unsellable_remainder
+from service.orders.contracts.order_payloads import trade_datetime_from_ms
+from service.orders.contracts.order_persistence import persist_unsellable_remainder
 from service.orders.exchange.evidence_types import PartialSellStatus
 from service.orders.placement.intents import QuarantineResolution
 from service.trades import Trades

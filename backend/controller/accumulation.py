@@ -275,7 +275,7 @@ async def stream_status(
         yield json.dumps({"type": "unavailable"})
         return
     if symbol is not None:
-        from service.order_requests import normalize_order_symbol
+        from service.orders.contracts.order_requests import normalize_order_symbol
 
         symbol = normalize_order_symbol(symbol)
     previous: str | None = None

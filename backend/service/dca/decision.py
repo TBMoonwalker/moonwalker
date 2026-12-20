@@ -19,7 +19,7 @@ from service.dca.safety_orders import (
     calculate_static_deviations,
     evaluate_static_dca_trigger,
 )
-from service.lifecycle_snapshot import LifecycleSnapshotIdentity
+from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentity
 
 
 class DcaAction(StrEnum):

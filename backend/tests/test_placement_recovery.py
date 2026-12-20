@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from service.order_payloads import build_buy_trade_payload
+from service.orders.contracts.order_payloads import build_buy_trade_payload
 from service.orders.exchange.lookup import build_parsed_order_status
 from service.orders.placement.intents import PlacementAction
 from service.orders.placement.recovery import PlacementRecoveryHandler
@@ -1012,7 +1012,7 @@ async def test_real_dca_limit_callbacks_preserve_close_history(
     from unittest.mock import AsyncMock
 
     from service.dca.exchange import DcaExchange
-    from service.order_payloads import build_closed_trade_payloads
+    from service.orders.contracts.order_payloads import build_closed_trade_payloads
 
     adapter = DcaExchange()
     limit_fill = 1.5 if partial_timeout else 2.0

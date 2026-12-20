@@ -36,8 +36,11 @@ from service.accumulation.strategy import (
     calculate_accumulation_market,
 )
 from service.capital_budget import CapitalBudgetService, load_pending_capital
-from service.lifecycle_mutation import LifecycleMutationCoordinator
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
+from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    load_lifecycle_route,
+)
 from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,

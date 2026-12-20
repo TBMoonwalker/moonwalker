@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, NotRequired, Self, TypedDict
 
 from helper.utils import canonical_json
-from service.order_requests import normalize_order_symbol
+from service.orders.contracts.order_requests import normalize_order_symbol
 
 
 class ExchangeOrderPayload(TypedDict, total=False):

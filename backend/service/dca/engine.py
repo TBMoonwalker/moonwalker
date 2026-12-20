@@ -54,8 +54,11 @@ from service.dca.tp_state import (
     get_tp_confirmation_ticks,
 )
 from service.indicators import Indicators
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
-from service.lifecycle_snapshot import LifecycleSnapshotIdentity
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    load_lifecycle_route,
+)
+from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentity
 from service.orders.exchange.transport import Exchange
 from service.statistic import Statistic
 from service.strategy_runtime import get_strategy_adapter

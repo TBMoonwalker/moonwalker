@@ -47,7 +47,7 @@ from service.accumulation.movements import (
     AccountMovement,
 )
 from service.database import run_sqlite_write_with_retry
-from service.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/accumulation.log", "accumulation")

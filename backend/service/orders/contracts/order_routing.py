@@ -10,13 +10,16 @@ import sqlite3
 from typing import Any
 
 import helper
-from service.lifecycle_routing import LifecycleRoute, load_lifecycle_route
-from service.lifecycle_snapshot import (
+from service.manual_orders import recorded_placement_is_resolved
+from service.orders.contracts.lifecycle_routing import (
+    LifecycleRoute,
+    load_lifecycle_route,
+)
+from service.orders.contracts.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
     snapshots_match,
 )
-from service.manual_orders import recorded_placement_is_resolved
-from service.order_mutation_result import (
+from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )

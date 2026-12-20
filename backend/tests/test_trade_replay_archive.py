@@ -4,11 +4,11 @@ import os
 
 import ccxt.async_support as ccxt
 import pytest
-import service.order_persistence as order_persistence_module
+import service.orders.contracts.order_persistence as order_persistence_module
 from service.background_work_queue import BoundedWorkQueue
 from service.data import Data
 from service.database import Database
-from service.order_persistence import persist_closed_trade
+from service.orders.contracts.order_persistence import persist_closed_trade
 from service.replay_candles import archive_replay_candles_for_deal
 from service.trades import Trades
 from tortoise import Tortoise
@@ -643,7 +643,7 @@ async def test_persist_closed_trade_repairs_sparse_archive_after_commit(
     monkeypatch.setattr(replay_module.Config, "instance", _fake_config_instance)
     monkeypatch.setattr(replay_module, "Exchange", _FakeExchange)
     monkeypatch.setattr(
-        "service.order_persistence.has_prediction_for_deal",
+        "service.orders.contracts.order_persistence.has_prediction_for_deal",
         _no_prediction,
     )
 

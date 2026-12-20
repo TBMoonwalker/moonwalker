@@ -16,7 +16,9 @@ class _FakeLifecycle:
         symbol: str,
         config: dict[str, object],
     ) -> bool:
-        from service.lifecycle_mutation import lifecycle_mutation_coordinator
+        from service.orders.contracts.lifecycle_mutation import (
+            lifecycle_mutation_coordinator,
+        )
 
         lifecycle_mutation_coordinator.assert_prelocked(symbol)
         self.cancel_calls.append((symbol, dict(config)))

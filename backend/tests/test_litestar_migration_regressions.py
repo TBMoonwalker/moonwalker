@@ -19,7 +19,7 @@ from litestar import Litestar
 from litestar.exceptions import LitestarDeprecationWarning
 from litestar.testing import TestClient
 from service.log_viewer import LogReadResult
-from service.order_mutation_result import (
+from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )

@@ -5,7 +5,7 @@ import json
 import pytest
 from service.dca import Dca
 from service.dca.recovery_sizing import RecoverySizingPolicy
-from service.lifecycle_snapshot import LifecycleSnapshotIdentity
+from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentity
 
 
 def _policy_json() -> str:

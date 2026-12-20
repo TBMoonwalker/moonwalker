@@ -20,7 +20,10 @@ from service.accumulation.state import (
     load_accumulation_context,
     save_accumulation_observations,
 )
-from service.lifecycle_snapshot import LifecycleSnapshotIdentity, snapshots_match
+from service.orders.contracts.lifecycle_snapshot import (
+    LifecycleSnapshotIdentity,
+    snapshots_match,
+)
 from service.strategy_persistence import delete_custom_strategy
 from service.trading import parse_lifecycle_mode
 from tortoise import Tortoise

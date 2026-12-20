@@ -71,13 +71,13 @@ import model
 import pytest
 import pytest_asyncio
 import service.config as config_module
-import service.order_persistence as order_persistence_module
+import service.orders.contracts.order_persistence as order_persistence_module
 import service.trades as trades_module
 from service.capital_budget import CapitalBudgetService
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.lifecycle_mutation import LifecycleMutationCoordinator
-from service.order_mutation_result import OrderMutationStatus
+from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from service.orders.exchange.capabilities import exchange_execution_scope
 from service.orders.placement.intents import (
     PlacementAction,

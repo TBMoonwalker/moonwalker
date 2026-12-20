@@ -4,7 +4,7 @@ Owns the DCA execution entry points (receive_* / arm / cancel / reconcile /
 stop / manual) and the durable placement-intent transitions behind them.
 Trade finalization lives in service/dca/finalization.py; lifecycle routing
 (ownership guard, snapshot validation, operator mutation results) lives in
-service/order_routing.py.
+service/orders/contracts/order_routing.py.
 """
 
 import json
@@ -38,11 +38,6 @@ from service.dca.finalization import (
 )
 from service.dca.limit_sell import build_partial_status_from_fallback
 from service.delisting_protection import DelistingProtectionService
-from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.lifecycle_snapshot import (
-    LifecycleSnapshotIdentity,
-    snapshots_match,
-)
 from service.manual_orders import (
     MANUAL_ORDER_TYPE_LIMIT,
     MANUAL_ORDER_TYPE_MARKET,
@@ -53,25 +48,33 @@ from service.manual_orders import (
     retry_request_matches_intent,
 )
 from service.monitoring import MonitoringService
-from service.order_intents import (
+from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.orders.contracts.lifecycle_snapshot import (
+    LifecycleSnapshotIdentity,
+    snapshots_match,
+)
+from service.orders.contracts.order_intents import (
     build_manual_buy_order_intent,
     build_manual_sell_order_intent,
 )
-from service.order_mutation_result import (
+from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )
-from service.order_payloads import (
+from service.orders.contracts.order_payloads import (
     build_manual_buy_open_trade_payload,
     build_manual_buy_trade_payload,
 )
-from service.order_persistence import persist_closed_trade, persist_manual_buy_add
-from service.order_requests import (
+from service.orders.contracts.order_persistence import (
+    persist_closed_trade,
+    persist_manual_buy_add,
+)
+from service.orders.contracts.order_requests import (
     normalize_order_symbol,
     parse_manual_buy_add_request,
     parse_positive_float,
 )
-from service.order_routing import OrderLifecycleRouting
+from service.orders.contracts.order_routing import OrderLifecycleRouting
 from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,

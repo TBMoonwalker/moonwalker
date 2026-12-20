@@ -13,8 +13,10 @@ from litestar.handlers import get, post, websocket_stream
 from litestar.params import FromPath, FromQuery
 from service.accumulation.csv_accounting import declared_purchase_history
 from service.config import Config
-from service.order_persistence import invalidate_analytics_overview_cache
-from service.order_requests import normalize_order_symbol
+from service.orders.contracts.order_persistence import (
+    invalidate_analytics_overview_cache,
+)
+from service.orders.contracts.order_requests import normalize_order_symbol
 from service.runtime_services import runtime_service_proxy
 from service.websocket_fanout import WebSocketFanout
 

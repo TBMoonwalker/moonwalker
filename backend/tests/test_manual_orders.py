@@ -69,8 +69,8 @@ from controller import orders as orders_controller
 from service.capital_budget import CapitalBudgetService
 from service.config import Config, parse_denylist_tokens
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.order_mutation_result import OrderMutationStatus
+from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from service.orders.placement.intents import PlacementIntentState
 from tortoise import Tortoise
 

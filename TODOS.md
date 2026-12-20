@@ -2,6 +2,84 @@
 
 ## Next up
 
+### Backend refactor Phase 3 — complete the orders package
+
+Phase 2 merged in [PR #231](https://github.com/TBMoonwalker/moonwalker/pull/231).
+[CI passed on main](https://github.com/TBMoonwalker/moonwalker/actions/runs/50614357215)
+at `a8d96ede`. Follow the [migration plan](docs/designs/backend-target-architecture.md#migration-phases)
+in three sequential PRs. Start each from updated, green `main`.
+
+**For each PR** move each source module one-to-one from `backend/service/`.
+Preserve behavior, persisted values and trading outcomes. Leave dependency
+inversion and transaction ownership for Phase 4 and consolidation for Phase 6.
+
+- Check path anchors before moving files. Update imports, test patches,
+  lazy exports in `service.orders` and the [module mapping](docs/designs/backend-target-architecture.md#module-mapping)
+  together. Keep the public API lazy and avoid new import cycles.
+- Update `MEMBERS` and affected `EXCEPTIONS` paths in
+  `backend/tests/test_context_dependency_guards.py`. Preserve the same ten
+  approved source–target pairs and the placement → exchange direction.
+- Run the focused tests below plus `test_context_dependency_guards.py`,
+  `test_orders_package_guards.py` and `test_orders_split_guards.py` from
+  `backend/tests/`. Check for stale paths and run
+  `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping each PR.
+
+#### Phase 3a — order contracts and persistence
+
+**Status:** Implemented 2026-12-20 on `codex/phase-3-orders`: the 11 modules
+now live in `service/orders/contracts/` (one-to-one), the four ★ floors
+migrated with their `scripts/check_coverage_thresholds.py` path keys, and
+the guard inventory (`MEMBERS`/`EXCEPTIONS`) plus the module mapping are
+updated. **Priority:** P2.
+
+**Scope:** Move 11 modules into `service/orders/contracts/`.
+
+- `lifecycle_mutation.py`, `lifecycle_snapshot.py`, `lifecycle_routing.py`
+- `order_mutation_result.py`, `order_routing.py`, `order_payloads.py`,
+  `order_requests.py`, `order_intents.py`, `order_close_context.py`
+- `order_persistence.py`, `persistence_records.py`
+
+**Invariant:** Preserve lifecycle routing, payloads and transaction boundaries
+between order persistence and the trade ledger. Migrate the path keys in
+`scripts/check_coverage_thresholds.py` in this PR. Keep `lifecycle_mutation`,
+`lifecycle_snapshot` and `order_mutation_result` at 100% branch coverage
+and `order_routing` at 90%.
+
+**Verify:** Run `test_lifecycle_mutation.py`, `test_lifecycle_snapshot.py`,
+`test_lifecycle_routing.py`, `test_order_mutation_result.py`, `test_order_payloads.py`,
+`test_order_requests.py`, `test_order_intents.py`, `test_order_close_context.py`
+and `test_order_persistence.py`. Confirm all four floors resolve to the moved files.
+
+#### Phase 3b — capital allocation, admission and risk controls
+
+**Status:** Depends on 3a merging and passing CI. **Priority:** P2.
+
+**Scope:** Move `capital_budget.py`, `capital_budget_logic.py`,
+`trading_controls.py` and `delisting_protection.py` into `service/orders/admission/`.
+
+**Invariant:** Keep capital reservations, preview and execution decisions,
+trading restrictions and delisting protection identical in both modes.
+Keep budget calculations separate from budget state.
+
+**Verify:** Run `test_capital_budget.py`, `test_capital_budget_preview_parity.py`,
+`test_trading_controls.py` and `test_delisting_protection.py`.
+
+#### Phase 3c — manual orders, maintenance and monitoring
+
+**Status:** Depends on 3b merging and passing CI. **Priority:** P2.
+
+**Scope:** Move `manual_orders.py` and `monitoring.py` to the root of
+`service/orders/`. Move `trading_maintenance.py` to `service/orders/maintenance.py`.
+
+**Invariant:** Manual buy places an exchange order. Record buy remains
+ledger-only. Preserve maintenance coordination with active orders and
+monitoring notifications across both modes.
+
+**Verify:** Run `test_manual_orders.py`, `test_manual_orders_proof.py`,
+`test_manual_order_controller_regression.py`, `test_trading_maintenance.py`
+and `test_monitoring.py`. Confirm all 18 Phase 3 files are accounted for
+and all ten orders coverage floors resolve before starting Phase 4.
+
 ### Phase 5 prerequisite — live candle snapshots
 
 **Status:** Deferred until Phase 5. Separate from Wave 1.

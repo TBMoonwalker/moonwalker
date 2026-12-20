@@ -46,6 +46,12 @@ All notable changes to Moonwalker are documented in this file.
   documented model↔service import-cycle risk is closed: models import only
   the trading surface, and new guard tests pin the package's leaf rule, lazy
   surface, and import boundaries.
+- **Order contracts now live in `service.orders.contracts`.** The eleven
+  lifecycle-routing, order-payload, request, intent, and persistence modules
+  moved unchanged into the orders package's contracts subpackage — Phase 3a
+  of the approved backend target architecture. Every import site was updated,
+  behavior is unchanged, and the pinned coverage floors, dependency guards,
+  and architecture docs moved with the files to the new paths.
 
 ### Fixed
 

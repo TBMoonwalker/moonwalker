@@ -33,7 +33,7 @@ from service.accumulation.strategy import (
     build_accumulation_strategy_document,
 )
 from service.capital_budget import CapitalBudgetService, load_pending_capital
-from service.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.orders.placement.intents import PlacementIntentService
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise

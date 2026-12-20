@@ -57,7 +57,7 @@ def test_normalized_sell_accounting_survives_final_execution_payload(use_lookup)
     from datetime import UTC, datetime
 
     from service.dca.sell_status import finalize_sell_order_status
-    from service.order_payloads import build_final_sell_executions
+    from service.orders.contracts.order_payloads import build_final_sell_executions
     from service.orders.exchange.helpers import aggregate_matched_trades
     from service.orders.exchange.lookup import build_parsed_order_status
 

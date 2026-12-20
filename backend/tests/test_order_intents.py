@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.order_intents import (
+from service.orders.contracts.order_intents import (
     build_manual_buy_order_intent,
     build_manual_sell_order_intent,
 )

@@ -34,7 +34,7 @@ class Analytics:
         The result is cached per (instance, mode) for
         ANALYTICS_CACHE_TTL_SECONDS. Committed ClosedTrades mutations
         invalidate this cache right after their transaction commits (see
-        ``service.order_persistence`` and the trades controller's delete
+        ``service.orders.contracts.order_persistence`` and the trades controller's delete
         seam), so committed changes normally show up immediately; the TTL
         only bounds racing readers whose query started before the commit.
         The cached dict is read-only; clear it with
