@@ -6,7 +6,7 @@ import json
 
 import model
 import pytest
-from service.capital_budget import CapitalBudgetService
+from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,

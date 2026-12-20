@@ -61,10 +61,10 @@ import service.config as config_module
 from controller import orders as orders_controller
 from httpx import ASGITransport, AsyncClient
 from litestar import Litestar
-from service.capital_budget import CapitalBudgetService
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.manual_orders import assemble_manual_buy_receipt
+from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from tortoise import Tortoise
 

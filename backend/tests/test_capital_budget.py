@@ -3,9 +3,9 @@ from typing import Any
 
 import model
 import pytest
-import service.capital_budget_logic as capital_budget_logic
-from service.capital_budget import CapitalBudgetService
+import service.orders.admission.capital_budget_logic as capital_budget_logic
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.orders.admission.capital_budget import CapitalBudgetService
 from tortoise import Tortoise
 
 
@@ -466,7 +466,7 @@ async def test_public_reservation_guard_and_snapshot_keep_atomic_binding(monkeyp
     from decimal import Decimal
     from unittest.mock import AsyncMock
 
-    from service.capital_budget import CapitalBudgetUsage
+    from service.orders.admission.capital_budget import CapitalBudgetUsage
 
     service = CapitalBudgetService()
     monkeypatch.setattr(CapitalBudgetService, "_leases", {})

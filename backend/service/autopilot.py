@@ -10,11 +10,11 @@ from service.autopilot_runtime import (
     AutopilotRuntimeState,
     get_shared_autopilot_runtime_state,
 )
-from service.capital_budget_logic import (
+from service.green_phase import AVAILABLE_QUOTE_UNSET, GreenPhaseService
+from service.orders.admission.capital_budget_logic import (
     build_capital_budget_settings,
     calculate_effective_capital_limit,
 )
-from service.green_phase import AVAILABLE_QUOTE_UNSET, GreenPhaseService
 from service.realized_trades import (
     has_unverified_manual_stop_profit,
     realized_closed_trades,

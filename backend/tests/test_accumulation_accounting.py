@@ -1339,8 +1339,8 @@ async def test_committed_fill_emits_only_a_shared_input_hint(
 async def test_routine_reporting_rows_stay_bounded_with_long_execution_history(
     accounting_db, monkeypatch, retained_fills
 ):
-    from service.capital_budget import CapitalBudgetService
     from service.database import Database
+    from service.orders.admission.capital_budget import CapitalBudgetService
 
     activation, _, _ = await _buy()
     await _persist(

@@ -2,7 +2,7 @@ import os
 
 import model
 import pytest
-from service.trading_controls import TradingControlsService
+from service.orders.admission.trading_controls import TradingControlsService
 from tortoise import Tortoise
 
 

@@ -78,10 +78,14 @@ import pytest_asyncio
 import service.config as config_module
 import service.orders.contracts.order_persistence as order_persistence_module
 from service.autopilot import ResolvedTradingPolicy
-from service.capital_budget import CapitalBudgetService, load_pending_capital
 from service.config import Config
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.orders.admission.capital_budget import (
+    CapitalBudgetService,
+    load_pending_capital,
+)
+from service.orders.admission.trading_controls import TradingControlsService
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
@@ -93,7 +97,6 @@ from service.orders.placement.intents import (
     build_derived_operation_id,
     is_terminal_placement_state,
 )
-from service.trading_controls import TradingControlsService
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
 

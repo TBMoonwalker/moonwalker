@@ -54,6 +54,7 @@ from service.dca.tp_state import (
     get_tp_confirmation_ticks,
 )
 from service.indicators import Indicators
+from service.orders.admission.trading_controls import is_mission_automation_paused
 from service.orders.contracts.lifecycle_routing import (
     LifecycleRoute,
     load_lifecycle_route,
@@ -63,7 +64,6 @@ from service.orders.exchange.transport import Exchange
 from service.statistic import Statistic
 from service.strategy_runtime import get_strategy_adapter
 from service.trades import Trades
-from service.trading_controls import is_mission_automation_paused
 from service.trading_maintenance import trading_maintenance_barrier
 from tenacity import RetryError
 from tortoise.exceptions import BaseORMException

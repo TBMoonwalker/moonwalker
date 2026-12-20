@@ -33,9 +33,9 @@ from service.coin_market_cap import (
 from service.config import Config
 from service.database import Database
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.delisting_protection import DelistingProtectionService
 from service.green_phase import GreenPhaseService
 from service.housekeeper import Housekeeper
+from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.origin_policy import (
     TrustedLanHttpMiddleware,

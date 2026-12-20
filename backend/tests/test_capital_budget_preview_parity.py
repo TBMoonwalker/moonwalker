@@ -2,7 +2,8 @@
 
 The frontend helper ``frontend/src/helpers/capitalBudgetPreview.ts`` mirrors the
 baseline reserve, incremental base-order budget, and buffer normalization of
-``service.capital_budget_logic`` so the capital-settings preview stays in lockstep
+``service.orders.admission.capital_budget_logic`` so the capital-settings
+preview stays in lockstep
 with the admission gate in ``evaluate_capital_budget``.
 
 This contract test recomputes the same shared numeric vectors the frontend test
@@ -23,7 +24,7 @@ Documented boundaries (intentional, not defects):
    the two agree for every value the preview can show.
 """
 
-import service.capital_budget_logic as cb
+import service.orders.admission.capital_budget_logic as cb
 
 # Shared draft, matching frontend/tests-vitest/capital-budget-preview.test.ts:
 # base order 12 USDC, max safety orders 5, reserve on, buffer 30% (API ratio 0.30),

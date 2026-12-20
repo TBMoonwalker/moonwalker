@@ -14,8 +14,8 @@ from service.accumulation.lifecycle import (
     AccumulationReadiness,
 )
 from service.accumulation.state import AccumulationConflictError
+from service.orders.admission.trading_controls import TradingControlsService
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
-from service.trading_controls import TradingControlsService
 from service.trading_maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
@@ -30,7 +30,8 @@ async def lifecycle_db(tmp_path, monkeypatch):
         "service.accumulation.lifecycle.lifecycle_mutation_coordinator", coordinator
     )
     monkeypatch.setattr(
-        "service.trading_controls.lifecycle_mutation_coordinator", coordinator
+        "service.orders.admission.trading_controls.lifecycle_mutation_coordinator",
+        coordinator,
     )
     url = f"sqlite://{tmp_path / 'lifecycle.sqlite'}"
     await Tortoise.init(db_url=url, modules={"models": ["model"]})

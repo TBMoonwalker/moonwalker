@@ -9,15 +9,15 @@ from service.analytics import Analytics
 from service.backup_restore import BackupService
 from service.data import Data
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.delisting_protection import DelistingProtectionService
 from service.log_viewer import LogViewerService
+from service.orders.admission.delisting_protection import DelistingProtectionService
+from service.orders.admission.trading_controls import TradingControlsService
 from service.orders.exchange.transport import Exchange
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.orders.placement.repair import PlacementRepairService
 from service.statistic import Statistic
 from service.trade_replay_indicators import TradeReplayIndicatorService
 from service.trades import Trades
-from service.trading_controls import TradingControlsService
 
 if TYPE_CHECKING:
     from service.accumulation.runtime import AccumulationRuntime

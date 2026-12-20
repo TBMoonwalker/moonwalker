@@ -105,11 +105,13 @@ MEMBERS = {
         "orders.contracts.order_persistence",
         "orders.contracts.persistence_records",
     ],
+    "orders.admission": [
+        "orders.admission.capital_budget",
+        "orders.admission.capital_budget_logic",
+        "orders.admission.trading_controls",
+        "orders.admission.delisting_protection",
+    ],
     "orders": [
-        "capital_budget",
-        "capital_budget_logic",
-        "trading_controls",
-        "delisting_protection",
         "manual_orders",
         "trading_maintenance",
         "monitoring",
@@ -169,14 +171,14 @@ ROOTS = {
 EXCEPTIONS: set[Edge] = {
     ("service.orders.placement.recovery_entry", "service.dca.order_lifecycle"),
     ("service.orders.contracts.order_persistence", "service.dca.recovery_sizing"),
-    ("service.trading_controls", "service.dca.order_lifecycle"),
-    ("service.capital_budget", "service.accumulation.contracts"),
+    ("service.orders.admission.trading_controls", "service.dca.order_lifecycle"),
+    ("service.orders.admission.capital_budget", "service.accumulation.contracts"),
     ("service.orders.exchange.balances", "service.accumulation.notifications"),
     ("service.orders.contracts.lifecycle_snapshot", "service.accumulation.contracts"),
     ("service.trades", "service.orders.contracts.order_payloads"),
     ("service.trades", "service.orders.contracts.order_persistence"),
     ("service.trades", "service.orders.placement.intents"),
-    ("service.trades", "service.trading_controls"),
+    ("service.trades", "service.orders.admission.trading_controls"),
 }
 
 

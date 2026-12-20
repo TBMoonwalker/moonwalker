@@ -8,9 +8,9 @@ import model
 import pytest
 import service.orders.placement.recovery_entry as entry_module
 from service.autopilot import ResolvedTradingPolicy
-from service.capital_budget import CapitalBudgetService
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,
