@@ -104,13 +104,16 @@ This is where the weight is, and it is split five ways:
   [Why accumulation has its own lifecycle](explanation-accumulation-lifecycle.md)
   and the [accumulation reference](accumulation.md).
 - **`service/orders/`** — the shared order machinery, packaged by backend
-  refactor Wave 1 (2026-12-19) and Phase 3a (2026-12-20): `placement/` (the
-  durable intent journal, workflow, reconciliation, recovery, and repair),
-  `exchange/` (`transport.py` — the `Exchange` facade — plus its submission
-  managers and evidence types), and `contracts/` (the mode-neutral lifecycle
-  mutation/snapshot/routing vocabulary, order payloads, requests, intents,
-  close context, mutation results, and the persistence records that bind
-  order writes to the trade ledger). The package carries a lazy public
+  refactor Wave 1 (2026-12-19), Phase 3a (2026-12-20) and Phase 3b
+  (2026-12-20): `placement/` (the durable intent journal, workflow,
+  reconciliation, recovery, and repair), `exchange/` (`transport.py` — the
+  `Exchange` facade — plus its submission managers and evidence types),
+  `contracts/` (the mode-neutral lifecycle mutation/snapshot/routing
+  vocabulary, order payloads, requests, intents, close context, mutation
+  results, and the persistence records that bind order writes to the trade
+  ledger), and `admission/` (the global capital budget and its pure
+  calculation logic, the shared trading-pause controls, and the delisting
+  protection gate). The package carries a lazy public
   surface (`from service.orders import PlacementWorkflow`); deep paths serve
   internal arrows, tests, and guards, and the one-way placement → exchange
   arrow is guard-tested. See the
@@ -121,7 +124,7 @@ This is where the weight is, and it is split five ways:
   surface (`from service.trading import ...`). It imports no other
   first-party context, and it is the only service context `model/` may import.
   See the [backend target architecture](designs/backend-target-architecture.md).
-- **~73 flat `service/*.py` modules** — everything else, organized by name
+- **~69 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `strategy_*` (8),
   `config_*` (6), `ai_*` (5), `data_*` (3), `watcher_*` (3). Each domain's
   god class is the unpinned base module (`config.py`, `data.py`, `watcher.py`,
@@ -244,8 +247,11 @@ accumulation → `placement_intents` is now accumulation →
 Phase 2 (2026-12-20) then moved the four shared trading modules into
 `service/trading/`, bringing the flat count to 84. Phase 3a (2026-12-20)
 moved the eleven order-contract and persistence modules into
-`service/orders/contracts/`, bringing the flat count to 73. Re-run the scan
-before citing current coupling counts.
+`service/orders/contracts/`, bringing the flat count to 73. Phase 3b
+(2026-12-20) moved the four capital/admission modules (`capital_budget`,
+`capital_budget_logic`, `trading_controls`, `delisting_protection`) into
+`service/orders/admission/`, bringing the flat count to 69. Re-run the
+scan before citing current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
 

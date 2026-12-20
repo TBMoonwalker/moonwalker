@@ -317,13 +317,24 @@ pinned floors and are not merge candidates; every merge must restructure the
 cycle cases listed under the Phase 6 constraints and follow the
 coverage-preservation policy.
 
-`admission/` — capital + risk gates (Phase 3 moves four files, Phase 6 evaluates consolidation):
+`admission/` — capital + risk gates (Phase 3b landed 2026-12-20 on
+`codex/phase-3b-admission`; the target column is the live path and the
+source column records the pre-move flat name; 4 files, no pinned floors;
+Phase 6 evaluates consolidation):
 
 | Source (LOC) | Target |
 |---|---|
-| `capital_budget.py` (455) + `capital_budget_logic.py` (399) | `orders/admission/capital.py` (consolidated) |
-| `trading_controls.py` (380) | `orders/admission/controls.py` |
-| `delisting_protection.py` (986) | `orders/admission/delisting.py` |
+| `capital_budget.py` (455) | `orders/admission/capital_budget.py` |
+| `capital_budget_logic.py` (399) | `orders/admission/capital_budget_logic.py` |
+| `trading_controls.py` (383) | `orders/admission/trading_controls.py` |
+| `delisting_protection.py` (986) | `orders/admission/delisting_protection.py` |
+
+Phase 6 consolidation candidates (not landed): `capital_budget` +
+`capital_budget_logic` → `admission/capital.py`; `trading_controls` →
+`admission/controls.py`; `delisting_protection` →
+`admission/delisting.py`. A capital consolidation must keep budget
+calculations separate from budget state (the Phase 3b invariant) and
+follow the coverage-preservation policy.
 
 Root (Phase 3): `manual_orders.py` (276); `trading_maintenance.py` (69) →
 `orders/maintenance.py` (coordinates destructive maintenance with order
@@ -433,9 +444,9 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 | 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | injected notifier (dependency inversion) |
 | 3 | `orders/contracts/order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `trading` |
 | 4 | `orders/contracts/lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `trading` |
-| 5 | `capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `trading`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `orders.contracts.order_requests`), so extract the underlying bounded-decimal validator into `trading` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
-| 6 | `trading_controls.py:118` → lazy `dca.order_lifecycle` (cycle smell) | injected seam; lazy import removed |
-| 7 | `trades.py:12-26` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:598-620` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:708` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities |
+| 5 | `orders/admission/capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `trading`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `orders.contracts.order_requests`), so extract the underlying bounded-decimal validator into `trading` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
+| 6 | `orders/admission/trading_controls.py:118` → lazy `dca.order_lifecycle` (cycle smell) | injected seam; lazy import removed |
+| 7 | `trades.py:12-26` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `orders.admission.trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:598-620` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:708` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities |
 | 8 | `model/opentrades.py:3` → `service.lifecycle_types` (model → service) | **fixed by Phase 2** (trading package extraction): the import now goes through the `service.trading` public API (`model → trading`, sanctioned) |
 
 ## Phase 1a matrix results
@@ -467,9 +478,9 @@ fails. All ten are checked now, including files outside Wave 1.
 
 | Pair | Edges | Source → target |
 |---|---:|---|
-| `orders → dca` | 3 | `orders.placement.recovery_entry` → `dca.order_lifecycle` (#1); `orders.contracts.order_persistence` → `dca.recovery_sizing` (#3); `trading_controls` → `dca.order_lifecycle` (#6, lazy) |
-| `orders → accumulation` | 3 | `capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `orders.contracts.lifecycle_snapshot` → `accumulation.contracts` (#4) |
-| `ledger → orders` | 4 | `trades` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `trading_controls` (#7 — transaction ownership, OV-1) |
+| `orders → dca` | 3 | `orders.placement.recovery_entry` → `dca.order_lifecycle` (#1); `orders.contracts.order_persistence` → `dca.recovery_sizing` (#3); `orders.admission.trading_controls` → `dca.order_lifecycle` (#6, lazy) |
+| `orders → accumulation` | 3 | `orders.admission.capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `orders.contracts.lifecycle_snapshot` → `accumulation.contracts` (#4) |
+| `ledger → orders` | 4 | `trades` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `orders.admission.trading_controls` (#7 — transaction ownership, OV-1) |
 
 The guard classifies the four `trading` modules under `trading`, so the
 import from `model/opentrades.py` (#8) resolves to `model → trading` and
@@ -498,7 +509,8 @@ describes dependencies between contexts and need not be a Python import cycle.
 
 ### Other migration work
 
-- **Signals and orders.** `signal_runtime` reads `trading_controls` and
+- **Signals and orders.** `signal_runtime` reads
+  `orders.admission.trading_controls` and
   `csv_signal_import` reads `orders.contracts.lifecycle_routing`. In reverse, `manual_orders`
   reads the filter policy. `trading_contracts` belongs to `trading`.
 - **Orders public surface (Wave 1 review follow-up).** Cross-context callers
@@ -570,8 +582,9 @@ contain multiple slices; the TODO entries schedule them.
   `contracts/` (11 files), `admission/` (4 files), root (`manual_orders.py`, `maintenance.py`,
   `monitoring.py`); 4 more floors migrate (★100/★100/★100/★90). Mechanical.
   Slice 3a (contracts — 11 files, the 4 ★ floors migrated with their path
-  keys) implemented 2026-12-20 on `codex/phase-3-orders`; 3b (admission)
-  and 3c (root) remain as separate slices.
+  keys) implemented 2026-12-20 on `codex/phase-3-orders`; slice 3b
+  (admission — 4 files, no pinned floors) implemented 2026-12-20 on
+  `codex/phase-3b-admission`; 3c (root) remains as a separate slice.
 - **Phase 4 — decoupling.** Invert the 6 `orders →` mode edges (#1–#6) and
   resolve ledger → orders (#7); land the zero-exception guard. Behavior-
   preserving wiring changes; production-composition bar (recovery path).

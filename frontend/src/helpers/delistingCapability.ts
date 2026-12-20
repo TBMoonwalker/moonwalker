@@ -1,7 +1,7 @@
 /**
  * Delisting-schedule capability per exchange.
  *
- * Mirrors the backend routing in ``service/delisting_protection.py``
+ * Mirrors the backend routing in ``service/orders/admission/delisting_protection.py``
  * (``_provider_for``):
  *
  * - **Binance** uses its own authenticated delisting schedule and is

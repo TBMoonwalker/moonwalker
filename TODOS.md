@@ -26,13 +26,12 @@ inversion and transaction ownership for Phase 4 and consolidation for Phase 6.
 
 #### Phase 3a — order contracts and persistence
 
-**Status:** Implemented 2026-12-20 on `codex/phase-3-orders`: the 11 modules
-now live in `service/orders/contracts/` (one-to-one), the four ★ floors
-migrated with their `scripts/check_coverage_thresholds.py` path keys, and
-the guard inventory (`MEMBERS`/`EXCEPTIONS`) plus the module mapping are
-updated. **Priority:** P2.
+**Status:** Complete. [PR #232](https://github.com/TBMoonwalker/moonwalker/pull/232)
+merged into `main` at `d8e80742`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/50638289377)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50638289212) passed.
 
-**Scope:** Move 11 modules into `service/orders/contracts/`.
+**Scope:** Moved 11 modules into `service/orders/contracts/` and updated the
+four coverage thresholds' paths, guard inventory and module mapping.
 
 - `lifecycle_mutation.py`, `lifecycle_snapshot.py`, `lifecycle_routing.py`
 - `order_mutation_result.py`, `order_routing.py`, `order_payloads.py`,
@@ -52,9 +51,14 @@ and `test_order_persistence.py`. Confirm all four floors resolve to the moved fi
 
 #### Phase 3b — capital allocation, admission and risk controls
 
-**Status:** Depends on 3a merging and passing CI. **Priority:** P2.
+**Status:** Implemented 2026-12-20 on `codex/phase-3b-admission`: the four
+modules now live in `service/orders/admission/` (one-to-one, file names
+kept; budget calculation stays separate from budget state). None carries a
+pinned coverage floor, so no floor keys migrate; the guard inventory
+(`MEMBERS`/`EXCEPTIONS`) and the module mapping are updated with the move.
+**Priority:** P2.
 
-**Scope:** Move `capital_budget.py`, `capital_budget_logic.py`,
+**Scope:** Moved `capital_budget.py`, `capital_budget_logic.py`,
 `trading_controls.py` and `delisting_protection.py` into `service/orders/admission/`.
 
 **Invariant:** Keep capital reservations, preview and execution decisions,
