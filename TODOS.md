@@ -103,6 +103,43 @@ in `test_watcher_ohlcv_merge.py`, `test_data_ohlcv_serialization.py` and
 
 **Priority:** P2
 
+### Enforce the contracts → admission layering in the dependency guards
+
+**Status:** Recorded 2026-12-20 from the Phase 3b pre-landing review
+(base `d8e80742`, head `4432094a`; codex outside-voice P2, reproduced
+in-host). `_contexts()` in
+`backend/tests/test_context_dependency_guards.py` collapses
+`orders.admission` into `orders`, so `_check_boundaries()` has no rule
+rejecting `orders.contracts.* → orders.admission.*`: injecting
+`service.orders.contracts.order_requests →
+service.orders.admission.trading_controls` and
+`service.orders.admission.capital_budget_logic →
+service.orders.admission.capital_budget` both pass the guard.
+Pre-existing — the same gap existed for the flat pre-move modules, and
+the Phase 3b move changes no enforcement. No such edge exists today
+(the contracts → admission import list is empty), so the layering
+currently holds by convention.
+
+**What:** Add an explicit directional rule rejecting
+`orders.contracts.* → orders.admission.*` imports (admission →
+contracts stays allowed: `trading_controls` imports
+`lifecycle_mutation`, `lifecycle_routing` and `order_requests`), plus
+negative regression tests injecting both synthetic edges above. The
+rule is a guard behavior change, so it must not ride inside a
+mechanical move slice — it belongs with the Phase 4 zero-exception
+guard work or the Phase 5 per-context arrow guards.
+
+**Invariant:** Admission depends on contracts, never the reverse, and
+`capital_budget_logic` (pure calculations) never imports
+`capital_budget` (reservation state) — the Phase 3b budget-state
+separation.
+
+**Verify:** `test_context_dependency_guards.py` green with the new rule
+and both negative tests; the current graph passes unchanged (no real
+contracts → admission edges exist).
+
+**Priority:** P3
+
 ### Upgrade to Litestar 3.x and pandas 4.x after release
 
 **Status:** Recorded 2026-11-07 as the follow-up of the completed "Prepare
