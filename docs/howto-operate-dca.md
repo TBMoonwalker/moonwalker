@@ -37,7 +37,7 @@ see below).
 
 ## Record buy (ledger only)
 
-The row's More menu → **Record buy** ("ledger only, no order") opens the
+The row's More menu → **Record buy (ledger only)** opens the
 record dialog, whose confirm button reads **Record buy**. The name keeps the
 ledger-only action distinct from the real-order **Manual buy** below.
 
@@ -56,7 +56,7 @@ it.
 
 ## Manual buy (real order: market or limit)
 
-The row's More menu → **Manual buy** ("places a real order") opens the manual
+The row's More menu → **Manual buy (real order)** opens the manual
 buy confirm dialog. It starts with a blank spend field under a persistent
 label, shows the spendable funds figure, a three-state environment badge, and
 the Market|Limit toggle. The confirm button is amount-bearing — "Place
