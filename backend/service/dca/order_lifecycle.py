@@ -4,7 +4,7 @@ Owns the DCA execution entry points (receive_* / arm / cancel / reconcile /
 stop / manual) and the durable placement-intent transitions behind them.
 Trade finalization lives in service/dca/finalization.py; lifecycle routing
 (ownership guard, snapshot validation, operator mutation results) lives in
-service/order_routing.py.
+service/orders/contracts/order_routing.py.
 """
 
 import json
