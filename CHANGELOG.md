@@ -52,6 +52,14 @@ All notable changes to Moonwalker are documented in this file.
   of the approved backend target architecture. Every import site was updated,
   behavior is unchanged, and the pinned coverage floors, dependency guards,
   and architecture docs moved with the files to the new paths.
+- **Capital, admission, and risk gates now live in
+  `service.orders.admission`.** The global capital budget, the pure budget
+  calculations behind it, the shared trading-pause controls, and the delisting
+  protection gate moved one-to-one with their file names kept into the orders
+  package's admission subpackage — Phase 3b of the approved backend target
+  architecture. Every import site was updated, behavior is unchanged, budget
+  calculations stay separate from budget state, and the dependency guards and
+  architecture docs moved with the files to the new paths.
 
 ### Fixed
 

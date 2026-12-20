@@ -18,7 +18,6 @@ from typing import Any
 import helper
 import model
 from service.ai_trust import evaluate_entry_enforcement
-from service.capital_budget import CapitalBudgetService
 from service.dca.exchange import DcaExchange
 from service.dca.finalization import (
     DcaFinalizationContext,
@@ -37,7 +36,6 @@ from service.dca.finalization import (
     persist_reconciled_limit_fallback,
 )
 from service.dca.limit_sell import build_partial_status_from_fallback
-from service.delisting_protection import DelistingProtectionService
 from service.manual_orders import (
     MANUAL_ORDER_TYPE_LIMIT,
     MANUAL_ORDER_TYPE_MARKET,
@@ -48,6 +46,9 @@ from service.manual_orders import (
     retry_request_matches_intent,
 )
 from service.monitoring import MonitoringService
+from service.orders.admission.capital_budget import CapitalBudgetService
+from service.orders.admission.delisting_protection import DelistingProtectionService
+from service.orders.admission.trading_controls import evaluate_buy_like_gate
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.orders.contracts.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
@@ -102,7 +103,6 @@ from service.trading import (
     calculate_order_size,
     calculate_so_percentage,
 )
-from service.trading_controls import evaluate_buy_like_gate
 from tortoise.exceptions import (
     BaseORMException,
     ConfigurationError,

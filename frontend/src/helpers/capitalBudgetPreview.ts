@@ -12,7 +12,7 @@ export interface CapitalBudgetPreviewInput {
  * capital-settings preview stays in lockstep with the admission gate.
  *
  * Buffer handling follows `normalize_buffer_pct` in
- * `backend/service/capital_budget_logic.py`: a negative or zero buffer clamps to
+ * `backend/service/orders/admission/capital_budget_logic.py`: a negative or zero buffer clamps to
  * no buffer, a value in (0, 1] is a ratio, and a value above 1 is a whole
  * percentage. The numeric contract (shared vectors) is pinned by
  * `backend/tests/test_capital_budget_preview_parity.py`.

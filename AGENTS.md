@@ -291,15 +291,16 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~73 top-level modules: `config*.py`, `watcher*.py`, `signal*.py`,
-  `strategy_*.py`, `ai_*.py`, risk/admission controls,
-  analytics/replay/backtest, and the schema migration ledger), plus the
-  packaged `trading/` leaf (Phase 2: shared lifecycle states, order intents,
-  calculations, and trade-mode configuration errors, with a lazy public
-  surface), the packaged mode engines `dca/` and `accumulation/`, and the
-  packaged `orders/` context (Wave 1: `orders/placement/` durability +
-  `orders/exchange/` transport; Phase 3a: `orders/contracts/` order
-  contracts and persistence, with a lazy public surface).
+  (~69 top-level modules: `config*.py`, `watcher*.py`, `signal*.py`,
+  `strategy_*.py`, `ai_*.py`, analytics/replay/backtest, and the schema
+  migration ledger), plus the packaged `trading/` leaf (Phase 2: shared
+  lifecycle states, order intents, calculations, and trade-mode
+  configuration errors, with a lazy public surface), the packaged mode
+  engines `dca/` and `accumulation/`, and the packaged `orders/` context
+  (Wave 1: `orders/placement/` durability + `orders/exchange/` transport;
+  Phase 3a: `orders/contracts/` order contracts and persistence;
+  Phase 3b: `orders/admission/` capital and risk gates, with a lazy
+  public surface).
   The target packaging is in the design doc above.
 - `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
   WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.

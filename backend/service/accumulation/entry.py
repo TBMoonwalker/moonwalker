@@ -25,9 +25,9 @@ from service.accumulation.lifecycle import (
     AccumulationValidationRequest,
 )
 from service.accumulation.staged_entry import StagedEntryCommand, stage_entry_command
+from service.orders.admission.trading_controls import is_global_trading_paused
 from service.orders.contracts.order_requests import normalize_order_symbol
 from service.strategy_runtime import load_accumulation_strategy_version
-from service.trading_controls import is_global_trading_paused
 
 
 @dataclass(frozen=True)

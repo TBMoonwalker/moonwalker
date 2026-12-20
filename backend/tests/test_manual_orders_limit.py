@@ -60,11 +60,14 @@ import pytest_asyncio
 import service.config as config_module
 from controller import orders as orders_controller
 from service.autopilot import ResolvedTradingPolicy
-from service.capital_budget import CapitalBudgetService, load_pending_capital
 from service.config import Config, parse_denylist_tokens
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.delisting_protection import DelistingProtectionService
+from service.orders.admission.capital_budget import (
+    CapitalBudgetService,
+    load_pending_capital,
+)
+from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.placement.intents import PlacementIntentState
 from tortoise import Tortoise
 

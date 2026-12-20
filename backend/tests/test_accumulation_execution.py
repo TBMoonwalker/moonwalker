@@ -35,7 +35,10 @@ from service.accumulation.strategy import (
     build_accumulation_strategy_document,
     calculate_accumulation_market,
 )
-from service.capital_budget import CapitalBudgetService, load_pending_capital
+from service.orders.admission.capital_budget import (
+    CapitalBudgetService,
+    load_pending_capital,
+)
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.orders.contracts.lifecycle_routing import (
     LifecycleRoute,
@@ -3483,7 +3486,10 @@ async def test_accumulation_obeys_shared_delisting_protection(
 ):
     import time
 
-    from service.delisting_protection import DelistingEvent, DelistingProtectionService
+    from service.orders.admission.delisting_protection import (
+        DelistingEvent,
+        DelistingProtectionService,
+    )
 
     adapter, client, _, config, *_ = env
     operation_id = await prepared(env)
@@ -3522,7 +3528,7 @@ async def test_accumulation_rechecks_delisting_snapshot_at_durable_claim(
 ):
     import time
 
-    from service.delisting_protection import DelistingProtectionService
+    from service.orders.admission.delisting_protection import DelistingProtectionService
 
     adapter, client, _, config, *_ = env
     operation_id = await prepared(env)

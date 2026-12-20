@@ -53,8 +53,8 @@ from service.accumulation.state import (
     _load_context,
     load_accumulation_context,
 )
-from service.capital_budget import CapitalBudgetService
 from service.database import run_sqlite_write_with_retry
+from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.orders.contracts.order_requests import normalize_order_symbol
 from tortoise.backends.base.client import BaseDBAsyncClient

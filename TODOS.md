@@ -26,13 +26,12 @@ inversion and transaction ownership for Phase 4 and consolidation for Phase 6.
 
 #### Phase 3a — order contracts and persistence
 
-**Status:** Implemented 2026-12-20 on `codex/phase-3-orders`: the 11 modules
-now live in `service/orders/contracts/` (one-to-one), the four ★ floors
-migrated with their `scripts/check_coverage_thresholds.py` path keys, and
-the guard inventory (`MEMBERS`/`EXCEPTIONS`) plus the module mapping are
-updated. **Priority:** P2.
+**Status:** Complete. [PR #232](https://github.com/TBMoonwalker/moonwalker/pull/232)
+merged into `main` at `d8e80742`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/50638289377)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50638289212) passed.
 
-**Scope:** Move 11 modules into `service/orders/contracts/`.
+**Scope:** Moved 11 modules into `service/orders/contracts/` and updated the
+four coverage thresholds' paths, guard inventory and module mapping.
 
 - `lifecycle_mutation.py`, `lifecycle_snapshot.py`, `lifecycle_routing.py`
 - `order_mutation_result.py`, `order_routing.py`, `order_payloads.py`,
@@ -52,9 +51,14 @@ and `test_order_persistence.py`. Confirm all four floors resolve to the moved fi
 
 #### Phase 3b — capital allocation, admission and risk controls
 
-**Status:** Depends on 3a merging and passing CI. **Priority:** P2.
+**Status:** Implemented 2026-12-20 on `codex/phase-3b-admission`: the four
+modules now live in `service/orders/admission/` (one-to-one, file names
+kept; budget calculation stays separate from budget state). None carries a
+pinned coverage floor, so no floor keys migrate; the guard inventory
+(`MEMBERS`/`EXCEPTIONS`) and the module mapping are updated with the move.
+**Priority:** P2.
 
-**Scope:** Move `capital_budget.py`, `capital_budget_logic.py`,
+**Scope:** Moved `capital_budget.py`, `capital_budget_logic.py`,
 `trading_controls.py` and `delisting_protection.py` into `service/orders/admission/`.
 
 **Invariant:** Keep capital reservations, preview and execution decisions,
@@ -98,6 +102,43 @@ in `test_watcher_ohlcv_merge.py`, `test_data_ohlcv_serialization.py` and
 `test_trade_replay_archive.py`. Run `test_context_dependency_guards.py`.
 
 **Priority:** P2
+
+### Enforce the contracts → admission layering in the dependency guards
+
+**Status:** Recorded 2026-12-20 from the Phase 3b pre-landing review
+(base `d8e80742`, head `4432094a`; codex outside-voice P2, reproduced
+in-host). `_contexts()` in
+`backend/tests/test_context_dependency_guards.py` collapses
+`orders.admission` into `orders`, so `_check_boundaries()` has no rule
+rejecting `orders.contracts.* → orders.admission.*`: injecting
+`service.orders.contracts.order_requests →
+service.orders.admission.trading_controls` and
+`service.orders.admission.capital_budget_logic →
+service.orders.admission.capital_budget` both pass the guard.
+Pre-existing — the same gap existed for the flat pre-move modules, and
+the Phase 3b move changes no enforcement. No such edge exists today
+(the contracts → admission import list is empty), so the layering
+currently holds by convention.
+
+**What:** Add an explicit directional rule rejecting
+`orders.contracts.* → orders.admission.*` imports (admission →
+contracts stays allowed: `trading_controls` imports
+`lifecycle_mutation`, `lifecycle_routing` and `order_requests`), plus
+negative regression tests injecting both synthetic edges above. The
+rule is a guard behavior change, so it must not ride inside a
+mechanical move slice — it belongs with the Phase 4 zero-exception
+guard work or the Phase 5 per-context arrow guards.
+
+**Invariant:** Admission depends on contracts, never the reverse, and
+`capital_budget_logic` (pure calculations) never imports
+`capital_budget` (reservation state) — the Phase 3b budget-state
+separation.
+
+**Verify:** `test_context_dependency_guards.py` green with the new rule
+and both negative tests; the current graph passes unchanged (no real
+contracts → admission edges exist).
+
+**Priority:** P3
 
 ### Upgrade to Litestar 3.x and pandas 4.x after release
 

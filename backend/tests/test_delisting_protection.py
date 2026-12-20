@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.delisting_protection import (
+from service.orders.admission.delisting_protection import (
     DelistingDecision,
     DelistingProtectionService,
 )

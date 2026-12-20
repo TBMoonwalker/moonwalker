@@ -59,9 +59,12 @@ import pytest
 import pytest_asyncio
 import service.config as config_module
 from controller import orders as orders_controller
-from service.capital_budget import CapitalBudgetService, load_pending_capital
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.orders.admission.capital_budget import (
+    CapitalBudgetService,
+    load_pending_capital,
+)
 from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentState,

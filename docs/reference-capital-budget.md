@@ -10,8 +10,8 @@ will see in logs and API responses.
 The operator-facing settings and worked examples live in
 [configuration](configuration.md#global-capital-budget); accumulation's use of
 the shared budget is in the [accumulation reference](accumulation.md).
-Implementation: [capital_budget.py](../backend/service/capital_budget.py),
-[capital_budget_logic.py](../backend/service/capital_budget_logic.py).
+Implementation: [capital_budget.py](../backend/service/orders/admission/capital_budget.py),
+[capital_budget_logic.py](../backend/service/orders/admission/capital_budget_logic.py).
 
 ## What counts as committed capital
 
