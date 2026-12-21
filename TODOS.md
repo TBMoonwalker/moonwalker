@@ -4,7 +4,8 @@
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
-**Status:** Ready to start. Decide transaction ownership first (#7). **Priority:** P2.
+**Status:** In progress. Transaction ownership decided and slice #7
+implemented 2026-12-20; slices #1–#6 remain. **Priority:** P2.
 
 Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
 [admission (#233)](https://github.com/TBMoonwalker/moonwalker/pull/233) and
