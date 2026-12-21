@@ -477,3 +477,86 @@ async def test_tp_metadata_writes_refresh_cached_reads_only_on_success(
     finally:
         await trades.invalidate_trade_caches()
         await Tortoise.close_connections()
+
+
+# Value: protects=the DCA recovery handler's TP callbacks forward every
+# caller-supplied keyword (recovery_target, recovery fields, keyword
+# exchange_status) to the orders persistence functions and pass the ledger
+# collaborator for post-commit cache invalidation;
+# fails_when=a build_recovery_handler lambda drops trades= or misroutes a
+# keyword, silently losing cache invalidation or recovery binding on the
+# startup-recovery path; why_new=handler tests construct their own handler
+# with recording fakes and prearm tests patch the lifecycle functions, so
+# the lifecycle-owned wiring itself is never exercised;
+# seam=none (recorder boundary; durable writes are covered by
+# test_order_persistence); no_claim=database atomicity of the writes.
+@pytest.mark.asyncio
+async def test_recovery_handler_callbacks_forward_kwargs_and_trades(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recovery TP callbacks must reach orders persistence intact."""
+    arming_calls: list[tuple[str, dict[str, Any]]] = []
+    cancellation_calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def record_arming(symbol: str, **kwargs: Any) -> bool:
+        arming_calls.append((symbol, kwargs))
+        return True
+
+    async def record_cancellation(symbol: str, **kwargs: Any) -> bool:
+        cancellation_calls.append((symbol, kwargs))
+        return True
+
+    monkeypatch.setattr(
+        "service.dca.order_lifecycle.persist_tp_limit_arming", record_arming
+    )
+    monkeypatch.setattr(
+        "service.dca.order_lifecycle.persist_tp_limit_cancellation",
+        record_cancellation,
+    )
+
+    lifecycle = DcaOrderLifecycle()
+    fake_trades = _FakeTrades()
+    lifecycle.trades = fake_trades  # type: ignore[assignment]
+    handler = lifecycle.build_recovery_handler()
+
+    recovery_target = object()
+    assert (
+        await handler.persist_tp_arming(
+            "XPL/USDC",
+            order_id="tp-limit-1",
+            price=110.0,
+            amount=1.0,
+            placement_operation_id="recover-arm",
+            recovery_target=recovery_target,
+        )
+        is True
+    )
+    assert len(arming_calls) == 1
+    assert arming_calls[0][0] == "XPL/USDC"
+    assert arming_calls[0][1]["order_id"] == "tp-limit-1"
+    assert arming_calls[0][1]["price"] == 110.0
+    assert arming_calls[0][1]["amount"] == 1.0
+    assert arming_calls[0][1]["placement_operation_id"] == "recover-arm"
+    assert arming_calls[0][1]["recovery_target"] is recovery_target
+    assert arming_calls[0][1]["trades"] is fake_trades
+
+    evidence = {"id": "tp-limit-1", "status": "canceled", "filled": 0.0}
+    assert (
+        await handler.persist_tp_cancellation(
+            "XPL/USDC",
+            placement_operation_id="recover-cancel",
+            exchange_status=evidence,
+            recovery=True,
+            recovery_deal_id="deal-1",
+            recovery_tp_order_id="tp-limit-1",
+        )
+        is True
+    )
+    assert len(cancellation_calls) == 1
+    assert cancellation_calls[0][0] == "XPL/USDC"
+    assert cancellation_calls[0][1]["exchange_status"] == evidence
+    assert cancellation_calls[0][1]["placement_operation_id"] == "recover-cancel"
+    assert cancellation_calls[0][1]["recovery"] is True
+    assert cancellation_calls[0][1]["recovery_deal_id"] == "deal-1"
+    assert cancellation_calls[0][1]["recovery_tp_order_id"] == "tp-limit-1"
+    assert cancellation_calls[0][1]["trades"] is fake_trades
