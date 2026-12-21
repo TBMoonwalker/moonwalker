@@ -516,7 +516,7 @@ async def test_recovery_handler_callbacks_forward_kwargs_and_trades(
 
     lifecycle = DcaOrderLifecycle()
     fake_trades = _FakeTrades()
-    lifecycle.trades = fake_trades  # type: ignore[assignment]
+    lifecycle.trades = fake_trades  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
     handler = lifecycle.build_recovery_handler()
 
     recovery_target = object()
