@@ -49,10 +49,14 @@ CURATED_SURFACE = [
     "calculate_order_size",
     "calculate_so_percentage",
     "count_decimal_places",
+    "format_trade_datetime",
     "has_fee_inclusive_cost",
     "normalize_close_reason",
+    "normalize_trade_datetime",
     "parse_date_to_ms",
     "parse_lifecycle_mode",
+    "resolve_mission_pause_fields",
+    "trade_datetime_from_ms",
 ]
 
 EXPECTED_OWNERS = {
@@ -68,10 +72,14 @@ EXPECTED_OWNERS = {
     "calculate_order_size": "service.trading.trade_math",
     "calculate_so_percentage": "service.trading.trade_math",
     "count_decimal_places": "service.trading.trade_math",
+    "format_trade_datetime": "service.trading.trade_math",
     "has_fee_inclusive_cost": "service.trading.trade_math",
     "normalize_close_reason": "service.trading.lifecycle_types",
+    "normalize_trade_datetime": "service.trading.trade_math",
     "parse_date_to_ms": "service.trading.trade_math",
     "parse_lifecycle_mode": "service.trading.lifecycle_types",
+    "resolve_mission_pause_fields": "service.trading.lifecycle_types",
+    "trade_datetime_from_ms": "service.trading.trade_math",
 }
 
 
@@ -139,7 +147,7 @@ def _resolution_probe(owners: dict[str, str]) -> str:
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     """Every curated name resolves to its owner module on first access.
 
-    Value: protects=all sixteen lazy exports against a missing, wrong, or
+    Value: protects=all twenty lazy exports against a missing, wrong, or
     aliased _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a
     name, resolves it to the wrong module, or resolves it to a different
     object than the owner module exports under that name; why_new=the Phase

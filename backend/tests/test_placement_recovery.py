@@ -57,14 +57,6 @@ class _FakeTrades:
         self.set_calls: list[dict[str, Any]] = []
         self.clear_calls: list[dict[str, Any]] = []
 
-    async def set_tp_limit_order(
-        self,
-        symbol: str,
-        **kwargs: Any,
-    ) -> bool:
-        self.set_calls.append({"symbol": symbol, **kwargs})
-        return True
-
     async def get_trades_for_orders(self, _symbol: str) -> dict[str, Any] | None:
         return self.trade_data
 
@@ -76,14 +68,6 @@ class _FakeTrades:
         _symbol: str,
     ) -> list[dict[str, Any]]:
         return self.open_rows
-
-    async def clear_tp_limit_order(
-        self,
-        symbol: str,
-        **kwargs: Any,
-    ) -> bool:
-        self.clear_calls.append({"symbol": symbol, **kwargs})
-        return True
 
 
 class _FakeIntents:
@@ -148,6 +132,14 @@ def _handler() -> tuple[
     ) -> bool:
         return True
 
+    async def persist_arming(symbol: str, **kwargs: Any) -> bool:
+        trades.set_calls.append({"symbol": symbol, **kwargs})
+        return True
+
+    async def persist_cancellation(symbol: str, **kwargs: Any) -> bool:
+        trades.clear_calls.append({"symbol": symbol, **kwargs})
+        return True
+
     handler = PlacementRecoveryHandler(
         exchange=exchange,
         trades=trades,
@@ -159,6 +151,8 @@ def _handler() -> tuple[
         finalize_sell=finalize_sell,
         build_limit_sell_payload=lambda trade, evidence: {**trade, **evidence},
         persist_limit_fallback=persist_fallback,
+        persist_tp_arming=persist_arming,
+        persist_tp_cancellation=persist_cancellation,
     )
     return handler, exchange, trades, intents, buys, sells, partials
 

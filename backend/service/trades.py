@@ -9,21 +9,14 @@ from uuid import UUID
 import helper
 import model
 from service.database import run_sqlite_write_with_retry
-from service.orders.admission.trading_controls import resolve_mission_pause_fields
-from service.orders.contracts.order_payloads import (
+from service.trading import (
+    TradeExposureState,
     format_trade_datetime,
+    has_fee_inclusive_cost,
+    parse_date_to_ms,
+    resolve_mission_pause_fields,
     trade_datetime_from_ms,
 )
-from service.orders.contracts.order_persistence import (
-    persist_tp_limit_cancellation,
-)
-from service.orders.placement.intents import (
-    QuarantineResolution,
-    RecoveryTarget,
-    mark_placement_persisted_in_transaction,
-    validate_repair_target_in_transaction,
-)
-from service.trading import TradeExposureState, has_fee_inclusive_cost, parse_date_to_ms
 from tortoise.exceptions import BaseORMException
 from tortoise.expressions import F
 from tortoise.functions import Sum
@@ -581,63 +574,6 @@ class Trades:
             )
             await self._clear_order_cache()
 
-    async def set_tp_limit_order(
-        self,
-        symbol: str,
-        *,
-        order_id: str,
-        price: float,
-        amount: float,
-        placement_operation_id: str | None = None,
-        resolution: QuarantineResolution | None = None,
-        recovery_target: RecoveryTarget | None = None,
-    ) -> bool:
-        """Persist the currently armed proactive TP limit order for a symbol."""
-
-        async def _set_tp_limit_order() -> int:
-            async with in_transaction() as conn:
-                await validate_repair_target_in_transaction(
-                    resolution, conn, symbol=symbol, recovery_target=recovery_target
-                )
-                updated_count = (
-                    await model.OpenTrades.filter(symbol=symbol)
-                    .using_db(conn)
-                    .update(
-                        tp_limit_order_id=order_id,
-                        tp_limit_order_price=float(price),
-                        tp_limit_order_amount=float(amount),
-                        tp_limit_order_armed_at=datetime.now(timezone.utc).isoformat(),
-                    )
-                )
-                if updated_count <= 0:
-                    return updated_count
-                await mark_placement_persisted_in_transaction(
-                    placement_operation_id,
-                    conn,
-                    **({"resolution": resolution} if resolution else {}),
-                )
-                return updated_count
-
-        try:
-            updated_count = await run_sqlite_write_with_retry(
-                _set_tp_limit_order,
-                f"setting proactive TP limit order for {symbol}",
-            )
-        except BaseORMException as exc:
-            self._log_db_error(
-                f"Error setting proactive TP limit order for {symbol}.",
-                exc,
-            )
-            return False
-        if updated_count <= 0:
-            logging.error(
-                "Could not persist proactive TP limit order for %s: open trade missing.",
-                symbol,
-            )
-            return False
-        await self._clear_order_cache()
-        return True
-
     async def set_manual_limit_order(
         self,
         symbol: str,
@@ -690,45 +626,6 @@ class Trades:
             return False
         await self._clear_order_cache()
         return True
-
-    async def clear_tp_limit_order(
-        self,
-        symbol: str,
-        *,
-        placement_operation_id: str | None = None,
-        exchange_status: dict[str, Any] | None = None,
-        resolution: QuarantineResolution | None = None,
-        recovery: bool = False,
-        recovery_deal_id: str | None = None,
-        recovery_tp_order_id: str | None = None,
-    ) -> bool:
-        """Clear persisted proactive TP limit order metadata for a symbol."""
-
-        try:
-            updated = await persist_tp_limit_cancellation(
-                symbol,
-                exchange_status,
-                placement_operation_id=placement_operation_id,
-                **({"resolution": resolution} if resolution else {}),
-                **(
-                    {
-                        "recovery": True,
-                        "recovery_deal_id": recovery_deal_id,
-                        "recovery_tp_order_id": recovery_tp_order_id,
-                    }
-                    if recovery
-                    else {}
-                ),
-            )
-        except BaseORMException as exc:
-            self._log_db_error(
-                f"Error clearing proactive TP limit order for {symbol}.",
-                exc,
-            )
-            return False
-        if updated:
-            await self._clear_order_cache()
-        return bool(updated)
 
     async def get_partial_sell_execution(
         self,

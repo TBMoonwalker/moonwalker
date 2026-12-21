@@ -58,27 +58,6 @@ class _FakeExchange:
 
 
 class _FakeTrades:
-    def __init__(self) -> None:
-        self.persisted_order: dict[str, Any] | None = None
-        self.cleared_symbols: list[str] = []
-        self.clear_calls: list[dict[str, Any]] = []
-
-    async def set_tp_limit_order(
-        self,
-        symbol: str,
-        *,
-        order_id: str,
-        price: float,
-        amount: float,
-    ) -> bool:
-        self.persisted_order = {
-            "symbol": symbol,
-            "order_id": order_id,
-            "price": price,
-            "amount": amount,
-        }
-        return True
-
     async def get_open_trades_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
         return [{"symbol": symbol, "tp_limit_order_id": "tp-limit-1"}]
 
@@ -93,23 +72,60 @@ class _FakeTrades:
             "current_price": 109.0,
         }
 
-    async def clear_tp_limit_order(self, symbol: str, **kwargs: Any) -> bool:
-        self.cleared_symbols.append(symbol)
-        self.clear_calls.append({"symbol": symbol, **kwargs})
-        return True
-
     async def invalidate_trade_caches(self) -> None:
         return None
 
 
+def _record_tp_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Capture the orders-owned TP-limit writes the lifecycle issues.
+
+    The lifecycle calls the orders persistence functions directly (Phase 4
+    #7 ownership); the ledger collaborator is passed only for post-commit
+    cache invalidation, so the recorders drop it before assertions.
+    """
+    arming_calls: list[dict[str, Any]] = []
+    cancellation_calls: list[dict[str, Any]] = []
+
+    async def record_arming(symbol: str, **kwargs: Any) -> bool:
+        arming_calls.append({"symbol": symbol, **kwargs})
+        return True
+
+    async def record_cancellation(
+        symbol: str, exchange_status: Any = None, **kwargs: Any
+    ) -> bool:
+        cancellation_calls.append(
+            {"symbol": symbol, "exchange_status": exchange_status, **kwargs}
+        )
+        return True
+
+    monkeypatch.setattr(
+        "service.dca.order_lifecycle.persist_tp_limit_arming", record_arming
+    )
+    monkeypatch.setattr(
+        "service.dca.order_lifecycle.persist_tp_limit_cancellation",
+        record_cancellation,
+    )
+    return arming_calls, cancellation_calls
+
+
+def _without_trades(collaborator: dict[str, Any]) -> dict[str, Any]:
+    """Drop the ledger invalidation collaborator from a recorded call."""
+    return {key: value for key, value in collaborator.items() if key != "trades"}
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("classic_lifecycle_route")
-async def test_arm_tp_limit_order_places_and_persists_order() -> None:
+async def test_arm_tp_limit_order_places_and_persists_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     lifecycle = DcaOrderLifecycle()
     fake_exchange = _FakeExchange()
     fake_trades = _FakeTrades()
     lifecycle.exchange = fake_exchange  # type: ignore[assignment]
     lifecycle.trades = fake_trades  # type: ignore[assignment]
+    arming_calls, _ = _record_tp_writes(monkeypatch)
 
     armed = await lifecycle.arm_tp_limit_order(
         {
@@ -122,7 +138,8 @@ async def test_arm_tp_limit_order_places_and_persists_order() -> None:
 
     assert armed is True
     assert fake_exchange.placed_orders[0]["limit_price"] == 110.0
-    assert fake_trades.persisted_order == {
+    assert len(arming_calls) == 1
+    assert _without_trades(arming_calls[0]) == {
         "symbol": "XPL/USDC",
         "order_id": "tp-limit-1",
         "price": 110.0,
@@ -198,22 +215,27 @@ async def test_arm_tp_limit_order_marks_minimum_notional_remainder_unsellable(
 
 
 @pytest.mark.asyncio
-async def test_cancel_tp_limit_order_clears_persisted_metadata() -> None:
+async def test_cancel_tp_limit_order_clears_persisted_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     lifecycle = DcaOrderLifecycle()
     fake_exchange = _FakeExchange()
     fake_trades = _FakeTrades()
     lifecycle.exchange = fake_exchange  # type: ignore[assignment]
     lifecycle.trades = fake_trades  # type: ignore[assignment]
+    _, cancellation_calls = _record_tp_writes(monkeypatch)
 
     canceled = await lifecycle.cancel_tp_limit_order("XPL/USDC", {})
 
     assert canceled is True
     assert fake_exchange.cancel_calls == [("XPL/USDC", "tp-limit-1")]
-    assert fake_trades.cleared_symbols == ["XPL/USDC"]
+    assert [call["symbol"] for call in cancellation_calls] == ["XPL/USDC"]
 
 
 @pytest.mark.asyncio
-async def test_cancel_tp_limit_order_persists_partial_fill() -> None:
+async def test_cancel_tp_limit_order_persists_partial_fill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     lifecycle = DcaOrderLifecycle()
     fake_exchange = _FakeExchange()
     fake_exchange.cancel_status = {
@@ -229,18 +251,17 @@ async def test_cancel_tp_limit_order_persists_partial_fill() -> None:
     fake_trades = _FakeTrades()
     lifecycle.exchange = fake_exchange  # type: ignore[assignment]
     lifecycle.trades = fake_trades  # type: ignore[assignment]
+    _, cancellation_calls = _record_tp_writes(monkeypatch)
 
     canceled = await lifecycle.cancel_tp_limit_order("XPL/USDC", {})
 
     assert canceled is True
-    assert fake_trades.clear_calls == [
-        {
-            "symbol": "XPL/USDC",
-            "placement_operation_id": None,
-            "exchange_status": fake_exchange.cancel_status,
-        }
-    ]
-    assert fake_trades.cleared_symbols == ["XPL/USDC"]
+    assert len(cancellation_calls) == 1
+    assert _without_trades(cancellation_calls[0]) == {
+        "symbol": "XPL/USDC",
+        "placement_operation_id": None,
+        "exchange_status": fake_exchange.cancel_status,
+    }
 
 
 @pytest.mark.asyncio
@@ -257,6 +278,7 @@ async def test_reconcile_tp_limit_order_handles_unsellable_partial_fill(
         "amount": 25.0,
     }
     fake_trades = _FakeTrades()
+    _, cancellation_calls = _record_tp_writes(monkeypatch)
 
     async def fake_get_trades_for_orders(symbol: str) -> dict[str, Any]:
         return {
@@ -332,7 +354,55 @@ async def test_reconcile_tp_limit_order_handles_unsellable_partial_fill(
             "unsellable_reason": "amount_precision",
         }
     ]
-    assert fake_trades.cleared_symbols == ["TWT/USDC"]
+    assert [call["symbol"] for call in cancellation_calls] == ["TWT/USDC"]
+
+
+# Value: protects=reconcile drops stale TP metadata when the exchange reports
+# the armed order inactive (canceled/expired);
+# fails_when=the inactive branch stops issuing the orders-side TP cancellation;
+# why_new=the only reconcile test stages a filled order and the cancel tests
+# stage an open one, so this branch is never exercised;
+# seam=none; no_claim=database atomicity (recorder boundary; persistence is
+# covered by test_order_persistence/test_placement_repair).
+@pytest.mark.asyncio
+async def test_reconcile_tp_limit_order_clears_metadata_for_inactive_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A canceled/expired proactive TP order must drop its stale armed metadata.
+
+    The watcher reconciles an armed TP limit order and the exchange reports it
+    inactive; reconcile must hand the cancellation to the orders-side
+    persistence (Phase 4 #7 ownership) instead of leaving an armed slot on a
+    trade whose TP order no longer exists.
+    """
+    lifecycle = DcaOrderLifecycle()
+    fake_exchange = _FakeExchange()
+    fake_exchange.fetch_status = {
+        "id": "tp-limit-1",
+        "symbol": "XPL/USDC",
+        "status": "canceled",
+        "filled": 0.0,
+        "amount": 1.0,
+    }
+    fake_trades = _FakeTrades()
+    lifecycle.exchange = fake_exchange  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+    lifecycle.trades = fake_trades  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+    _, cancellation_calls = _record_tp_writes(monkeypatch)
+
+    reconciled = await lifecycle.reconcile_tp_limit_order(
+        {
+            "symbol": "XPL/USDC",
+            "tp_limit_order_id": "tp-limit-1",
+        },
+        {},
+    )
+
+    # Nothing filled, so the trade is not closed; reconcile only clears the
+    # stale TP metadata and reports False.
+    assert reconciled is False
+    assert len(cancellation_calls) == 1
+    assert cancellation_calls[0]["symbol"] == "XPL/USDC"
+    assert cancellation_calls[0]["exchange_status"] == fake_exchange.fetch_status
 
 
 @pytest.mark.asyncio
@@ -344,7 +414,6 @@ async def test_tp_metadata_writes_refresh_cached_reads_only_on_success(
     """Public cached reads must reflect committed TP metadata, not failed writes."""
     import model
     import service.orders.contracts.order_persistence as persistence_module
-    import service.trades as trades_module
     from service.trades import Trades
     from tortoise import Tortoise
     from tortoise.exceptions import OperationalError
@@ -375,18 +444,25 @@ async def test_tp_metadata_writes_refresh_cached_reads_only_on_success(
             del operation, description
             raise OperationalError("injected write failure")
 
-        write_module = trades_module if action == "set" else persistence_module
-        monkeypatch.setattr(write_module, "run_sqlite_write_with_retry", fail_write)
+        monkeypatch.setattr(
+            persistence_module, "run_sqlite_write_with_retry", fail_write
+        )
     try:
         before = await trades.get_trades_for_orders(symbol)
         assert await trades.get_trades_for_orders(symbol) == before
         assert reads == 1
         if action == "set":
-            applied = await trades.set_tp_limit_order(
-                symbol, order_id="new-limit", price=110.0, amount=1.0
+            applied = await persistence_module.persist_tp_limit_arming(
+                symbol,
+                order_id="new-limit",
+                price=110.0,
+                amount=1.0,
+                trades=trades,
             )
         else:
-            applied = await trades.clear_tp_limit_order(symbol)
+            applied = await persistence_module.persist_tp_limit_cancellation(
+                symbol, None, trades=trades
+            )
         after = await trades.get_trades_for_orders(symbol)
         assert applied is (outcome == "success")
         if outcome == "success":
@@ -401,3 +477,86 @@ async def test_tp_metadata_writes_refresh_cached_reads_only_on_success(
     finally:
         await trades.invalidate_trade_caches()
         await Tortoise.close_connections()
+
+
+# Value: protects=the DCA recovery handler's TP callbacks forward every
+# caller-supplied keyword (recovery_target, recovery fields, keyword
+# exchange_status) to the orders persistence functions and pass the ledger
+# collaborator for post-commit cache invalidation;
+# fails_when=a build_recovery_handler lambda drops trades= or misroutes a
+# keyword, silently losing cache invalidation or recovery binding on the
+# startup-recovery path; why_new=handler tests construct their own handler
+# with recording fakes and prearm tests patch the lifecycle functions, so
+# the lifecycle-owned wiring itself is never exercised;
+# seam=none (recorder boundary; durable writes are covered by
+# test_order_persistence); no_claim=database atomicity of the writes.
+@pytest.mark.asyncio
+async def test_recovery_handler_callbacks_forward_kwargs_and_trades(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recovery TP callbacks must reach orders persistence intact."""
+    arming_calls: list[tuple[str, dict[str, Any]]] = []
+    cancellation_calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def record_arming(symbol: str, **kwargs: Any) -> bool:
+        arming_calls.append((symbol, kwargs))
+        return True
+
+    async def record_cancellation(symbol: str, **kwargs: Any) -> bool:
+        cancellation_calls.append((symbol, kwargs))
+        return True
+
+    monkeypatch.setattr(
+        "service.dca.order_lifecycle.persist_tp_limit_arming", record_arming
+    )
+    monkeypatch.setattr(
+        "service.dca.order_lifecycle.persist_tp_limit_cancellation",
+        record_cancellation,
+    )
+
+    lifecycle = DcaOrderLifecycle()
+    fake_trades = _FakeTrades()
+    lifecycle.trades = fake_trades  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+    handler = lifecycle.build_recovery_handler()
+
+    recovery_target = object()
+    assert (
+        await handler.persist_tp_arming(
+            "XPL/USDC",
+            order_id="tp-limit-1",
+            price=110.0,
+            amount=1.0,
+            placement_operation_id="recover-arm",
+            recovery_target=recovery_target,
+        )
+        is True
+    )
+    assert len(arming_calls) == 1
+    assert arming_calls[0][0] == "XPL/USDC"
+    assert arming_calls[0][1]["order_id"] == "tp-limit-1"
+    assert arming_calls[0][1]["price"] == 110.0
+    assert arming_calls[0][1]["amount"] == 1.0
+    assert arming_calls[0][1]["placement_operation_id"] == "recover-arm"
+    assert arming_calls[0][1]["recovery_target"] is recovery_target
+    assert arming_calls[0][1]["trades"] is fake_trades
+
+    evidence = {"id": "tp-limit-1", "status": "canceled", "filled": 0.0}
+    assert (
+        await handler.persist_tp_cancellation(
+            "XPL/USDC",
+            placement_operation_id="recover-cancel",
+            exchange_status=evidence,
+            recovery=True,
+            recovery_deal_id="deal-1",
+            recovery_tp_order_id="tp-limit-1",
+        )
+        is True
+    )
+    assert len(cancellation_calls) == 1
+    assert cancellation_calls[0][0] == "XPL/USDC"
+    assert cancellation_calls[0][1]["exchange_status"] == evidence
+    assert cancellation_calls[0][1]["placement_operation_id"] == "recover-cancel"
+    assert cancellation_calls[0][1]["recovery"] is True
+    assert cancellation_calls[0][1]["recovery_deal_id"] == "deal-1"
+    assert cancellation_calls[0][1]["recovery_tp_order_id"] == "tp-limit-1"
+    assert cancellation_calls[0][1]["trades"] is fake_trades
