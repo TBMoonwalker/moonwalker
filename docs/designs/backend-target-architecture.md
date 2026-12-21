@@ -38,8 +38,8 @@ office-hours premises, re-verified 2026-12-19; 3 newly measured in this review):
    298 distinct import pairs, dca→service 102, controller→service 52
    (reproduction rule under [Baseline](#baseline-and-reproduction)).
 3. **Hidden mode edges.** The "mode-neutral" shared substrate currently imports
-   both mode engines (6 edges, [below](#current-coupling-violations-and-remediation))
-   and the ledger↔orders pair is bidirectional.
+   both mode engines (6 edges, [below](#current-coupling-violations-and-remediation));
+   the ledger↔orders pair was unidirectionalized 2026-12-20 (violation #7 below).
 
 Drivers (maintainer-selected): easier to change (maintainability), open-source
 readiness, and a foundation for new features.
@@ -227,7 +227,7 @@ orchestrator reads market data and coordinates the trading contexts.
 `data.py:34,747` and `replay_candles.py:17,66` also import
 `watcher_runtime.get_live_candle_snapshot`. Moving those imports verbatim
 would create a marketdata ↔ orchestration cycle and a reverse dependency
-from analytics. The guard pins both readers separately from the ten Phase 4
+from analytics. The guard pins both readers separately from the six Phase 4
 exceptions.
 
 **Phase 5 prerequisite (proposed).** Before moving the readers, expose a
@@ -558,7 +558,7 @@ not be a Python import cycle.
 Pattern: `backend/tests/test_orders_split_guards.py` (subprocess import probes,
 wiring parity, logger ownership).
 
-- **Phase 1:** Keep all ten exception identities aligned with moved paths.
+- **Phase 1:** Keep all exception identities aligned with moved paths.
   Preserve the placement → exchange direction. A fresh interpreter importing
   `service.orders` must load neither transport nor recovery implementations
   (the fresh-process probe lives in
