@@ -69,6 +69,14 @@ All notable changes to Moonwalker are documented in this file.
   updated, all three files are byte-identical moves, manual buys still place
   exchange orders and record buys stay ledger-only, and the dependency guards
   and architecture docs moved with the files to the new paths.
+- **Proactive take-profit writes now live in `service.orders`.** Arming and
+  cancelling a proactive take-profit limit order are owned by the orders
+  package from now on — the first slice of Phase 4 of the approved backend
+  target architecture. The ledger module no longer mediates those writes, the
+  shared datetime and mission-pause helpers moved to the trading package's
+  public surface, and the dependency guards now prove the ledger no longer
+  imports orders at all. Every call site was updated, trading behavior is
+  unchanged, and rollback and exactly-once proofs landed with the move.
 
 ### Fixed
 
