@@ -585,6 +585,97 @@ async def test_tp_limit_arming_rolls_back_before_intent_mark_and_retries_once(
         await Tortoise.close_connections()
 
 
+# Value: protects=persist_tp_limit_arming validates a startup
+# recovery_target before writing: a mismatched deal raises ValueError and
+# leaves the trade unarmed, while a matching target arms and marks the
+# intent; fails_when=the arming write drops or ignores recovery_target (or
+# writes before validation), letting recovery overwrite another deal;
+# why_new=existing arming tests use placement_operation_id with resolution
+# or no target, and handler tests use fakes, so the real recovery_target
+# validation inside the transaction is unpinned;
+# seam=none; no_claim=exchange evidence collection (stored intent row only).
+@pytest.mark.asyncio
+async def test_tp_limit_arming_validates_recovery_target_before_writing(
+    tmp_path,
+) -> None:
+    """A recovery arming must match the durable intent before it writes."""
+    from dataclasses import replace
+
+    import model
+    from service.orders.placement.intents import RecoveryTarget
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-arm-recovery-target.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-recovery",
+            amount=2.0,
+            cost=20.0,
+        )
+        request_json = json.dumps({"symbol": "XPL/USDC", "total_amount": 2.0})
+        intent = await model.PlacementIntent.create(
+            operation_id="recover-tp-limit",
+            client_order_id="mw-recover-tp-limit",
+            exchange_order_id="tp-limit-1",
+            exchange_name="binance",
+            symbol="XPL/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.ACCEPTED.value,
+            deal_id="deal-recovery",
+            request_json=request_json,
+        )
+        target = RecoveryTarget(
+            operation_id="recover-tp-limit",
+            request_json=request_json,
+            symbol="XPL/USDC",
+            action="limit_sell",
+            deal_id="deal-recovery",
+            exchange_order_id="tp-limit-1",
+            client_order_id="mw-recover-tp-limit",
+            base_buy=False,
+        )
+
+        with pytest.raises(ValueError, match="Startup recovery placement"):
+            await persistence_module.persist_tp_limit_arming(
+                "XPL/USDC",
+                order_id="tp-limit-1",
+                price=11.0,
+                amount=2.0,
+                placement_operation_id="recover-tp-limit",
+                recovery_target=replace(target, deal_id="other-deal"),
+            )
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.tp_limit_order_id is None
+        assert open_trade.tp_limit_order_armed_at is None
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.ACCEPTED.value
+
+        persisted = await persistence_module.persist_tp_limit_arming(
+            "XPL/USDC",
+            order_id="tp-limit-1",
+            price=11.0,
+            amount=2.0,
+            placement_operation_id="recover-tp-limit",
+            recovery_target=target,
+        )
+        assert persisted is True
+        await open_trade.refresh_from_db()
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert open_trade.tp_limit_order_price == pytest.approx(11.0)
+        assert open_trade.tp_limit_order_amount == pytest.approx(2.0)
+        assert open_trade.tp_limit_order_armed_at
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.PERSISTED.value
+    finally:
+        await Tortoise.close_connections()
+
+
 @pytest.mark.asyncio
 async def test_persist_buy_trade_schedules_ai_trust_after_open_trade_persistence(
     monkeypatch,
