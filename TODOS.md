@@ -72,10 +72,11 @@ checks cannot silently skip them.
 #### #7 follow-up — TP failure-path accounting (both take-profit paths)
 
 **What:** Result-check `persist_tp_limit_cancellation` at the cancel-confirm
-call sites and make partial-fill booking atomic with TP metadata clearing.
+call sites, make partial-fill booking atomic with TP metadata clearing, and
+validate cancellation evidence before booking it.
 
-**Why:** Two verified CRITICALs inherited from `main` with identical
-semantics. (1) The cancel-confirm and pre-arm cancel sites
+**Why:** Failure-path defects verified as inherited from `main` with
+identical semantics. (1) The cancel-confirm and pre-arm cancel sites
 (`backend/service/dca/order_lifecycle.py:571,2990`) discard the persistence
 result; on DB failure the intent stays `ACCEPTED` and the following
 `COMPLETED` transition raises `ValueError` (`intents.py:151-158,604-609`
@@ -87,7 +88,14 @@ metadata in two transactions with no placement intent; a crash between them
 unconditionally on the live path). The arming-failure compensation
 (`order_lifecycle.py:946`) also completes the cancel intent without booking
 an exchange-reported partial fill; repair then defers to manual
-reconciliation (`repair.py:416-423`).
+reconciliation (`repair.py:416-423`). A related inherited gap (named by the
+2026-12-21 structured review): the reconcile cancel site
+(`order_lifecycle.py:415-417`) passes inactive-order evidence straight into
+persistence and discards its result, where a missing or negative `filled`
+becomes `max(0.0, ...)` (`order_persistence.py:1045` here; byte-identical on
+`main`) — a canceled order with an omitted fill field loses its TP metadata
+without recording any sale, and positive fills whose evidence lacks cost and
+price book at zero proceeds.
 
 **Context:** The #7 Verify bullets above already demand this proof. Also pin
 the lifecycle `trades=` invalidation wiring (the recorders strip the
