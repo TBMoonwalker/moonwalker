@@ -9,6 +9,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
+from service.orders.admission.trading_controls import (
+    resolve_mission_pause_fields as resolve_mission_pause_fields_controls,
+)
 from service.orders.contracts import order_payloads
 from service.trading import (
     format_trade_datetime,
@@ -127,6 +130,31 @@ def test_resolve_mission_pause_fields_normalizes_open_trade_truth(
     open_trade: dict[str, Any] | None, expected: dict[str, Any]
 ) -> None:
     assert resolve_mission_pause_fields(open_trade=open_trade) == expected
+
+
+# Value: protects=the two resolve_mission_pause_fields definitions (trading
+# leaf and the trading_controls copy still consumed at admission) agree on
+# every input until the copy is removed; fails_when=one copy drifts from the
+# other, so ledger and admission decisions disagree without violating the
+# import guards; why_new=the normalization test exercises only the trading
+# copy, so a one-sided edit passes it; seam=none; no_claim=single ownership
+# (the copy remains; this pins agreement, not removal).
+@pytest.mark.parametrize(
+    "open_trade",
+    [
+        None,
+        {},
+        {"automation_paused": True, "automation_paused_at": " 2026-03-14T12:00:00 "},
+        {"automation_paused": 1, "automation_paused_at": "   "},
+        {"automation_paused_at": "2026-03-14T12:00:00"},
+    ],
+)
+def test_resolve_mission_pause_fields_copies_agree(
+    open_trade: dict[str, Any] | None,
+) -> None:
+    assert resolve_mission_pause_fields(open_trade=open_trade) == (
+        resolve_mission_pause_fields_controls(open_trade=open_trade)
+    )
 
 
 # Value: protects=order_payloads re-exports the trading-leaf timestamp

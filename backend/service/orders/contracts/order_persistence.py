@@ -966,9 +966,11 @@ async def persist_tp_limit_arming(
 
     Orders owns both TP-limit writes (design doc violation #7): the one
     transaction keeps repair-eligibility validation, the trade-row update and
-    the placement-persisted marking atomic, so a failed write never leaves an
-    armed exchange order without durable metadata, nor a marked intent without
-    its trade row. ``ValueError`` from a repair-target mismatch propagates;
+    the placement-persisted marking atomic, so a failed write never leaves a
+    marked intent without its trade row, nor a trade row marked without the
+    intent marking. When the write fails, the caller compensates by cancelling
+    the exchange order; that compensation is not part of this guarantee.
+    ``ValueError`` from a repair-target mismatch propagates;
     database failures return ``False`` after one incident log. ``trades`` is
     the optional ledger collaborator whose cached trade reads are invalidated
     after a committed write.
