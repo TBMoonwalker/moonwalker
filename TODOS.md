@@ -101,19 +101,57 @@ price book at zero proceeds.
 the lifecycle `trades=` invalidation wiring (the recorders strip the
 collaborator) and inject a retryable failure through
 `run_sqlite_write_with_retry` — the current tests flip intent state manually
-inside one live session, so restart-retry is unproven. Reapply the 2026-12-21
-docstring correction (reverted post-review to keep that delta docs-only):
-`persist_tp_limit_arming`'s docstring claims a failed write never leaves an
-armed exchange order without durable metadata, but the caller's compensation
-path can itself fail; state the actual guarantee (atomic intent/metadata
-consistency; the caller compensates a failed arming write by cancelling the
-exchange order) once the accounting fix lands. Failure-path
+inside one live session, so restart-retry is unproven. The docstring correction landed in the 2026-12-21 ship run
+(`persist_tp_limit_arming` now states the atomic intent/metadata
+consistency guarantee and that caller compensation is outside it).
+Failure-path
 semantics change, so this needs its own slice with production-composition
 acceptance per AGENTS.md.
 
 **Effort:** M
 **Priority:** P1
 **Depends on:** #7 slice landing
+
+#### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
+
+**What:** Extend the acknowledged-order guard in
+`backend/service/orders/placement/reconciliation.py` beyond manual limit
+buys: when a startup lookup reports `NOT_FOUND` for an `ACCEPTED` intent
+that carries an exchange order id (acknowledged proactive TP limit sell),
+quarantine it instead of transitioning to `REJECTED`.
+
+**Why:** Verified inherited defect (2026-12-21 structured review, files
+untouched by #7). `manual_limit_guard_evidence`
+(`backend/service/orders/placement/intents.py:353`) only marks manual
+buy/limit intents, so an acknowledged TP sell whose lookup misses is
+transitioned to terminal `REJECTED` (`exchange_identity_not_found`) even
+though the live sell order may still exist on the exchange — leaving it
+untracked and permitting another placement. Deferred from the #7 slice
+2026-12-21; needs its own slice with regression proof.
+
+**Effort:** M
+**Priority:** P1
+**Depends on:** None
+
+#### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
+
+**What:** Fix the minimum-notional fallback path in
+`backend/service/dca/order_lifecycle.py` so unsellable-remainder
+persistence does not call `mark_placements_persisted_in_transaction` on an
+intent already transitioned to `REJECTED`.
+
+**Why:** Verified inherited defect (2026-12-21 structured review, files
+untouched by #7). The lifecycle transitions the placement to `REJECTED`,
+then `handle_partial_sell_status` archives the remainder with the same
+operation id; marking persisted is only allowed from `ACCEPTED`/`FILLED`
+(`backend/service/orders/placement/intents.py:993-1014`), so the
+`ValueError` rolls back archival and the trade stays eligible for repeated
+attempts. Deferred from the #7 slice 2026-12-21; needs its own slice with
+regression proof.
+
+**Effort:** M
+**Priority:** P1
+**Depends on:** None
 
 #### #7 follow-up — order_persistence.log visibility in the monitoring viewer
 
