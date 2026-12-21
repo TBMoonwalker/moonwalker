@@ -101,7 +101,13 @@ price book at zero proceeds.
 the lifecycle `trades=` invalidation wiring (the recorders strip the
 collaborator) and inject a retryable failure through
 `run_sqlite_write_with_retry` — the current tests flip intent state manually
-inside one live session, so restart-retry is unproven. Failure-path
+inside one live session, so restart-retry is unproven. Reapply the 2026-12-21
+docstring correction (reverted post-review to keep that delta docs-only):
+`persist_tp_limit_arming`'s docstring claims a failed write never leaves an
+armed exchange order without durable metadata, but the caller's compensation
+path can itself fail; state the actual guarantee (atomic intent/metadata
+consistency; the caller compensates a failed arming write by cancelling the
+exchange order) once the accounting fix lands. Failure-path
 semantics change, so this needs its own slice with production-composition
 acceptance per AGENTS.md.
 
