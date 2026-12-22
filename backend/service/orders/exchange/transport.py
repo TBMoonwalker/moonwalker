@@ -9,7 +9,7 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.orders.exchange.balances import ExchangeBalanceManager
+from service.orders.exchange.balances import BalanceNotifier, ExchangeBalanceManager
 from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
@@ -59,6 +59,7 @@ class Exchange:
         self,
         *,
         balance_cache_ttl_seconds: float | None = None,
+        balance_notifier: BalanceNotifier | None = None,
     ) -> None:
         self.utils = helper.Utils()
         self.status = True
@@ -72,6 +73,7 @@ class Exchange:
             ),
             get_exchange=lambda: self.exchange,
             resolve_symbol=self._resolve_symbol,
+            balance_notifier=balance_notifier,
         )
         self._buy_manager = ExchangeBuyManager(
             logger=logging,
@@ -95,6 +97,16 @@ class Exchange:
     def exchange(self, value: Any) -> None:
         """Assign the active CCXT exchange client."""
         self._client_manager.exchange = value
+
+    @property
+    def balance_notifier(self) -> BalanceNotifier | None:
+        """Return the injected wallet-change notifier, if any."""
+        return self._balance_manager.balance_notifier
+
+    @balance_notifier.setter
+    def balance_notifier(self, notifier: BalanceNotifier | None) -> None:
+        """Attach or detach the wallet-change notifier after construction."""
+        self._balance_manager.balance_notifier = notifier
 
     async def _close_exchange(self) -> None:
         await self._client_manager.close()

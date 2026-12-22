@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
+from service.accumulation.notifications import accumulation_input_notifications
 from service.analytics import Analytics
 from service.backup_restore import BackupService
 from service.data import Data
@@ -96,7 +97,9 @@ def build_runtime_services(
             raise TypeError("placement_recovery must wrap the supplied order_lifecycle")
     else:
         if order_lifecycle is None:
-            order_lifecycle = DcaOrderLifecycle()
+            order_lifecycle = DcaOrderLifecycle(
+                balance_notifier=accumulation_input_notifications
+            )
         entry = entry_for_lifecycle(order_lifecycle)
         if entry is None:
             entry = PlacementRecoveryEntry(lifecycle=order_lifecycle)
@@ -116,7 +119,8 @@ def build_runtime_services(
         log_viewer=LogViewerService(),
         statistic=statistic_service,
         statistics_exchange=Exchange(
-            balance_cache_ttl_seconds=statistics_balance_cache_ttl_seconds
+            balance_cache_ttl_seconds=statistics_balance_cache_ttl_seconds,
+            balance_notifier=accumulation_input_notifications,
         ),
         trading_controls=TradingControlsService(
             order_lifecycle=lifecycle,

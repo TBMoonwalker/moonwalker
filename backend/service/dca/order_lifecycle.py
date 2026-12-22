@@ -68,6 +68,7 @@ from service.orders.contracts.order_requests import (
     parse_positive_float,
 )
 from service.orders.contracts.order_routing import OrderLifecycleRouting
+from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,
@@ -165,13 +166,15 @@ class DefaultOrderCollaborators:
     trades: Trades
 
 
-def build_default_order_collaborators() -> DefaultOrderCollaborators:
+def build_default_order_collaborators(
+    *, balance_notifier: BalanceNotifier | None = None
+) -> DefaultOrderCollaborators:
     """Build the default order collaborators from the single wiring list."""
     return DefaultOrderCollaborators(
         utils=helper.Utils(),
         capital_budget=CapitalBudgetService(),
         delisting_protection=DelistingProtectionService.shared(),
-        exchange=DcaExchange(),
+        exchange=DcaExchange(balance_notifier=balance_notifier),
         monitoring=MonitoringService(),
         placement_workflow=PlacementWorkflow(),
         trades=Trades(),
@@ -193,14 +196,17 @@ class DcaOrderLifecycle:
         placement_workflow: PlacementWorkflow | None = None,
         routing: OrderLifecycleRouting | None = None,
         reconciler_factory: Callable[[], PlacementReconciler] | None = None,
+        balance_notifier: BalanceNotifier | None = None,
     ) -> None:
         """Wire collaborators; each omitted collaborator is self-wired.
 
         The finalization context is built at CALL TIME from the current
         self.<collaborator> values (see the finalization property), not once
         in __init__, so post-construction test reassignment keeps working.
+        ``balance_notifier`` only reaches a self-wired exchange; an injected
+        exchange keeps the notifier it was built with.
         """
-        defaults = build_default_order_collaborators()
+        defaults = build_default_order_collaborators(balance_notifier=balance_notifier)
         self.utils = utils if utils is not None else defaults.utils
         self.capital_budget = (
             capital_budget if capital_budget is not None else defaults.capital_budget

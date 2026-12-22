@@ -21,6 +21,7 @@ from litestar.config.compression import CompressionConfig
 from litestar.config.cors import CORSConfig
 from litestar.middleware import ASGIMiddleware
 from litestar.types import ASGIApp, Receive, Scope, Send
+from service.accumulation.notifications import accumulation_input_notifications
 from service.accumulation.runtime import AccumulationRuntime, build_accumulation_runtime
 from service.ai_provider import ai_provider_client
 from service.ai_trust import recover_pending_outcome_attributions
@@ -240,7 +241,9 @@ async def startup() -> None:
             runtime_state.market_cap_rank_service.start,
         )
 
-        runtime_state.order_lifecycle = DcaOrderLifecycle()
+        runtime_state.order_lifecycle = DcaOrderLifecycle(
+            balance_notifier=accumulation_input_notifications
+        )
         runtime_state.placement_recovery = PlacementRecoveryEntry(
             lifecycle=runtime_state.order_lifecycle
         )
@@ -328,7 +331,9 @@ async def startup() -> None:
 
         runtime_state.green_phase_service = await _run_startup_step(
             "green phase init",
-            GreenPhaseService.instance,
+            lambda: GreenPhaseService.instance(
+                balance_notifier=accumulation_input_notifications
+            ),
         )
         await _run_startup_step(
             "green phase start",

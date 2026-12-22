@@ -35,6 +35,7 @@ from service.accumulation.movements import (
     AccountMovement,
     normalize_movements,
 )
+from service.accumulation.notifications import accumulation_input_notifications
 from service.accumulation.portfolio import (
     AccumulationAdmissionInputs,
     AccumulationOffer,
@@ -279,7 +280,10 @@ class AccumulationExchangeAdapter:
         clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
     ) -> None:
         self.config_provider = config_provider
-        self.exchange = exchange or Exchange(balance_cache_ttl_seconds=0)
+        self.exchange = exchange or Exchange(
+            balance_cache_ttl_seconds=0,
+            balance_notifier=accumulation_input_notifications,
+        )
         self.clock_ms = clock_ms
         self._read_lock = asyncio.Lock()
 

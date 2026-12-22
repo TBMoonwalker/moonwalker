@@ -5,6 +5,7 @@ from typing import Any
 
 import helper
 import socketio
+from service.accumulation.notifications import accumulation_input_notifications
 from service.autopilot import Autopilot
 from service.config import resolve_history_lookback_days
 from service.data import Data
@@ -45,7 +46,9 @@ class SignalPlugin:
     def __init__(self, watcher_queue: asyncio.Queue):
         self.utils = helper.Utils()
         self.autopilot = Autopilot()
-        self.order_lifecycle = DcaOrderLifecycle()
+        self.order_lifecycle = DcaOrderLifecycle(
+            balance_notifier=accumulation_input_notifications
+        )
         self.statistic = Statistic()
         self.data = Data(persist_exchange=True)
         self.filter = Filter()

@@ -105,7 +105,7 @@ class Watcher:
         Watcher._runtime_state = WatcherRuntimeState()
         set_active_runtime_state(Watcher._runtime_state)
         self.trades = Trades()
-        self.dca = Dca()
+        self.dca = Dca(balance_notifier=accumulation_input_notifications)
         self.config = None
         self.exchange = None
         self.status = True
