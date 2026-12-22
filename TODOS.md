@@ -4,8 +4,12 @@
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
-**Status:** In progress. Transaction ownership decided and slice #7
-implemented 2026-12-20; slices #1–#6 remain. **Priority:** P2.
+**Next up** — Slice #1 is implemented on
+`codex/phase-4-recovery-protocol`; slices #2–#6 remain. Slice #7 merged in
+[PR #236](https://github.com/TBMoonwalker/moonwalker/pull/236) at `185924da`.
+[CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/50813557082)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50813556699)
+passed on `main`. Keep the open #7 failure-path fixes in separate PRs.
 
 Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
 [admission (#233)](https://github.com/TBMoonwalker/moonwalker/pull/233) and
@@ -15,8 +19,7 @@ and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50664206086
 passed at `6cd29822`. All 18 modules are in place and all ten orders coverage
 thresholds resolve.
 
-**Start with #7.** Decide and document who owns both take-profit limit writes
-before changing any wiring. The numbers below match the
+The slice numbers match the
 [dependency findings](docs/designs/backend-target-architecture.md#current-coupling-violations-and-remediation).
 Use one PR per slice. Preserve persisted values, trading decisions and exchange
 effects in both modes. Keep the ledger package move in Phase 5.
@@ -28,46 +31,44 @@ guard, `test_orders_package_guards.py`, `test_orders_split_guards.py` and the
 focused tests below. Update `BIDIRECTIONAL` as cycles disappear.
 Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
+#### #1 — Give orders a recovery protocol
+
+**Status:** Implemented on `codex/phase-4-recovery-protocol` (pending the
+shipment gate). The orders-owned `PlacementRecoveryLifecycle` protocol now
+lives in `placement/recovery_entry.py` and `DcaOrderLifecycle` implements it
+structurally; the guard exception was removed (six pairs become five) and the
+reintroduced import is rejected explicitly. **Priority:** P2.
+
+- **Seam** — Replace the concrete DCA import in `placement/recovery_entry.py`
+  with an orders-owned protocol implemented by `DcaOrderLifecycle`.
+  Include only the exchange, placement intents, recovery handler builder,
+  writable reconciler factory and async close used by `PlacementRecoveryEntry`.
+- **Invariant** — Read accumulation recovery at call time, reconcile before
+  producers start and close the shared exchange even on failure. Keep
+  operator repair on the same recovery path. Preserve TP accounting behavior.
+- **Guard** — Remove only the `orders.placement.recovery_entry` →
+  `dca.order_lifecycle` exception (six pairs become five). Use a remaining
+  pair for the stale-exception test and reject the removed import explicitly.
+  Keep DCA and orders in `BIDIRECTIONAL` while #3 and #6 remain.
+- **Verify** — Extend `test_placement_recovery_entry.py` and
+  `test_placement_reconciliation.py`. Follow `test_manual_orders_proof.py`
+  with a fresh DCA lifecycle, real `PlacementRecoveryEntry.reconcile_placement_intents`,
+  temporary SQLite and a stub at the ccxt boundary. The crash worker alone
+  cannot prove production wiring. Keep the 100% branch coverage threshold
+  for `recovery_entry.py` and run the backend mypy check.
+
 #### #7 — Assign transaction ownership and remove four ledger → orders imports
 
-**Status:** Decision recorded and slice implemented 2026-12-20 on
-`codex/phase-4-orders-decoupling` (pending the full CI shipment gate).
-`orders` owns both TP-limit writes (design doc violation #7): the arming
-write moved to `orders/contracts/order_persistence.py` as
-`persist_tp_limit_arming` beside `persist_tp_limit_cancellation`; both keep
-the full durable-write contract (retry wrapper, one transaction, bool
-result, `BaseORMException` → log + `False`, `ValueError` propagation,
-post-commit cache invalidation via an optional `trades` collaborator).
-`Trades.set_tp_limit_order`/`clear_tp_limit_order` are gone; the DCA
-lifecycle calls the orders functions directly and
-`PlacementRecoveryHandler` receives them as injected callables. The two
-pure-helper edges resolved by relocation: `normalize_trade_datetime` /
-`trade_datetime_from_ms` / `format_trade_datetime` →
-`service.trading.trade_math`, `resolve_mission_pause_fields` →
-`service.trading.lifecycle_types` (20 curated names). The four
-`EXCEPTIONS` pairs and the `("ledger", "orders")` `BIDIRECTIONAL` entry are
-removed; the guard proves zero ledger → orders edges. Rollback and
-exactly-once proofs landed in `test_order_persistence.py` (arming rollback
-+ retry-once; cancellation re-book rejected),
-`test_orders_tp_limit_prearm.py` (orders-owned writes, cache-freshness
-contract) and `test_placement_repair.py`.
+**Status:** Merged in PR #236. Orders owns both take-profit limit writes.
+`persist_tp_limit_arming` and `persist_tp_limit_cancellation` now live in
+`orders/contracts/order_persistence.py`. DCA calls them directly and injects
+them into `PlacementRecoveryHandler`. The ledger uses the trading helpers
+and no longer imports orders. The guard removed four exceptions and the
+ledger ↔ orders cycle.
 
-- **Seam** — Decide whether `Trades` coordinates injected transactional
-  operations or `orders` owns the writes. Trace `set_tp_limit_order` and
-  `clear_tp_limit_order` in `service/trades.py`. Remove its dependencies on
-  `order_payloads`, `order_persistence`, `placement.intents` and `trading_controls`.
-  Preserve the allowed orders → ledger reads.
-- **Invariant** — Repair eligibility, the trade update and marking placement
-  persisted stay atomic. Cancellation accounting must apply exactly once.
-- **Verify** — Extend `test_orders_tp_limit_prearm.py`, `test_placement_repair.py`
-  and `test_order_persistence.py`. Inject failures before commit on both paths,
-  prove rollback, then restart and retry without lost or duplicate effects.
-
-**Review outcome (2026-12-20):** the pre-landing review approved the
-behavior-preserving slice to land (lint/format/mypy/guards green, 443 focused
-tests pass). It traced two inherited failure-path defects and two post-move
-cleanup items; they are tracked as follow-ups below so the Phase 4 completion
-checks cannot silently skip them.
+`test_order_persistence.py`, `test_orders_tp_limit_prearm.py` and
+`test_placement_repair.py` cover transaction rollback, retries and repair.
+The remaining failure and restart cases below are still open.
 
 #### #7 follow-up — TP failure-path accounting (both take-profit paths)
 
@@ -97,20 +98,19 @@ becomes `max(0.0, ...)` (`order_persistence.py:1045` here; byte-identical on
 without recording any sale, and positive fills whose evidence lacks cost and
 price book at zero proceeds.
 
-**Context:** The #7 Verify bullets above already demand this proof. Also pin
+**Verify:** Prove rollback and restart on both TP paths. Pin
 the lifecycle `trades=` invalidation wiring (the recorders strip the
 collaborator) and inject a retryable failure through
 `run_sqlite_write_with_retry` — the current tests flip intent state manually
 inside one live session, so restart-retry is unproven. The docstring correction landed in the 2026-12-21 ship run
 (`persist_tp_limit_arming` now states the atomic intent/metadata
 consistency guarantee and that caller compensation is outside it).
-Failure-path
-semantics change, so this needs its own slice with production-composition
+Failure-path semantics change, so this needs its own slice with production-composition
 acceptance per AGENTS.md.
 
 **Effort:** M
 **Priority:** P1
-**Depends on:** #7 slice landing
+**Prerequisite met:** #7 merged in PR #236.
 
 #### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
 
@@ -192,18 +192,6 @@ refreshed in the same PR.
 **Effort:** S
 **Priority:** P3
 **Depends on:** None
-
-#### #1 — Give orders a recovery protocol
-
-- **Seam** — Replace the concrete DCA import in `placement/recovery_entry.py`
-  with an orders-owned protocol implemented by `DcaOrderLifecycle`.
-- **Invariant** — Read accumulation recovery at call time, reconcile before
-  producers start and close the shared exchange even on failure.
-- **Verify** — Extend `test_placement_recovery_entry.py` and
-  `test_placement_reconciliation.py`. Follow `test_manual_orders_proof.py`
-  with a fresh DCA lifecycle, real `PlacementRecoveryEntry.reconcile_placement_intents`,
-  temporary SQLite and a stub at the ccxt boundary. The crash worker alone
-  cannot prove production wiring.
 
 #### #2 — Inject balance notifications
 
