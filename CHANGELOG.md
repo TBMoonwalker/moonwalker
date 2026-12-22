@@ -87,6 +87,14 @@ All notable changes to Moonwalker are documented in this file.
   composition proofs drive the real entry over a fresh DCA lifecycle with
   CCXT-boundary stubs. The dependency guards now reject the removed import
   explicitly (six exception pairs become five).
+- **Balance-change hints no longer depend on the accumulation mode engine.**
+  `Exchange` now accepts a `balance_notifier` and forwards it to the balance
+  manager, which publishes through an orders-owned protocol only when a
+  listener is connected and the free/used snapshot changes — Phase 4 slice #2
+  of the approved backend target architecture. Callers outside orders inject
+  the existing accumulation notifier, so cache hits, unchanged balances and
+  disconnected refreshes stay silent exactly as before. The dependency guards
+  now reject the removed import explicitly (five exception pairs become four).
 
 ### Fixed
 
@@ -104,6 +112,10 @@ All notable changes to Moonwalker are documented in this file.
   guard fails closed when the placement journal cannot be read.
 - **Statistics reasons stay readable.** The reasons column wraps at commas
   instead of breaking words mid-token, and small captions meet the 12px floor.
+- **Green-phase wallet hints survive startup ordering.** A balance notifier
+  passed after the shared green-phase service is first created is now attached
+  instead of silently dropped, so wallet-change hints reach listeners
+  regardless of which caller builds the service first.
 
 ## [6.5.3.0] - 2026-12-10
 

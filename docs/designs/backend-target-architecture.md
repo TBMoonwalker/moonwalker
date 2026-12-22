@@ -9,11 +9,14 @@ landed on `codex/phase-3-orders` (PR #232, merged into `main` at
 `d8e80742`), Phase 3b (`orders/admission/`) landed on
 `codex/phase-3b-admission` (PR #233, merged into `main` at `703225d1`),
 and Phase 3c (`orders/` root: `manual_orders.py`, `maintenance.py`,
-`monitoring.py`) is implemented on `codex/phase-3c-orders`; Phase 4 #7
-(ledger → `orders` TP-limit writes) is implemented on
-`codex/phase-4-orders-decoupling-r2`; Phase 4 #1 (orders recovery protocol)
-is implemented on `codex/phase-4-recovery-protocol`; the remaining Phase 4
-edges (#2–#6) and Phases 5–6 are still the approved target, not yet
+`monitoring.py`) landed on `codex/phase-3c-orders` (PR #234, merged into
+`main` at `6cd29822`); Phase 4 #7 (ledger → `orders` TP-limit writes)
+landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
+`main` at `185924da`); Phase 4 #1 (orders recovery protocol) landed on
+`codex/phase-4-recovery-protocol` (PR #237, merged into `main` at
+`2dc050ea`); Phase 4 #2 (balance-notifier injection) is implemented on
+`codex/phase-4-balance-notifications`; the remaining Phase 4 edges
+(#3–#6) and Phases 5–6 are still the approved target, not yet
 implemented. The backend is mid-transition: today the business layer is
 mostly a flat `service/` namespace; this document is the approved target
 and the migration plan toward it. Shipped behavior is described by the
@@ -233,7 +236,7 @@ orchestrator reads market data and coordinates the trading contexts.
 `data.py:34,747` and `replay_candles.py:17,66` also import
 `watcher_runtime.get_live_candle_snapshot`. Moving those imports verbatim
 would create a marketdata ↔ orchestration cycle and a reverse dependency
-from analytics. The guard pins both readers separately from the five Phase 4
+from analytics. The guard pins both readers separately from the four Phase 4
 exceptions.
 
 **Phase 5 prerequisite (proposed).** Before moving the readers, expose a
@@ -292,7 +295,7 @@ floor migrated):
 |---|---|
 | `exchange.py` (1,317) | `orders/exchange/transport.py` (`Exchange` — Phase 6 split) |
 | `exchange_buy_manager.py` (299), `exchange_sell_manager.py` (53), `exchange_limit_order_manager.py` (113), `exchange_limit_sell_manager.py` (217) | `orders/exchange/orders_{buy,sell,limit,limit_sell}.py` (Phase 6: consolidated into `orders.py`) |
-| `exchange_balance_manager.py` (202) | `orders/exchange/balances.py` |
+| `exchange_balance_manager.py` (202) | `orders/exchange/balances.py` (Phase 4 #2: wallet-change hints go through the injected `BalanceNotifier` (`Exchange` → manager); the accumulation notifier is wired outside orders) |
 | `exchange_client_manager.py` (144) | `orders/exchange/clients.py` |
 | `exchange_contexts.py` (100) | `orders/exchange/contexts.py` |
 | `exchange_helpers.py` (141) | `orders/exchange/helpers.py` |
@@ -434,7 +437,7 @@ Target rules. Phase 1a enforces the subset listed under [matrix results](#phase-
 | `controller/` | context public surfaces (via runtime proxies) |
 | any context except `trading` and `model` | `trading`, `model`, `helper`, `infra` |
 | `dca/`, `accumulation/` | `orders` public, `trading`, `model`; **never each other** (0 edges today, verified) |
-| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 5 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
+| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 4 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
 | `signals` (intake) | `trading`, `orders` (admission), `model` |
 | `strategies` | `marketdata` (read), `trading`, `model`, `accumulation.strategy` (presets bridge) |
 | `marketdata` | `trading`, `model`, `infra` |
@@ -467,7 +470,7 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 | # | Edge (evidence) | Remediation |
 |---|---|---|
 | 1 | `orders/placement/recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | **Resolved (Phase 4 #1, 2026-12-21):** orders-owned `PlacementRecoveryLifecycle` protocol in `orders/placement/recovery_entry.py` (exchange, placement intents, recovery handler builder, writable reconciler factory, async close); `DcaOrderLifecycle` implements it structurally, so `orders` no longer imports `dca` from this module. The guard exception was removed and the reintroduced import is rejected explicitly. |
-| 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | injected notifier (dependency inversion) |
+| 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | **Resolved (Phase 4 #2, 2026-12-22):** `Exchange` accepts a `balance_notifier` and forwards it to `ExchangeBalanceManager`, which publishes through the orders-owned `BalanceNotifier` protocol only when connected and the deep-copied `free`/`used` snapshot changes after the cache update. The existing `accumulation_input_notifications` singleton is injected outside orders — by the DCA engine/lifecycle, signal plugins, green phase, the accumulation adapter, `app.py` and `runtime_services` — so late attachment and detachment keep working through the live `connected` check. The guard exception was removed and the reintroduced import is rejected explicitly. |
 | 3 | `orders/contracts/order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `trading` |
 | 4 | `orders/contracts/lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `trading` |
 | 5 | `orders/admission/capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | `AccumulationStateError` → `trading`; `canonical_decimal` requires a prerequisite — `accumulation/contracts.py:12` delegates it to `evidence_types` (which is itself non-leaf: `orders/exchange/evidence_types.py:10` → `orders.contracts.order_requests`), so extract the underlying bounded-decimal validator into `trading` first (leaf-safe), then both wrappers delegate with exception compatibility preserved |
@@ -498,18 +501,20 @@ The guard rejects missing mapped files, unmapped service modules, reverse
 exchange → placement dependencies, cross-mode imports, dependencies from
 `trading` to other contexts and imports from `model` into any service context
 other than `trading`. It compares
-the exact five exception pairs below against `EXCEPTIONS`. Removing a pair
+the exact four exception pairs below against `EXCEPTIONS`. Removing a pair
 also requires deleting its exception. A replacement with the same count
-fails. All five are checked now, including files outside Wave 1. (The four
+fails. All four are checked now, including files outside Wave 1. (The four
 `ledger → orders` pairs of violation #7 were removed on 2026-12-20 when
 Phase 4 assigned transaction ownership to `orders`; the
 `orders.placement.recovery_entry` → `dca.order_lifecycle` pair (#1) was
-removed on 2026-12-21 when the recovery protocol landed.)
+removed on 2026-12-21 when the recovery protocol landed; the
+`orders.exchange.balances` → `accumulation.notifications` pair (#2) was
+removed on 2026-12-22 when balance-notifier injection landed.)
 
 | Pair | Edges | Source → target |
 |---|---:|---|
 | `orders → dca` | 2 | `orders.contracts.order_persistence` → `dca.recovery_sizing` (#3); `orders.admission.trading_controls` → `dca.order_lifecycle` (#6, lazy) |
-| `orders → accumulation` | 3 | `orders.admission.capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `orders.contracts.lifecycle_snapshot` → `accumulation.contracts` (#4) |
+| `orders → accumulation` | 2 | `orders.admission.capital_budget` → `accumulation.contracts` (#5); `orders.contracts.lifecycle_snapshot` → `accumulation.contracts` (#4) |
 
 The guard classifies the four `trading` modules under `trading`, so the
 import from `model/opentrades.py` (#8) resolves to `model → trading` and

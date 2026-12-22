@@ -4,12 +4,8 @@
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
-**Next up** — Slice #1 is implemented on
-`codex/phase-4-recovery-protocol`; slices #2–#6 remain. Slice #7 merged in
-[PR #236](https://github.com/TBMoonwalker/moonwalker/pull/236) at `185924da`.
-[CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/50813557082)
-and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50813556699)
-passed on `main`. Keep the open #7 failure-path fixes in separate PRs.
+**Next up** — Slice #2 is implemented (pending the shipment gate).
+Slices #7 and #1 have merged. Keep the open #7 failure-path fixes in separate PRs.
 
 Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
 [admission (#233)](https://github.com/TBMoonwalker/moonwalker/pull/233) and
@@ -31,35 +27,57 @@ guard, `test_orders_package_guards.py`, `test_orders_split_guards.py` and the
 focused tests below. Update `BIDIRECTIONAL` as cycles disappear.
 Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
+#### #2 — Inject balance notifications
+
+**Status:** Implemented (pending the shipment gate). **Priority:** P2.
+
+`Exchange` accepts a `balance_notifier` and forwards it to
+`ExchangeBalanceManager`, which publishes through the orders-owned
+`BalanceNotifier` protocol. The existing `accumulation_input_notifications`
+singleton is injected outside orders by the DCA engine/lifecycle, the
+signal plugins, green phase, the accumulation adapter, `app.py` and
+`runtime_services`; history-only exchange owners stay unwired. The guard
+exception was removed (five pairs become four) and the reintroduced import
+is rejected explicitly. `BIDIRECTIONAL` is unchanged: accumulation ↔
+orders remains while #4 and #5 remain.
+
+- **Seam** — Pass a notifier with `connected` and `publish()` through
+  `Exchange` in `orders/exchange/transport.py` to `ExchangeBalanceManager`
+  in `orders/exchange/balances.py`. Wire the existing accumulation notifier
+  outside orders. Check production construction sites so wallet changes
+  still reach the active listener.
+- **Invariant** — On a connected refresh, compare independent snapshots of
+  `free` and `used`. Publish once after updating the cache on the first
+  snapshot or a change. Cache hits, unchanged balances and disconnected
+  refreshes stay silent. Preserve late attachment and detachment.
+- **Guard** — Remove only the `orders.exchange.balances` →
+  `accumulation.notifications` exception (five pairs become four). Test
+  that reintroducing it fails. Keep accumulation and orders in
+  `BIDIRECTIONAL` while #4 and #5 remain.
+- **Verify** — Replace the balances module patch in
+  `test_accumulation_notifications.py` with notifier injection. Cover
+  cache hits, forced refreshes, changes to either balance field and
+  listener lifecycle in `test_exchange_balance_manager.py`. Verify
+  delivery through the production exchange wiring with a stubbed exchange.
+
 #### #1 — Give orders a recovery protocol
 
-**Status:** Implemented on `codex/phase-4-recovery-protocol` (pending the
-shipment gate). The orders-owned `PlacementRecoveryLifecycle` protocol now
-lives in `placement/recovery_entry.py` and `DcaOrderLifecycle` implements it
-structurally; the guard exception was removed (six pairs become five) and the
-reintroduced import is rejected explicitly. **Priority:** P2.
+**Status:** Merged in [PR #237](https://github.com/TBMoonwalker/moonwalker/pull/237)
+at `2dc050ea`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51033789961)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51033789487)
+passed on `main`.
 
-- **Seam** — Replace the concrete DCA import in `placement/recovery_entry.py`
-  with an orders-owned protocol implemented by `DcaOrderLifecycle`.
-  Include only the exchange, placement intents, recovery handler builder,
-  writable reconciler factory and async close used by `PlacementRecoveryEntry`.
-- **Invariant** — Read accumulation recovery at call time, reconcile before
-  producers start and close the shared exchange even on failure. Keep
-  operator repair on the same recovery path. Preserve TP accounting behavior.
-- **Guard** — Remove only the `orders.placement.recovery_entry` →
-  `dca.order_lifecycle` exception (six pairs become five). Use a remaining
-  pair for the stale-exception test and reject the removed import explicitly.
-  Keep DCA and orders in `BIDIRECTIONAL` while #3 and #6 remain.
-- **Verify** — Extend `test_placement_recovery_entry.py` and
-  `test_placement_reconciliation.py`. Follow `test_manual_orders_proof.py`
-  with a fresh DCA lifecycle, real `PlacementRecoveryEntry.reconcile_placement_intents`,
-  temporary SQLite and a stub at the ccxt boundary. The crash worker alone
-  cannot prove production wiring. Keep the 100% branch coverage threshold
-  for `recovery_entry.py` and run the backend mypy check.
+`DcaOrderLifecycle` implements the orders-owned `PlacementRecoveryLifecycle`
+protocol in `placement/recovery_entry.py` structurally. The dependency
+guard rejects the former DCA import. Five exception pairs remain after #1.
+Keep the late binding of accumulation recovery, shared operator repair path
+and exchange cleanup on failure covered by `test_placement_recovery_entry.py`
+and `test_placement_reconciliation.py`.
 
 #### #7 — Assign transaction ownership and remove four ledger → orders imports
 
-**Status:** Merged in PR #236. Orders owns both take-profit limit writes.
+**Status:** Merged in [PR #236](https://github.com/TBMoonwalker/moonwalker/pull/236) at `185924da`.
+Orders owns both take-profit limit writes.
 `persist_tp_limit_arming` and `persist_tp_limit_cancellation` now live in
 `orders/contracts/order_persistence.py`. DCA calls them directly and injects
 them into `PlacementRecoveryHandler`. The ledger uses the trading helpers
@@ -192,14 +210,6 @@ refreshed in the same PR.
 **Effort:** S
 **Priority:** P3
 **Depends on:** None
-
-#### #2 — Inject balance notifications
-
-- **Seam** — Inject the accumulation notifier into `exchange/balances.py`.
-- **Invariant** — Publish after updating the cache only when connected and
-  the free or used balances change. Cache hits remain silent.
-- **Verify** — Cover disconnected, unchanged and changed balances in
-  `test_exchange_balance_manager.py` and `test_accumulation_notifications.py`.
 
 #### #3 — Share recovery sizing calculations
 
