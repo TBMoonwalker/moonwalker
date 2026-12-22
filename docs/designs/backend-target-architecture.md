@@ -126,7 +126,7 @@ backend/
   helper/                               cross-cutting foundations (unchanged)
   service/
     __init__.py  runtime_services.py    composition root (unchanged location)
-    trading/                            Shared trading definitions and calculations (4 files + lazy surface, 305 LOC)
+    trading/                            Shared trading definitions and calculations (5 files + lazy surface, 468 LOC)
     config/                             configuration (7 files → 6 modules)
     marketdata/                         market data (9 files → 4 modules)
       data.py  indicators.py  enrichment.py  housekeeper.py
