@@ -7,9 +7,12 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from service.accumulation.contracts import AccumulationIdentity
 from service.orders.contracts.order_requests import normalize_order_symbol
-from service.trading import TradeLifecycleMode, parse_lifecycle_mode
+from service.trading import (
+    AccumulationIdentity,
+    TradeLifecycleMode,
+    parse_lifecycle_mode,
+)
 
 
 def _stable_revision(value: Any) -> str:

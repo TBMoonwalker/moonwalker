@@ -18,6 +18,7 @@ CRITICAL_MODULE_BRANCH_FLOORS = {
     "backend/service/coin_market_cap.py": 76.0,
     "backend/service/config.py": 72.0,
     "backend/service/dca/decision.py": 100.0,
+    "backend/service/trading/accumulation_identity.py": 100.0,
     "backend/service/dca/finalization.py": 69.6,
     "backend/service/dca/order_lifecycle.py": 73.0,
     "backend/service/orders/contracts/lifecycle_mutation.py": 100.0,

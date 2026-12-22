@@ -24,6 +24,7 @@ Edge = tuple[str, str]
 # the approved exception endpoints in the same commit as each mechanical move.
 MEMBERS = {
     "trading": [
+        "trading.accumulation_identity",
         "trading.lifecycle_types",
         "trading.trade_math",
         "trading.trading_contracts",
@@ -172,7 +173,6 @@ ROOTS = {
 EXCEPTIONS: set[Edge] = {
     ("service.orders.admission.trading_controls", "service.dca.order_lifecycle"),
     ("service.orders.admission.capital_budget", "service.accumulation.contracts"),
-    ("service.orders.contracts.lifecycle_snapshot", "service.accumulation.contracts"),
 }
 
 
@@ -376,6 +376,11 @@ def test_context_boundaries() -> None:
         (
             "service.orders.contracts.order_persistence",
             "service.dca.recovery_sizing",
+        ),
+        # Phase 4 #4: the shared accumulation identity removed this import; it must stay rejected.
+        (
+            "service.orders.contracts.lifecycle_snapshot",
+            "service.accumulation.contracts",
         ),
     ],
 )

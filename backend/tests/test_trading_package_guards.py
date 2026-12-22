@@ -37,6 +37,9 @@ from service.trading import __all__ as PUBLIC_SURFACE
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 CURATED_SURFACE = [
+    "AccumulationIdentity",
+    "AccumulationLifecycle",
+    "AccumulationStateError",
     "BuyIntent",
     "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION",
     "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT",
@@ -85,6 +88,9 @@ EXPECTED_CONSTANT_OWNERS = {
 }
 
 EXPECTED_OWNERS = {
+    "AccumulationIdentity": "service.trading.accumulation_identity",
+    "AccumulationLifecycle": "service.trading.accumulation_identity",
+    "AccumulationStateError": "service.trading.accumulation_identity",
     "BuyIntent": "service.trading.trading_contracts",
     "SellIntent": "service.trading.trading_contracts",
     "TradeCloseReason": "service.trading.lifecycle_types",
@@ -174,7 +180,7 @@ def _resolution_probe(owners: dict[str, str]) -> str:
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     """Every curated name resolves to its owner module on first access.
 
-    Value: protects=all thirty-one lazy exports against a missing, wrong, or
+    Value: protects=all thirty-four lazy exports against a missing, wrong, or
     aliased _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a
     name, resolves it to the wrong module, or resolves it to a different
     object than the owner module exports under that name; why_new=the Phase

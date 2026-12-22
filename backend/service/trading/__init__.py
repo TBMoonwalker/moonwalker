@@ -13,6 +13,15 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from service.trading.accumulation_identity import (
+        AccumulationIdentity as AccumulationIdentity,
+    )
+    from service.trading.accumulation_identity import (
+        AccumulationLifecycle as AccumulationLifecycle,
+    )
+    from service.trading.accumulation_identity import (
+        AccumulationStateError as AccumulationStateError,
+    )
     from service.trading.lifecycle_types import TradeCloseReason as TradeCloseReason
     from service.trading.lifecycle_types import TradeExposureState as TradeExposureState
     from service.trading.lifecycle_types import TradeLifecycleMode as TradeLifecycleMode
@@ -90,6 +99,9 @@ if TYPE_CHECKING:
     from service.trading.trading_contracts import SellIntent as SellIntent
 
 __all__ = [
+    "AccumulationIdentity",
+    "AccumulationLifecycle",
+    "AccumulationStateError",
     "BuyIntent",
     "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION",
     "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT",
@@ -124,6 +136,9 @@ __all__ = [
 ]
 
 _LAZY_EXPORTS = {
+    "AccumulationIdentity": "service.trading.accumulation_identity",
+    "AccumulationLifecycle": "service.trading.accumulation_identity",
+    "AccumulationStateError": "service.trading.accumulation_identity",
     "BuyIntent": "service.trading.trading_contracts",
     "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION": "service.trading.recovery_sizing",
     "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT": "service.trading.recovery_sizing",
