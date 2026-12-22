@@ -38,7 +38,17 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 CURATED_SURFACE = [
     "BuyIntent",
+    "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION",
+    "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT",
+    "DEFAULT_EXECUTION_DRIFT_MIN_PERCENT",
+    "DEFAULT_RECOVERY_MAX_DEAL_QUOTE",
+    "LEGACY_SIZING_MODE",
+    "RECOVERY_SHADOW_MODE",
+    "RECOVERY_SIZING_MODES",
+    "RECOVERY_TARGET_MODE",
+    "RecoverySizingPolicy",
     "SellIntent",
+    "TRADING_ATR_TIMEFRAME",
     "TradeCloseReason",
     "TradeExposureState",
     "TradeLifecycleMode",
@@ -52,12 +62,27 @@ CURATED_SURFACE = [
     "format_trade_datetime",
     "has_fee_inclusive_cost",
     "normalize_close_reason",
+    "normalize_recovery_sizing_mode",
     "normalize_trade_datetime",
     "parse_date_to_ms",
     "parse_lifecycle_mode",
     "resolve_mission_pause_fields",
     "trade_datetime_from_ms",
 ]
+
+# Constants carry no __module__, so they resolve by identity alone; the
+# __module__-checked EXPECTED_OWNERS below covers classes and functions.
+EXPECTED_CONSTANT_OWNERS = {
+    "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION": "service.trading.recovery_sizing",
+    "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT": "service.trading.recovery_sizing",
+    "DEFAULT_EXECUTION_DRIFT_MIN_PERCENT": "service.trading.recovery_sizing",
+    "DEFAULT_RECOVERY_MAX_DEAL_QUOTE": "service.trading.recovery_sizing",
+    "LEGACY_SIZING_MODE": "service.trading.recovery_sizing",
+    "RECOVERY_SHADOW_MODE": "service.trading.recovery_sizing",
+    "RECOVERY_SIZING_MODES": "service.trading.recovery_sizing",
+    "RECOVERY_TARGET_MODE": "service.trading.recovery_sizing",
+    "TRADING_ATR_TIMEFRAME": "service.trading.recovery_sizing",
+}
 
 EXPECTED_OWNERS = {
     "BuyIntent": "service.trading.trading_contracts",
@@ -75,7 +100,9 @@ EXPECTED_OWNERS = {
     "format_trade_datetime": "service.trading.trade_math",
     "has_fee_inclusive_cost": "service.trading.trade_math",
     "normalize_close_reason": "service.trading.lifecycle_types",
+    "normalize_recovery_sizing_mode": "service.trading.recovery_sizing",
     "normalize_trade_datetime": "service.trading.trade_math",
+    "RecoverySizingPolicy": "service.trading.recovery_sizing",
     "parse_date_to_ms": "service.trading.trade_math",
     "parse_lifecycle_mode": "service.trading.lifecycle_types",
     "resolve_mission_pause_fields": "service.trading.lifecycle_types",
@@ -147,7 +174,7 @@ def _resolution_probe(owners: dict[str, str]) -> str:
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     """Every curated name resolves to its owner module on first access.
 
-    Value: protects=all twenty lazy exports against a missing, wrong, or
+    Value: protects=all thirty-one lazy exports against a missing, wrong, or
     aliased _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a
     name, resolves it to the wrong module, or resolves it to a different
     object than the owner module exports under that name; why_new=the Phase
@@ -157,8 +184,40 @@ def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     __module__-only check; seam=none (fresh-process probe); no_claim=runtime
     wiring beyond attribute resolution.
     """
-    assert set(EXPECTED_OWNERS) == set(CURATED_SURFACE)
+    assert set(EXPECTED_OWNERS).isdisjoint(EXPECTED_CONSTANT_OWNERS)
+    assert set(EXPECTED_OWNERS) | set(EXPECTED_CONSTANT_OWNERS) == set(CURATED_SURFACE)
     stdout = _run_probe(_resolution_probe(EXPECTED_OWNERS), tmp_path)
+    assert stdout == "resolved"
+
+
+def _constant_resolution_probe(owners: dict[str, str]) -> str:
+    """Build the probe that resolves every curated constant by identity."""
+    checks = "\n".join(
+        f"_exported = getattr(service.trading, {name!r})\n"
+        f"assert _exported is getattr(import_module({owner!r}), {name!r}), {name!r}\n"
+        for name, owner in owners.items()
+    )
+    return (
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.trading\n"
+        "assert not [n for n in sys.modules if n.startswith('service.trading.')]\n"
+        f"{checks}\n"
+        "print('resolved')\n"
+    )
+
+
+def test_public_surface_constants_resolve_lazily(tmp_path: Path) -> None:
+    """Every curated constant resolves to its owner module on first access.
+
+    Value: protects=the Phase 4 #3 recovery-sizing constants against a
+    missing or aliased _LAZY_EXPORTS mapping; fails_when=a constant stops
+    resolving or resolves to a different object than the owner module
+    exports under that name; why_new=constants carry no __module__, so the
+    class/function probe cannot pin them; seam=none (fresh-process probe);
+    no_claim=runtime wiring beyond attribute resolution.
+    """
+    stdout = _run_probe(_constant_resolution_probe(EXPECTED_CONSTANT_OWNERS), tmp_path)
     assert stdout == "resolved"
 
 

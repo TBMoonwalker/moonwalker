@@ -180,7 +180,7 @@ unknown acceptance is resolved by lookup, never by resubmission
 | --- | --- |
 | Ticker intake and exit stack | [dca/engine.py](../backend/service/dca/engine.py) |
 | Pure exit/SO calculations | [dca/decision.py](../backend/service/dca/decision.py), [dca/math.py](../backend/service/dca/math.py) |
-| Recovery sizing | [dca/recovery_sizing.py](../backend/service/dca/recovery_sizing.py) |
+| Recovery sizing | [trading/recovery_sizing.py](../backend/service/trading/recovery_sizing.py) (shared policy definitions), [dca/recovery_sizing.py](../backend/service/dca/recovery_sizing.py) (config-to-policy building and sizing calculations) |
 | Trailing TP state | [dca/tp_state.py](../backend/service/dca/tp_state.py) |
 | Locked execution and TP limits | [dca/order_lifecycle.py](../backend/service/dca/order_lifecycle.py) |
 | Snapshot identity | [orders/contracts/lifecycle_snapshot.py](../backend/service/orders/contracts/lifecycle_snapshot.py) |

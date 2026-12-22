@@ -21,11 +21,6 @@ from service.ai_trust import (
 )
 from service.analytics import Analytics
 from service.database import run_sqlite_write_with_retry
-from service.dca.recovery_sizing import (
-    LEGACY_SIZING_MODE,
-    RecoverySizingPolicy,
-    normalize_recovery_sizing_mode,
-)
 from service.orders.contracts.persistence_records import (
     ClosedTradePersistenceRecord,
     ClosedTradeSummaryRecord,
@@ -48,9 +43,12 @@ from service.orders.placement.intents import (
 from service.replay_candles import archive_replay_candles_for_deal
 from service.replay_repair_queue import replay_repair_queue
 from service.trading import (
+    LEGACY_SIZING_MODE,
+    RecoverySizingPolicy,
     TradeExposureState,
     TradeLifecycleMode,
     format_trade_datetime,
+    normalize_recovery_sizing_mode,
     parse_date_to_ms,
     trade_datetime_from_ms,
 )

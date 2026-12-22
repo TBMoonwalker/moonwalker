@@ -191,6 +191,160 @@ def test_policy_round_trip_normalizes_invalid_values() -> None:
     assert policy.maximum_recovery_percent == 20.0
 
 
+def test_shared_policy_definitions_are_one_object() -> None:
+    # Value: protects=all eleven trading recovery-sizing definitions re-exported
+    # by service.dca.recovery_sizing (policy class, normalizer and every
+    # sizing-mode/default constant) against a silent redefinition or dropped
+    # re-export; fails_when=any dca name is a different object, its value
+    # drifts from the trading literal, it disappears from dca.__all__, or a
+    # shared name is bound locally instead of imported from service.trading
+    # (an `is` check alone cannot catch a locally redefined interned string
+    # constant such as LEGACY_SIZING_MODE);
+    # why_new=the previous check covered only three of the eleven names, so
+    # forking e.g. RECOVERY_SIZING_MODES or a drift default passed green;
+    # seam=none; no_claim=runtime wiring beyond identity and literal values.
+    import service.trading
+    from service.dca import recovery_sizing as dca_recovery_sizing
+
+    shared_names = [
+        "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION",
+        "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT",
+        "DEFAULT_EXECUTION_DRIFT_MIN_PERCENT",
+        "DEFAULT_RECOVERY_MAX_DEAL_QUOTE",
+        "LEGACY_SIZING_MODE",
+        "RECOVERY_SHADOW_MODE",
+        "RECOVERY_SIZING_MODES",
+        "RECOVERY_TARGET_MODE",
+        "TRADING_ATR_TIMEFRAME",
+        "RecoverySizingPolicy",
+        "normalize_recovery_sizing_mode",
+    ]
+    for name in shared_names:
+        assert getattr(dca_recovery_sizing, name) is getattr(service.trading, name), (
+            name
+        )
+        assert name in dca_recovery_sizing.__all__, name
+    assert service.trading.LEGACY_SIZING_MODE == "legacy_factors"
+    assert service.trading.RECOVERY_SHADOW_MODE == "recovery_shadow"
+    assert service.trading.RECOVERY_TARGET_MODE == "recovery_target"
+    assert service.trading.TRADING_ATR_TIMEFRAME == "trading"
+    assert service.trading.DEFAULT_RECOVERY_MAX_DEAL_QUOTE == 250.0
+    assert service.trading.DEFAULT_EXECUTION_DRIFT_ATR_FRACTION == 0.25
+    assert service.trading.DEFAULT_EXECUTION_DRIFT_MIN_PERCENT == 0.15
+    assert service.trading.DEFAULT_EXECUTION_DRIFT_MAX_PERCENT == 0.5
+    assert service.trading.RECOVERY_SIZING_MODES == frozenset(
+        {"legacy_factors", "recovery_shadow", "recovery_target"}
+    )
+    # Identity alone cannot catch a locally redefined interned string
+    # constant, so pin the import shape: every shared name must be imported
+    # from service.trading and never assigned locally.
+    import ast
+    from pathlib import Path
+
+    module_path = Path(dca_recovery_sizing.__file__)
+    tree = ast.parse(module_path.read_text(encoding="utf-8"))
+    imported = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "service.trading"
+        for alias in node.names
+    }
+    assert set(shared_names) <= imported, set(shared_names) - imported
+
+    def _bound_names(target: ast.AST) -> set[str]:
+        if isinstance(target, ast.Name):
+            return {target.id}
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return set().union(*(_bound_names(elt) for elt in target.elts))
+        return set()
+
+    locally_bound: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                locally_bound |= _bound_names(target)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            locally_bound |= _bound_names(node.target)
+    assert not (set(shared_names) & locally_bound)
+
+
+def test_trading_policy_from_dict_normalizes_nonfinite_and_bool_strings() -> None:
+    # Value: protects=RecoverySizingPolicy.from_dict on the trading public
+    # surface against non-finite/non-numeric persisted values and string
+    # booleans leaking into a snapshotted policy; fails_when=_float_value
+    # accepts inf/nan or text, _bool_value misses "off"/"yes", drift
+    # max/min ordering or the blank-timeframe fallback breaks;
+    # why_new=existing round-trip coverage exercised only atr_length,
+    # spacing_step_scale and recovery-percent clamps;
+    # seam=none; no_claim=config-to-policy building (covered by
+    # build_recovery_sizing_policy tests).
+    from service.trading import RecoverySizingPolicy
+
+    defaults = RecoverySizingPolicy.from_dict(None)
+    assert defaults.mode == "legacy_factors"
+    assert defaults.atr_length == 14
+    assert defaults.maximum_deal_quote == 250.0
+
+    policy = RecoverySizingPolicy.from_dict(
+        {
+            "mode": "recovery_target",
+            "atr_length": "bad",
+            "atr_timeframe": "   ",
+            "maximum_deal_quote": float("inf"),
+            "spacing_atr_multiplier": "bogus",
+            "spacing_step_scale": float("nan"),
+            "minimum_recovery_percent": -5.0,
+            "execution_guard_enabled": " OFF ",
+            "execution_drift_min_percent": -1.0,
+            "execution_drift_max_percent": 0.1,
+        }
+    )
+    assert policy.atr_length == 14
+    assert policy.atr_timeframe == "1h"
+    assert policy.maximum_deal_quote == 250.0
+    assert policy.spacing_atr_multiplier == 3.0
+    assert policy.spacing_step_scale == 1.6
+    assert policy.minimum_recovery_percent == 0.0
+    assert policy.execution_guard_enabled is False
+    assert policy.execution_drift_min_percent == 0.0
+    assert policy.execution_drift_max_percent == 0.1
+
+    ordered = RecoverySizingPolicy.from_dict(
+        {
+            "execution_guard_enabled": "yes",
+            "execution_drift_min_percent": 0.4,
+            "execution_drift_max_percent": 0.1,
+        }
+    )
+    assert ordered.execution_guard_enabled is True
+    assert ordered.execution_drift_max_percent == 0.4
+
+
+def test_normalize_recovery_sizing_mode_rejects_non_string_values() -> None:
+    # Value: protects=normalize_recovery_sizing_mode against non-string
+    # persisted values and the legacy passthrough; fails_when=a truthy
+    # non-string (e.g. 123 or True) is accepted as a mode or
+    # "legacy_factors" itself is rewritten;
+    # why_new=existing coverage checked only strings, None and "";
+    # seam=none; no_claim=case/whitespace handling (covered separately).
+    from service.trading import normalize_recovery_sizing_mode
+
+    assert normalize_recovery_sizing_mode("legacy_factors") == "legacy_factors"
+    assert normalize_recovery_sizing_mode("Recovery_Shadow") == "recovery_shadow"
+    assert normalize_recovery_sizing_mode(123) == "legacy_factors"
+    assert normalize_recovery_sizing_mode(True) == "legacy_factors"
+
+
+def test_normalize_recovery_sizing_mode_falls_back_to_legacy() -> None:
+    from service.trading import normalize_recovery_sizing_mode
+
+    assert normalize_recovery_sizing_mode("recovery_shadow") == "recovery_shadow"
+    assert normalize_recovery_sizing_mode(" RECOVERY_TARGET ") == "recovery_target"
+    assert normalize_recovery_sizing_mode("bogus") == "legacy_factors"
+    assert normalize_recovery_sizing_mode(None) == "legacy_factors"
+    assert normalize_recovery_sizing_mode("") == "legacy_factors"
+
+
 def test_policy_inherits_trading_timeframe_and_recovery_step_default() -> None:
     inherited = build_recovery_sizing_policy(
         {
