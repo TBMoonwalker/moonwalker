@@ -4,8 +4,9 @@
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
-**Next up** — Slice #2 is implemented (pending the shipment gate).
-Slices #7 and #1 have merged. Keep the open #7 failure-path fixes in separate PRs.
+**Next up** — Slice #3 is implemented (pending the shipment gate).
+Slices #7, #1 and #2 have merged. Keep the open #7 failure-path fixes in
+separate PRs.
 
 Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
 [admission (#233)](https://github.com/TBMoonwalker/moonwalker/pull/233) and
@@ -27,38 +28,54 @@ guard, `test_orders_package_guards.py`, `test_orders_split_guards.py` and the
 focused tests below. Update `BIDIRECTIONAL` as cycles disappear.
 Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
-#### #2 — Inject balance notifications
+#### #3 — Share recovery sizing calculations
 
 **Status:** Implemented (pending the shipment gate). **Priority:** P2.
 
-`Exchange` accepts a `balance_notifier` and forwards it to
-`ExchangeBalanceManager`, which publishes through the orders-owned
-`BalanceNotifier` protocol. The existing `accumulation_input_notifications`
-singleton is injected outside orders by the DCA engine/lifecycle, the
-signal plugins, green phase, the accumulation adapter, `app.py` and
-`runtime_services`; history-only exchange owners stay unwired. The guard
-exception was removed (five pairs become four) and the reintroduced import
-is rejected explicitly. `BIDIRECTIONAL` is unchanged: accumulation ↔
-orders remains while #4 and #5 remain.
+The pure policy definitions moved unchanged into
+`service.trading.recovery_sizing` and are exposed through the lazy
+`service.trading` public surface (31 curated names); `dca/recovery_sizing.py`
+keeps the config-to-policy building and sizing calculations and re-exports
+the shared definitions, so DCA, backtest and configuration import sites keep
+working against one definition. `orders/contracts/order_persistence.py` now
+imports the policy from `service.trading`. The guard exception was removed
+(four pairs become three) and the reintroduced import is rejected explicitly;
+`BIDIRECTIONAL` is unchanged: `dca` ↔ `orders` remains while #6 remains.
 
-- **Seam** — Pass a notifier with `connected` and `publish()` through
-  `Exchange` in `orders/exchange/transport.py` to `ExchangeBalanceManager`
-  in `orders/exchange/balances.py`. Wire the existing accumulation notifier
-  outside orders. Check production construction sites so wallet changes
-  still reach the active listener.
-- **Invariant** — On a connected refresh, compare independent snapshots of
-  `free` and `used`. Publish once after updating the cache on the first
-  snapshot or a change. Cache hits, unchanged balances and disconnected
-  refreshes stay silent. Preserve late attachment and detachment.
-- **Guard** — Remove only the `orders.exchange.balances` →
-  `accumulation.notifications` exception (five pairs become four). Test
-  that reintroducing it fails. Keep accumulation and orders in
-  `BIDIRECTIONAL` while #4 and #5 remain.
-- **Verify** — Replace the balances module patch in
-  `test_accumulation_notifications.py` with notifier injection. Cover
-  cache hits, forced refreshes, changes to either balance field and
-  listener lifecycle in `test_exchange_balance_manager.py`. Verify
-  delivery through the production exchange wiring with a stubbed exchange.
+- **Seam** — Remove the dependency from `orders/contracts/order_persistence.py`
+  on `dca/recovery_sizing.py`. Share one definition of `RecoverySizingPolicy`,
+  `normalize_recovery_sizing_mode` and `LEGACY_SIZING_MODE` with DCA.
+  Prefer the lazy `service.trading` API for these pure definitions. Keep
+  trading independent of orders and DCA, and leave orchestration in DCA.
+- **Invariant** — Preserve policy serialization and round trips, fallback
+  to legacy mode, rounding and persisted sizing decisions for
+  `legacy_factors`, `recovery_shadow` and `recovery_target`. Check existing
+  DCA, backtest and configuration callers for import compatibility.
+- **Guard** — Remove only the `orders.contracts.order_persistence` →
+  `dca.recovery_sizing` exception (four pairs become three). Retarget
+  `test_exception_replacement` to a remaining pair and explicitly reject
+  reintroducing the removed import. Keep DCA and orders in `BIDIRECTIONAL`
+  until #6 removes the lazy lifecycle import.
+- **Verify** — Run `test_dca_recovery_sizing.py`, `test_order_persistence.py`,
+  `test_dca_recovery_runtime.py` and `test_dca_golden_baseline.py` with
+  unchanged expected results. Check invalid policy inputs and open-trade policy snapshots.
+  Verify legacy safety orders leave recovery fields untouched while shadow
+  and target orders persist the decision JSON. Run `test_trading_package_guards.py` and
+  backend mypy alongside the shared checks above.
+
+#### #2 — Inject balance notifications
+
+**Status:** Merged in [PR #238](https://github.com/TBMoonwalker/moonwalker/pull/238)
+at `3247569f`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51099829584)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51099828047)
+passed on `main`.
+
+`Exchange` forwards the injected `BalanceNotifier` to `ExchangeBalanceManager`.
+Production callers supply the existing accumulation notifier outside orders.
+History-only callers stay unwired. The guard rejects the old import and four
+exception pairs remain after #2. Keep the cache and notification behavior
+covered by `test_exchange_balance_manager.py` and
+`test_accumulation_notifications.py`.
 
 #### #1 — Give orders a recovery protocol
 
@@ -210,15 +227,6 @@ refreshed in the same PR.
 **Effort:** S
 **Priority:** P3
 **Depends on:** None
-
-#### #3 — Share recovery sizing calculations
-
-- **Seam** — Extract the pure sizing policy and normalization used by
-  `contracts/order_persistence.py` from `dca/recovery_sizing.py` into orders
-  or `service.trading`. Keep DCA orchestration in DCA.
-- **Invariant** — Preserve legacy defaults, rounding and persisted sizing.
-- **Verify** — Run `test_dca_recovery_sizing.py`, `test_order_persistence.py`
-  and `test_dca_golden_baseline.py` against unchanged expected values.
 
 #### #4 — Share accumulation identity
 

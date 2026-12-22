@@ -95,6 +95,15 @@ All notable changes to Moonwalker are documented in this file.
   the existing accumulation notifier, so cache hits, unchanged balances and
   disconnected refreshes stay silent exactly as before. The dependency guards
   now reject the removed import explicitly (five exception pairs become four).
+- **Order persistence no longer depends on the DCA mode engine for recovery
+  sizing.** The shared recovery-sizing policy (`RecoverySizingPolicy`,
+  `normalize_recovery_sizing_mode` and the sizing-mode constants) now lives
+  in the trading package's public surface, with DCA re-exporting it and
+  keeping only the config-to-policy building and sizing calculations —
+  Phase 4 slice #3 of the approved backend target architecture. Policy
+  serialization, legacy-mode fallback and persisted sizing decisions are
+  unchanged, and the dependency guards now reject the removed import
+  explicitly (four exception pairs become three).
 
 ### Fixed
 

@@ -191,6 +191,31 @@ def test_policy_round_trip_normalizes_invalid_values() -> None:
     assert policy.maximum_recovery_percent == 20.0
 
 
+def test_shared_policy_definitions_are_one_object() -> None:
+    """DCA re-exports the trading policy definitions, it does not redefine them."""
+    import service.trading
+    from service.dca import recovery_sizing as dca_recovery_sizing
+
+    assert (
+        dca_recovery_sizing.RecoverySizingPolicy is service.trading.RecoverySizingPolicy
+    )
+    assert (
+        dca_recovery_sizing.normalize_recovery_sizing_mode
+        is service.trading.normalize_recovery_sizing_mode
+    )
+    assert dca_recovery_sizing.LEGACY_SIZING_MODE is service.trading.LEGACY_SIZING_MODE
+
+
+def test_normalize_recovery_sizing_mode_falls_back_to_legacy() -> None:
+    from service.trading import normalize_recovery_sizing_mode
+
+    assert normalize_recovery_sizing_mode("recovery_shadow") == "recovery_shadow"
+    assert normalize_recovery_sizing_mode(" RECOVERY_TARGET ") == "recovery_target"
+    assert normalize_recovery_sizing_mode("bogus") == "legacy_factors"
+    assert normalize_recovery_sizing_mode(None) == "legacy_factors"
+    assert normalize_recovery_sizing_mode("") == "legacy_factors"
+
+
 def test_policy_inherits_trading_timeframe_and_recovery_step_default() -> None:
     inherited = build_recovery_sizing_policy(
         {

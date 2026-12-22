@@ -299,6 +299,86 @@ def test_open_trade_dca_defaults_preserve_recovery_policy_snapshot() -> None:
     assert json.loads(defaults["dca_policy_json"])["maximum_deal_quote"] == 250.0
 
 
+def test_open_trade_dca_defaults_normalize_invalid_policy_snapshot() -> None:
+    defaults = persistence_module._build_open_trade_dca_defaults(
+        {
+            "price": 100.0,
+            "metadata_json": json.dumps(
+                {
+                    "dca_policy": {
+                        "mode": "bogus",
+                        "atr_length": 1,
+                        "maximum_recovery_percent": 10,
+                    }
+                }
+            ),
+        }
+    )
+
+    assert defaults["dca_sizing_mode"] == "legacy_factors"
+    snapshot = json.loads(str(defaults["dca_policy_json"]))
+    assert snapshot["atr_length"] == 2
+    assert snapshot["maximum_recovery_percent"] == 12.0
+    assert snapshot["maximum_deal_quote"] == 250.0
+
+
+def _safety_order_payload(decision: Any) -> dict[str, Any]:
+    return {
+        "price": 0.495,
+        "metadata_json": json.dumps({"recovery_so": decision}),
+    }
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        {"mode": "legacy_factors", "atr_percent": 1.5},
+        {"mode": "bogus", "atr_percent": 1.5},
+        {"atr_percent": 1.5},
+    ],
+)
+def test_safety_order_dca_updates_leave_legacy_decisions_untouched(
+    decision: dict[str, Any],
+) -> None:
+    assert (
+        persistence_module._build_safety_order_dca_updates(
+            _safety_order_payload(decision)
+        )
+        == {}
+    )
+
+
+@pytest.mark.parametrize("mode", ["recovery_shadow", "recovery_target"])
+def test_safety_order_dca_updates_persist_shadow_and_target_decisions(
+    mode: str,
+) -> None:
+    decision = {"mode": mode, "atr_percent": 1.5, "target_recovery_percent": 12.0}
+
+    updates = persistence_module._build_safety_order_dca_updates(
+        _safety_order_payload(decision)
+    )
+
+    assert updates["dca_reference_price"] == 0.495
+    assert updates["dca_reference_atr_percent"] == 1.5
+    assert updates["dca_next_trigger_price"] == 0.0
+    assert json.loads(str(updates["dca_last_decision_json"])) == decision
+
+
+def test_safety_order_dca_updates_ignore_non_dict_decision() -> None:
+    assert (
+        persistence_module._build_safety_order_dca_updates(
+            _safety_order_payload("recovery_target")
+        )
+        == {}
+    )
+    assert (
+        persistence_module._build_safety_order_dca_updates(
+            {"price": 0.495, "metadata_json": "{}"}
+        )
+        == {}
+    )
+
+
 async def _async_value(value: Any) -> Any:
     return value
 

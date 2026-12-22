@@ -28,6 +28,7 @@ MEMBERS = {
         "trading.trade_math",
         "trading.trading_contracts",
         "trading.trade_lifecycle_config",
+        "trading.recovery_sizing",
     ],
     "config": [
         "config",
@@ -169,7 +170,6 @@ ROOTS = {
 # Phase 4 removes each pair when its replacement is proven. A freed slot
 # cannot be reused for a different source or a different target.
 EXCEPTIONS: set[Edge] = {
-    ("service.orders.contracts.order_persistence", "service.dca.recovery_sizing"),
     ("service.orders.admission.trading_controls", "service.dca.order_lifecycle"),
     ("service.orders.admission.capital_budget", "service.accumulation.contracts"),
     ("service.orders.contracts.lifecycle_snapshot", "service.accumulation.contracts"),
@@ -372,6 +372,11 @@ def test_context_boundaries() -> None:
             "service.orders.exchange.balances",
             "service.accumulation.notifications",
         ),
+        # Phase 4 #3: the shared trading policy removed this import; it must stay rejected.
+        (
+            "service.orders.contracts.order_persistence",
+            "service.dca.recovery_sizing",
+        ),
     ],
 )
 def test_forbidden_edge(edge: Edge) -> None:
@@ -417,11 +422,11 @@ def test_facade_import_cannot_hide_reverse_arrow(statement: str, expected: str) 
 def test_exception_replacement() -> None:
     """A same-count target swap must not inherit an old exception."""
     edges = EXCEPTIONS - {
-        ("service.orders.contracts.order_persistence", "service.dca.recovery_sizing")
+        ("service.orders.admission.trading_controls", "service.dca.order_lifecycle")
     }
     with pytest.raises(AssertionError, match="Remove stale exceptions"):
         _check_boundaries(edges)
-    edges.add(("service.orders.contracts.order_persistence", "service.dca.engine"))
+    edges.add(("service.orders.admission.trading_controls", "service.dca.engine"))
     with pytest.raises(AssertionError, match="Unexpected dependencies"):
         _check_boundaries(edges)
 

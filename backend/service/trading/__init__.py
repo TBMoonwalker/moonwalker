@@ -25,6 +25,37 @@ if TYPE_CHECKING:
     from service.trading.lifecycle_types import (
         resolve_mission_pause_fields as resolve_mission_pause_fields,
     )
+    from service.trading.recovery_sizing import (
+        DEFAULT_EXECUTION_DRIFT_ATR_FRACTION as DEFAULT_EXECUTION_DRIFT_ATR_FRACTION,
+    )
+    from service.trading.recovery_sizing import (
+        DEFAULT_EXECUTION_DRIFT_MAX_PERCENT as DEFAULT_EXECUTION_DRIFT_MAX_PERCENT,
+    )
+    from service.trading.recovery_sizing import (
+        DEFAULT_EXECUTION_DRIFT_MIN_PERCENT as DEFAULT_EXECUTION_DRIFT_MIN_PERCENT,
+    )
+    from service.trading.recovery_sizing import (
+        DEFAULT_RECOVERY_MAX_DEAL_QUOTE as DEFAULT_RECOVERY_MAX_DEAL_QUOTE,
+    )
+    from service.trading.recovery_sizing import LEGACY_SIZING_MODE as LEGACY_SIZING_MODE
+    from service.trading.recovery_sizing import (
+        RECOVERY_SHADOW_MODE as RECOVERY_SHADOW_MODE,
+    )
+    from service.trading.recovery_sizing import (
+        RECOVERY_SIZING_MODES as RECOVERY_SIZING_MODES,
+    )
+    from service.trading.recovery_sizing import (
+        RECOVERY_TARGET_MODE as RECOVERY_TARGET_MODE,
+    )
+    from service.trading.recovery_sizing import (
+        TRADING_ATR_TIMEFRAME as TRADING_ATR_TIMEFRAME,
+    )
+    from service.trading.recovery_sizing import (
+        RecoverySizingPolicy as RecoverySizingPolicy,
+    )
+    from service.trading.recovery_sizing import (
+        normalize_recovery_sizing_mode as normalize_recovery_sizing_mode,
+    )
     from service.trading.trade_lifecycle_config import (
         TradeModeConfigError as TradeModeConfigError,
     )
@@ -60,7 +91,17 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BuyIntent",
+    "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION",
+    "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT",
+    "DEFAULT_EXECUTION_DRIFT_MIN_PERCENT",
+    "DEFAULT_RECOVERY_MAX_DEAL_QUOTE",
+    "LEGACY_SIZING_MODE",
+    "RECOVERY_SHADOW_MODE",
+    "RECOVERY_SIZING_MODES",
+    "RECOVERY_TARGET_MODE",
+    "RecoverySizingPolicy",
     "SellIntent",
+    "TRADING_ATR_TIMEFRAME",
     "TradeCloseReason",
     "TradeExposureState",
     "TradeLifecycleMode",
@@ -74,6 +115,7 @@ __all__ = [
     "format_trade_datetime",
     "has_fee_inclusive_cost",
     "normalize_close_reason",
+    "normalize_recovery_sizing_mode",
     "normalize_trade_datetime",
     "parse_date_to_ms",
     "parse_lifecycle_mode",
@@ -83,7 +125,17 @@ __all__ = [
 
 _LAZY_EXPORTS = {
     "BuyIntent": "service.trading.trading_contracts",
+    "DEFAULT_EXECUTION_DRIFT_ATR_FRACTION": "service.trading.recovery_sizing",
+    "DEFAULT_EXECUTION_DRIFT_MAX_PERCENT": "service.trading.recovery_sizing",
+    "DEFAULT_EXECUTION_DRIFT_MIN_PERCENT": "service.trading.recovery_sizing",
+    "DEFAULT_RECOVERY_MAX_DEAL_QUOTE": "service.trading.recovery_sizing",
+    "LEGACY_SIZING_MODE": "service.trading.recovery_sizing",
+    "RECOVERY_SHADOW_MODE": "service.trading.recovery_sizing",
+    "RECOVERY_SIZING_MODES": "service.trading.recovery_sizing",
+    "RECOVERY_TARGET_MODE": "service.trading.recovery_sizing",
+    "RecoverySizingPolicy": "service.trading.recovery_sizing",
     "SellIntent": "service.trading.trading_contracts",
+    "TRADING_ATR_TIMEFRAME": "service.trading.recovery_sizing",
     "TradeCloseReason": "service.trading.lifecycle_types",
     "TradeExposureState": "service.trading.lifecycle_types",
     "TradeLifecycleMode": "service.trading.lifecycle_types",
@@ -97,6 +149,7 @@ _LAZY_EXPORTS = {
     "format_trade_datetime": "service.trading.trade_math",
     "has_fee_inclusive_cost": "service.trading.trade_math",
     "normalize_close_reason": "service.trading.lifecycle_types",
+    "normalize_recovery_sizing_mode": "service.trading.recovery_sizing",
     "normalize_trade_datetime": "service.trading.trade_math",
     "parse_date_to_ms": "service.trading.trade_math",
     "parse_lifecycle_mode": "service.trading.lifecycle_types",
