@@ -28,6 +28,128 @@ def test_runtime_services_share_lifecycle_collaborators() -> None:
     assert services.accumulation is None
 
 
+# Value: protects=build_runtime_services uses the explicitly supplied
+#     concrete DcaOrderLifecycle for the controller graph;
+#     fails_when=the graph is derived from the protocol-typed entry.dca
+#     via getattr/cast instead of the concrete parameter;
+#     why_new=existing sharing coverage passes the lifecycle only via
+#     the recovery entry; seam=none (in-process construction);
+#     no_claim=none beyond protects.
+def test_runtime_services_use_explicit_order_lifecycle() -> None:
+    reset_runtime_services_for_testing()
+    lifecycle = DcaOrderLifecycle()
+    entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+    services = build_runtime_services(
+        placement_recovery=entry, order_lifecycle=lifecycle
+    )
+
+    assert services.order_lifecycle is lifecycle
+    assert services.trades is lifecycle.trades
+    assert services.trading_controls._order_lifecycle is lifecycle
+
+
+# Value: protects=build_runtime_services refuses a protocol-only
+#     placement_recovery without an explicit concrete lifecycle;
+#     fails_when=it derives order_lifecycle from entry.dca and falls
+#     back to a fresh Trades(), disconnecting shared trade state;
+#     why_new=no test exercises a non-DCA protocol implementation
+#     against the runtime-service builder; seam=none (in-process
+#     construction); no_claim=none beyond protects.
+def test_runtime_services_reject_protocol_only_entry_without_lifecycle() -> None:
+    from collections.abc import Callable
+    from types import SimpleNamespace
+    from typing import Any
+
+    class _ProtocolOnlyLifecycle:
+        def __init__(self) -> None:
+            self.exchange = SimpleNamespace()
+            self.placement_intents = SimpleNamespace()
+            self.reconciler_factory: Callable[[], Any] | None = None
+
+        def build_recovery_handler(self) -> Any:
+            return SimpleNamespace(resume=None)
+
+        async def close(self) -> None:
+            return None
+
+    reset_runtime_services_for_testing()
+    entry = PlacementRecoveryEntry(
+        lifecycle=_ProtocolOnlyLifecycle()
+    )  # diff-guard-ok: test protocol-only fake intentionally bypasses DcaOrderLifecycle typing; suppression intentional  # type: ignore[arg-type]
+
+    with pytest.raises(TypeError, match="order_lifecycle must be a DcaOrderLifecycle"):
+        build_runtime_services(placement_recovery=entry)
+
+
+# Value: protects=placement_recovery and order_lifecycle must be the
+#     same lifecycle instance; fails_when=mismatched pairs are accepted
+#     and split the graph (repair on one lifecycle, trades on another);
+#     why_new=the explicit-parameter test only passes the matching
+#     pair; seam=none (in-process construction);
+#     no_claim=none beyond protects.
+def test_runtime_services_reject_mismatched_order_lifecycle() -> None:
+    reset_runtime_services_for_testing()
+    entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+
+    with pytest.raises(TypeError, match="must wrap the supplied"):
+        build_runtime_services(
+            placement_recovery=entry, order_lifecycle=DcaOrderLifecycle()
+        )
+
+
+# Value: protects=build_runtime_services(order_lifecycle=...) reuses an
+#     already-owned lifecycle's entry instead of raising;
+#     fails_when=constructing a second entry for the same lifecycle
+#     raises RuntimeError from the single-owner guard;
+#     why_new=the explicit-parameter test always wraps a fresh
+#     lifecycle; seam=none (in-process construction);
+#     no_claim=none beyond protects.
+def test_runtime_services_reuse_entry_for_already_owned_lifecycle() -> None:
+    reset_runtime_services_for_testing()
+    lifecycle = DcaOrderLifecycle()
+    PlacementRecoveryEntry(lifecycle=lifecycle)
+
+    services = build_runtime_services(order_lifecycle=lifecycle)
+
+    assert services.order_lifecycle is lifecycle
+    assert services.trades is lifecycle.trades
+
+
+# Value: protects=a lifecycle without a trades collaborator is
+#     rejected instead of silently diverging the graph;
+#     fails_when=a replacement Trades() is substituted while the
+#     lifecycle and recovery handler keep None;
+#     why_new=the sharing tests always start from a constructed
+#     lifecycle whose trades is set; seam=none (in-process
+#     construction); no_claim=none beyond protects.
+def test_runtime_services_reject_lifecycle_without_trades() -> None:
+    reset_runtime_services_for_testing()
+    lifecycle = DcaOrderLifecycle()
+    lifecycle.trades = None  # diff-guard-ok: test mutation of collaborator attribute; suppression intentional  # type: ignore[assignment]
+
+    with pytest.raises(TypeError, match="has no trades collaborator"):
+        build_runtime_services(order_lifecycle=lifecycle)
+
+
+# Value: protects=placement_recovery must not impersonate another
+#     entry's lifecycle; fails_when=a fabricated entry pointing at a
+#     lifecycle owned by a real entry is accepted;
+#     why_new=existing tests only pass entries built through
+#     PlacementRecoveryEntry; seam=none (in-process construction);
+#     no_claim=none beyond protects.
+def test_runtime_services_reject_entry_impersonating_owners_lifecycle() -> None:
+    reset_runtime_services_for_testing()
+    lifecycle = DcaOrderLifecycle()
+    PlacementRecoveryEntry(lifecycle=lifecycle)
+    fabricated = object.__new__(PlacementRecoveryEntry)
+    fabricated.dca = lifecycle  # diff-guard-ok: test fabricated-entry attribute injection; suppression intentional  # type: ignore[attr-defined]
+
+    with pytest.raises(TypeError, match="must be the entry owning"):
+        build_runtime_services(
+            placement_recovery=fabricated
+        )  # diff-guard-ok: test fabricated-entry injection; suppression intentional  # type: ignore[arg-type]
+
+
 def test_accumulation_resolver_never_constructs_compatibility_graph(monkeypatch):
     reset_runtime_services_for_testing()
     monkeypatch.setattr(
