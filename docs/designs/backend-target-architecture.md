@@ -11,8 +11,10 @@ landed on `codex/phase-3-orders` (PR #232, merged into `main` at
 and Phase 3c (`orders/` root: `manual_orders.py`, `maintenance.py`,
 `monitoring.py`) is implemented on `codex/phase-3c-orders`; Phase 4 #7
 (ledger → `orders` TP-limit writes) is implemented on
-`codex/phase-4-orders-decoupling-r2`; the remaining Phase 4 edges (#1–#6)
-and Phases 5–6 are still the approved target, not yet implemented. The backend is mid-transition: today the business layer is
+`codex/phase-4-orders-decoupling-r2`; Phase 4 #1 (orders recovery protocol)
+is implemented on `codex/phase-4-recovery-protocol`; the remaining Phase 4
+edges (#2–#6) and Phases 5–6 are still the approved target, not yet
+implemented. The backend is mid-transition: today the business layer is
 mostly a flat `service/` namespace; this document is the approved target
 and the migration plan toward it. Shipped behavior is described by the
 current-state map
@@ -231,7 +233,7 @@ orchestrator reads market data and coordinates the trading contexts.
 `data.py:34,747` and `replay_candles.py:17,66` also import
 `watcher_runtime.get_live_candle_snapshot`. Moving those imports verbatim
 would create a marketdata ↔ orchestration cycle and a reverse dependency
-from analytics. The guard pins both readers separately from the six Phase 4
+from analytics. The guard pins both readers separately from the five Phase 4
 exceptions.
 
 **Phase 5 prerequisite (proposed).** Before moving the readers, expose a
@@ -278,7 +280,7 @@ floors migrated):
 | `placement_workflow.py` (282) ★87 | `orders/placement/workflow.py` |
 | `placement_reconciliation.py` (539) ★65 | `orders/placement/reconciliation.py` |
 | `placement_recovery.py` (512) ★71 | `orders/placement/recovery.py` |
-| `placement_recovery_entry.py` (63) ★100 | `orders/placement/recovery_entry.py` |
+| `placement_recovery_entry.py` (63) ★100 | `orders/placement/recovery_entry.py` (Phase 4 #1: orders-owned `PlacementRecoveryLifecycle` protocol; `DcaOrderLifecycle` implements it structurally) |
 | `placement_repair.py` (949) | `orders/placement/repair.py` |
 
 `exchange/` — transport (Phase 1, wave 1 — **landed 2026-12-19 on
@@ -432,7 +434,7 @@ Target rules. Phase 1a enforces the subset listed under [matrix results](#phase-
 | `controller/` | context public surfaces (via runtime proxies) |
 | any context except `trading` and `model` | `trading`, `model`, `helper`, `infra` |
 | `dca/`, `accumulation/` | `orders` public, `trading`, `model`; **never each other** (0 edges today, verified) |
-| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 6 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
+| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 5 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
 | `signals` (intake) | `trading`, `orders` (admission), `model` |
 | `strategies` | `marketdata` (read), `trading`, `model`, `accumulation.strategy` (presets bridge) |
 | `marketdata` | `trading`, `model`, `infra` |
@@ -464,7 +466,7 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 
 | # | Edge (evidence) | Remediation |
 |---|---|---|
-| 1 | `orders/placement/recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | protocol seam owned by `orders`; DCA provides the implementation |
+| 1 | `orders/placement/recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | **Resolved (Phase 4 #1, 2026-12-21):** orders-owned `PlacementRecoveryLifecycle` protocol in `orders/placement/recovery_entry.py` (exchange, placement intents, recovery handler builder, writable reconciler factory, async close); `DcaOrderLifecycle` implements it structurally, so `orders` no longer imports `dca` from this module. The guard exception was removed and the reintroduced import is rejected explicitly. |
 | 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | injected notifier (dependency inversion) |
 | 3 | `orders/contracts/order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | move the pure math into `orders` or `trading` |
 | 4 | `orders/contracts/lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | contract type → `trading` |
@@ -496,15 +498,17 @@ The guard rejects missing mapped files, unmapped service modules, reverse
 exchange → placement dependencies, cross-mode imports, dependencies from
 `trading` to other contexts and imports from `model` into any service context
 other than `trading`. It compares
-the exact six exception pairs below against `EXCEPTIONS`. Removing a pair
+the exact five exception pairs below against `EXCEPTIONS`. Removing a pair
 also requires deleting its exception. A replacement with the same count
-fails. All six are checked now, including files outside Wave 1. (The four
+fails. All five are checked now, including files outside Wave 1. (The four
 `ledger → orders` pairs of violation #7 were removed on 2026-12-20 when
-Phase 4 assigned transaction ownership to `orders`.)
+Phase 4 assigned transaction ownership to `orders`; the
+`orders.placement.recovery_entry` → `dca.order_lifecycle` pair (#1) was
+removed on 2026-12-21 when the recovery protocol landed.)
 
 | Pair | Edges | Source → target |
 |---|---:|---|
-| `orders → dca` | 3 | `orders.placement.recovery_entry` → `dca.order_lifecycle` (#1); `orders.contracts.order_persistence` → `dca.recovery_sizing` (#3); `orders.admission.trading_controls` → `dca.order_lifecycle` (#6, lazy) |
+| `orders → dca` | 2 | `orders.contracts.order_persistence` → `dca.recovery_sizing` (#3); `orders.admission.trading_controls` → `dca.order_lifecycle` (#6, lazy) |
 | `orders → accumulation` | 3 | `orders.admission.capital_budget` → `accumulation.contracts` (#5); `orders.exchange.balances` → `accumulation.notifications` (#2); `orders.contracts.lifecycle_snapshot` → `accumulation.contracts` (#4) |
 
 The guard classifies the four `trading` modules under `trading`, so the
