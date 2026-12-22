@@ -201,13 +201,15 @@ Mode-owned services live in `service/dca/` and `service/accumulation/`:
   and the operator mutation-result contract. It is shared by
   `PlacementRecoveryEntry` and `DcaOrderLifecycle`.
 - `orders/placement/recovery_entry.py` is the mode-neutral startup recovery entry
-  (`PlacementRecoveryEntry`): it receives a caller-constructed
-  `DcaOrderLifecycle` (the application owns both constructions), owns the
-  `accumulation_recovery` seam and the startup reconciliation entry point
-  `reconcile_placement_intents`, which reads the seam when it builds the
-  reconciler, and builds the operator placement-repair service over the
-  shared recovery resume handler. The DCA recovery-handler callback wiring
-  is owned once, on `DcaOrderLifecycle.build_recovery_handler()`.
+  (`PlacementRecoveryEntry`): it receives a caller-constructed recovery
+  lifecycle through the orders-owned `PlacementRecoveryLifecycle` protocol
+  (implemented by `DcaOrderLifecycle`; the application owns both
+  constructions), owns the `accumulation_recovery` seam and the startup
+  reconciliation entry point `reconcile_placement_intents`, which reads the
+  seam when it builds the reconciler, and builds the operator
+  placement-repair service over the shared recovery resume handler. The
+  DCA recovery-handler callback wiring is owned once, on
+  `DcaOrderLifecycle.build_recovery_handler()`.
 - `accumulation/exchange.py` composes the shared transport for its exact,
   preflighted orders. `runtime.py`, `accounting.py` and `dust.py` retain its
   activation, inventory/basis and archive lifecycle. Its fee adapters reuse the
