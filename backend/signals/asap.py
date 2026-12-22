@@ -7,6 +7,7 @@ from typing import Any
 import helper
 import httpx
 from service.accumulation.entry import AccumulationEntryService
+from service.accumulation.notifications import accumulation_input_notifications
 from service.autopilot import Autopilot
 from service.config import resolve_history_lookback_days
 from service.data import Data
@@ -60,7 +61,9 @@ class SignalPlugin:
         self.utils = helper.Utils()
         self.autopilot = Autopilot()
         self.data = Data(persist_exchange=True)
-        self.order_lifecycle = DcaOrderLifecycle()
+        self.order_lifecycle = DcaOrderLifecycle(
+            balance_notifier=accumulation_input_notifications
+        )
         self.filter = Filter()
         self.indicators = Indicators()
         self.statistic = Statistic()

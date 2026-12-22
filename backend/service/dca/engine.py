@@ -60,6 +60,7 @@ from service.orders.contracts.lifecycle_routing import (
     load_lifecycle_route,
 )
 from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentity
+from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.transport import Exchange
 from service.orders.maintenance import trading_maintenance_barrier
 from service.statistic import Statistic
@@ -76,14 +77,14 @@ RECOVERY_DIAGNOSTIC_REFRESH_MS = 30_000
 class Dca:
     """DCA engine for processing ticker data and managing orders."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, balance_notifier: BalanceNotifier | None = None) -> None:
         """Initialize DCA services and runtime state."""
 
         self.autopilot = Autopilot()
         self.ath_service = AthService()
-        self.exchange = Exchange()
+        self.exchange = Exchange(balance_notifier=balance_notifier)
         self.indicators = Indicators()
-        self.order_lifecycle = DcaOrderLifecycle()
+        self.order_lifecycle = DcaOrderLifecycle(balance_notifier=balance_notifier)
         self.statistic = Statistic()
         self.trades = Trades()
         self.utils = helper.Utils()

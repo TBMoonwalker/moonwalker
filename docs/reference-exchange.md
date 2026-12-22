@@ -115,7 +115,12 @@ an indication may use last. `prefer_ask` / `prefer_bid` selects the side.
 (the statistics stream exchange uses 5 s to match its fan-out interval). A
 forced asset read bypasses the shared cache **without modifying it**, so a slow
 recovery request does not hold up ordinary balance consumers. Transient fetch
-failures retry 3 attempts. Funding changes notify the accumulation UI.
+failures retry 3 attempts. On a connected refresh, a change to the deep-copied
+`free` or `used` snapshot publishes once through the injected
+`BalanceNotifier` after the cache update; cache hits, unchanged balances and
+disconnected refreshes stay silent. Callers outside orders inject the
+accumulation input notifier, so the exchange package never imports a mode
+engine.
 
 ## History fetches and retry budgets
 

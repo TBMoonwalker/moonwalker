@@ -23,6 +23,7 @@ from service.dca.sell_status import (
     build_partial_sell_status,
     finalize_sell_order_status,
 )
+from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,
     ExchangeSubmissionIndeterminate,
@@ -60,8 +61,16 @@ from tenacity import (
 class DcaExchange(Exchange):
     """Add DCA order policy while retaining one shared transport/client owner."""
 
-    def __init__(self, *, balance_cache_ttl_seconds: float | None = None) -> None:
-        super().__init__(balance_cache_ttl_seconds=balance_cache_ttl_seconds)
+    def __init__(
+        self,
+        *,
+        balance_cache_ttl_seconds: float | None = None,
+        balance_notifier: BalanceNotifier | None = None,
+    ) -> None:
+        super().__init__(
+            balance_cache_ttl_seconds=balance_cache_ttl_seconds,
+            balance_notifier=balance_notifier,
+        )
         self._last_buy_precheck_result: dict[str, Any] | None = None
         self._sell_manager = DcaSellManager(logging, lambda: self.exchange)
         self._limit_order_manager = DcaLimitOrderManager(logging, lambda: self.exchange)

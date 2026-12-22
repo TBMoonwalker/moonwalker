@@ -3,11 +3,32 @@
 import asyncio
 from collections.abc import Callable
 from copy import deepcopy
-from typing import Any
+from typing import Any, Protocol
 
 import ccxt.async_support as ccxt
-from service.accumulation.notifications import accumulation_input_notifications
 from service.orders.exchange.helpers import extract_free_amount
+
+
+class BalanceNotifier(Protocol):
+    """Orders-owned hint surface for wallet/funding changes.
+
+    Implementations report liveness through ``connected`` at refresh time
+    and accept a no-argument publish; ``symbol=None`` means shared wallet
+    inputs changed. Orders never imports a mode engine: callers outside
+    orders inject the notifier they own. The manager isolates failures
+    from ``connected`` and ``publish`` so a failing notifier cannot fail
+    a successful balance read; a failed publish leaves the funding
+    baseline unadvanced so the hint is retried on the next refresh.
+    """
+
+    @property
+    def connected(self) -> bool:
+        """Return whether a listener is currently attached."""
+        ...
+
+    def publish(self, symbol: str | None = None) -> None:
+        """Hint that shared wallet/funding inputs may have changed."""
+        ...
 
 
 class ExchangeBalanceManager:
@@ -23,15 +44,34 @@ class ExchangeBalanceManager:
         balance_cache_ttl_seconds: float,
         get_exchange: Callable[[], Any],
         resolve_symbol: Callable[[str], str | None],
+        balance_notifier: BalanceNotifier | None = None,
     ):
         self._logger = logger
         self._balance_cache_ttl_seconds = balance_cache_ttl_seconds
         self._get_exchange = get_exchange
         self._resolve_symbol = resolve_symbol
+        self._balance_notifier = balance_notifier
         self._balance_lock = asyncio.Lock()
         self._balance_cache: dict[str, Any] | None = None
         self._balance_cache_ts = 0.0
         self._last_funding: dict[str, Any] | None = None
+
+    @property
+    def balance_notifier(self) -> BalanceNotifier | None:
+        """Return the injected wallet-change notifier, if any."""
+        return self._balance_notifier
+
+    @balance_notifier.setter
+    def balance_notifier(self, notifier: BalanceNotifier | None) -> None:
+        """Attach or detach the wallet-change notifier after construction.
+
+        Replacing the notifier re-arms the funding baseline so the new
+        notifier receives a first-change hint even when the balance is
+        unchanged; re-attaching the same instance keeps the baseline.
+        """
+        if notifier is not self._balance_notifier:
+            self._last_funding = None
+        self._balance_notifier = notifier
 
     def reset(self) -> None:
         """Clear any cached balance snapshot."""
@@ -96,16 +136,31 @@ class ExchangeBalanceManager:
                 return self._balance_cache
 
             balance = await self._fetch_balance_with_retry(exchange)
-            changed = False
-            if accumulation_input_notifications.connected:
-                funding = {key: deepcopy(balance.get(key)) for key in ("free", "used")}
-                changed = funding != self._last_funding
-                self._last_funding = funding
             self._balance_cache = balance
             self._balance_cache_ts = now
-            if changed:
-                accumulation_input_notifications.publish()
+            self._publish_funding_change(balance)
             return balance
+
+    def _publish_funding_change(self, balance: dict[str, Any]) -> None:
+        """Publish a wallet-change hint when the funding snapshot changed.
+
+        The cache is already updated by the caller. A notifier failure is
+        logged and swallowed so it cannot fail the balance read; the
+        baseline advances only after a successful publish, so a failed
+        hint is retried on the next refresh.
+        """
+        notifier = self._balance_notifier
+        if notifier is None:
+            return
+        try:
+            if not notifier.connected:
+                return
+            funding = {key: deepcopy(balance.get(key)) for key in ("free", "used")}
+            if funding != self._last_funding:
+                notifier.publish()
+                self._last_funding = funding
+        except Exception as exc:  # noqa: BLE001 - observers cannot fail balance reads. diff-guard-ok: intentional broad catch at the balance-notifier boundary
+            self._logger.warning("Balance notifier failed: %s", exc)
 
     async def get_available_base_amount(
         self, symbol: str, force_refresh: bool = False

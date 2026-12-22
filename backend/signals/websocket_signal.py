@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import helper
+from service.accumulation.notifications import accumulation_input_notifications
 from service.autopilot import Autopilot
 from service.config import resolve_history_lookback_days
 from service.data import Data
@@ -74,7 +75,9 @@ class SignalPlugin:
         """Initialize the websocket signal plugin."""
         self.utils = helper.Utils()
         self.autopilot = Autopilot()
-        self.order_lifecycle = DcaOrderLifecycle()
+        self.order_lifecycle = DcaOrderLifecycle(
+            balance_notifier=accumulation_input_notifications
+        )
         self.statistic = Statistic()
         self.data = Data(persist_exchange=True)
         self.filter = Filter()

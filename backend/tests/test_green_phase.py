@@ -40,6 +40,20 @@ def _build_config(**overrides):
     return config
 
 
+class _FakeBalanceNotifier:
+    """In-memory notifier mirroring the ``connected``/``publish`` contract."""
+
+    def __init__(self) -> None:
+        self.published: list[object] = []
+
+    @property
+    def connected(self) -> bool:
+        return True
+
+    def publish(self, symbol: object = None) -> None:
+        self.published.append(symbol)
+
+
 def _utc_iso(value: datetime) -> str:
     return value.isoformat().replace("+00:00", "Z")
 
@@ -51,6 +65,71 @@ def _build_closed_trade_rows(now: datetime) -> list[tuple[str, float]]:
     for minute_offset in (5, 15, 35):
         rows.append((_utc_iso(now - timedelta(minutes=minute_offset)), 1.0))
     return rows
+
+
+# Value: protects=GreenPhaseService.__init__ and .instance() forward
+#     balance_notifier to the service's Exchange, and a notifier passed
+#     on a later instance() call is attached to the cached singleton
+#     instead of being dropped;
+#     fails_when=the balance_notifier argument is dropped from either
+#     constructor, or instance() returns a cached singleton unchanged;
+#     why_new=no test constructs GreenPhaseService with a notifier or
+#     calls instance() with one (init needs Config.instance()), so
+#     dropping the argument leaves every existing test green;
+#     seam=none (init stubbed; no CCXT fetch, no database);
+#     no_claim=none beyond protects.
+@pytest.mark.asyncio
+async def test_green_phase_forwards_balance_notifier_and_singleton_keeps_first(
+    monkeypatch,
+) -> None:
+    first = _FakeBalanceNotifier()
+    second = _FakeBalanceNotifier()
+
+    direct = GreenPhaseService(balance_notifier=first)
+    assert direct.exchange._balance_manager._balance_notifier is first
+
+    async def fake_init(_self) -> None:
+        return None
+
+    monkeypatch.setattr(GreenPhaseService, "_instance", None)
+    monkeypatch.setattr(GreenPhaseService, "init", fake_init)
+
+    created = await GreenPhaseService.instance(balance_notifier=first)
+    assert created.exchange._balance_manager._balance_notifier is first
+
+    again = await GreenPhaseService.instance(balance_notifier=second)
+    assert again is created
+    assert again.exchange._balance_manager._balance_notifier is second
+
+
+# Value: protects=a GreenPhaseService first built without a notifier
+#     (e.g. via Autopilot) receives a notifier passed on a later
+#     instance() call, so startup wiring cannot be lost to
+#     first-caller ordering;
+#     fails_when=instance() returns the cached singleton unchanged when
+#     a balance_notifier is passed after first creation;
+#     why_new=the forwarding test above builds the singleton wired, so
+#     it cannot catch the unwired-first ordering;
+#     seam=none (init stubbed; no CCXT fetch, no database);
+#     no_claim=none beyond protects.
+@pytest.mark.asyncio
+async def test_green_phase_instance_late_wiring_attaches_notifier(
+    monkeypatch,
+) -> None:
+    fake = _FakeBalanceNotifier()
+
+    async def fake_init(_self) -> None:
+        return None
+
+    monkeypatch.setattr(GreenPhaseService, "_instance", None)
+    monkeypatch.setattr(GreenPhaseService, "init", fake_init)
+
+    created = await GreenPhaseService.instance()
+    assert created.exchange._balance_manager._balance_notifier is None
+
+    again = await GreenPhaseService.instance(balance_notifier=fake)
+    assert again is created
+    assert again.exchange._balance_manager._balance_notifier is fake
 
 
 def test_green_phase_analysis_requires_confirm_cycles_before_detection() -> None:
