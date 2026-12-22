@@ -78,6 +78,23 @@ def test_accumulation_identity_branch_floor_is_100() -> None:
     )
 
 
+# Value: protects=the 100% branch floor added for the Phase 4 #5 trading
+# leaf from being lowered or dropped silently; fails_when=
+# backend/service/trading/bounded_decimal.py is removed from
+# CRITICAL_MODULE_BRANCH_FLOORS or its floor drops below 100.0; why_new=
+# the generic ratchet tests iterate the dict's first entry / build their
+# payload from the current dict, so a removed or lowered new entry passed
+# green; seam=none (loaded script constants only); no_claim=actual
+# coverage, which the full-suite ratchet measures.
+def test_bounded_decimal_branch_floor_is_100() -> None:
+    assert (
+        coverage_module.CRITICAL_MODULE_BRANCH_FLOORS[
+            "backend/service/trading/bounded_decimal.py"
+        ]
+        == 100.0
+    )
+
+
 def test_missing_critical_module_fails_the_ratchet() -> None:
     payload = _passing_payload()
     missing_module = next(iter(coverage_module.CRITICAL_MODULE_BRANCH_FLOORS))

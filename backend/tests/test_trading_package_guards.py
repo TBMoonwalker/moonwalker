@@ -61,6 +61,7 @@ CURATED_SURFACE = [
     "build_invalid_backup_shape_error",
     "calculate_order_size",
     "calculate_so_percentage",
+    "canonical_decimal",
     "count_decimal_places",
     "format_trade_datetime",
     "has_fee_inclusive_cost",
@@ -102,6 +103,7 @@ EXPECTED_OWNERS = {
     "build_invalid_backup_shape_error": "service.trading.trade_lifecycle_config",
     "calculate_order_size": "service.trading.trade_math",
     "calculate_so_percentage": "service.trading.trade_math",
+    "canonical_decimal": "service.trading.bounded_decimal",
     "count_decimal_places": "service.trading.trade_math",
     "format_trade_datetime": "service.trading.trade_math",
     "has_fee_inclusive_cost": "service.trading.trade_math",
@@ -180,7 +182,7 @@ def _resolution_probe(owners: dict[str, str]) -> str:
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     """Every curated name resolves to its owner module on first access.
 
-    Value: protects=all thirty-four lazy exports against a missing, wrong, or
+    Value: protects=all thirty-five lazy exports against a missing, wrong, or
     aliased _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a
     name, resolves it to the wrong module, or resolves it to a different
     object than the owner module exports under that name; why_new=the Phase

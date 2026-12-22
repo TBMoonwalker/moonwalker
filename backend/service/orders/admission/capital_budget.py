@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import helper
 import model
-from service.accumulation.contracts import AccumulationStateError, canonical_decimal
 from service.orders.admission.capital_budget_logic import (
     CapitalBudgetCheck,
     build_capital_budget_settings,
@@ -26,11 +25,27 @@ from service.realized_trades import (
     has_unverified_manual_stop_profit,
     realized_closed_trades,
 )
+from service.trading import AccumulationStateError
+from service.trading import canonical_decimal as bounded_decimal
 from tortoise.exceptions import BaseORMException
 from tortoise.functions import Sum
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/capital_budget.log", "capital_budget")
+
+
+def canonical_decimal(value: str, *, positive: bool = False) -> str:
+    """Validate a persisted decimal, reporting bad checkpoints as state errors.
+
+    The bounds are owned by the stdlib-only ``service.trading`` leaf; this
+    wrapper preserves the admission gate's ``AccumulationStateError``
+    contract for malformed reservation checkpoints so they block admission
+    exactly as before the shared validator moved.
+    """
+    try:
+        return bounded_decimal(value, positive=positive)
+    except ValueError as exc:
+        raise AccumulationStateError(str(exc)) from exc
 
 
 @dataclass(frozen=True)

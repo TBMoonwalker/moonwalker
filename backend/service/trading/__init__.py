@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from service.trading.accumulation_identity import (
         AccumulationStateError as AccumulationStateError,
     )
+    from service.trading.bounded_decimal import canonical_decimal as canonical_decimal
     from service.trading.lifecycle_types import TradeCloseReason as TradeCloseReason
     from service.trading.lifecycle_types import TradeExposureState as TradeExposureState
     from service.trading.lifecycle_types import TradeLifecycleMode as TradeLifecycleMode
@@ -123,6 +124,7 @@ __all__ = [
     "build_invalid_backup_shape_error",
     "calculate_order_size",
     "calculate_so_percentage",
+    "canonical_decimal",
     "count_decimal_places",
     "format_trade_datetime",
     "has_fee_inclusive_cost",
@@ -160,6 +162,7 @@ _LAZY_EXPORTS = {
     "build_invalid_backup_shape_error": "service.trading.trade_lifecycle_config",
     "calculate_order_size": "service.trading.trade_math",
     "calculate_so_percentage": "service.trading.trade_math",
+    "canonical_decimal": "service.trading.bounded_decimal",
     "count_decimal_places": "service.trading.trade_math",
     "format_trade_datetime": "service.trading.trade_math",
     "has_fee_inclusive_cost": "service.trading.trade_math",

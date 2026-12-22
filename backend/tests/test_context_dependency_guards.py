@@ -25,6 +25,7 @@ Edge = tuple[str, str]
 MEMBERS = {
     "trading": [
         "trading.accumulation_identity",
+        "trading.bounded_decimal",
         "trading.lifecycle_types",
         "trading.trade_math",
         "trading.trading_contracts",
@@ -172,7 +173,6 @@ ROOTS = {
 # cannot be reused for a different source or a different target.
 EXCEPTIONS: set[Edge] = {
     ("service.orders.admission.trading_controls", "service.dca.order_lifecycle"),
-    ("service.orders.admission.capital_budget", "service.accumulation.contracts"),
 }
 
 
@@ -180,7 +180,6 @@ EXCEPTIONS: set[Edge] = {
 BIDIRECTIONAL = {
     ("accumulation", "analytics"),
     ("accumulation", "config"),
-    ("accumulation", "orders"),
     ("accumulation", "signals"),
     ("accumulation", "strategies"),
     ("analytics", "dca"),
@@ -380,6 +379,11 @@ def test_context_boundaries() -> None:
         # Phase 4 #4: the shared accumulation identity removed this import; it must stay rejected.
         (
             "service.orders.contracts.lifecycle_snapshot",
+            "service.accumulation.contracts",
+        ),
+        # Phase 4 #5: the shared bounded decimal removed this import; it must stay rejected.
+        (
+            "service.orders.admission.capital_budget",
             "service.accumulation.contracts",
         ),
     ],
