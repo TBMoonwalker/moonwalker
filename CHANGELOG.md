@@ -77,6 +77,16 @@ All notable changes to Moonwalker are documented in this file.
   public surface, and the dependency guards now prove the ledger no longer
   imports orders at all. Every call site was updated, trading behavior is
   unchanged, and rollback and exactly-once proofs landed with the move.
+- **Startup placement recovery no longer depends on the DCA mode engine.**
+  The recovery entry now composes a caller-constructed lifecycle through an
+  orders-owned protocol, so the orders package no longer imports the DCA
+  engine for startup reconciliation or operator repair — Phase 4 slice #1 of
+  the approved backend target architecture. Behavior is unchanged: the
+  accumulation recovery seam is still read at call time, the shared exchange
+  still closes even when reconciliation or its setup fails, and production-
+  composition proofs drive the real entry over a fresh DCA lifecycle with
+  CCXT-boundary stubs. The dependency guards now reject the removed import
+  explicitly (six exception pairs become five).
 
 ### Fixed
 

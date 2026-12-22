@@ -26,6 +26,9 @@ if TYPE_CHECKING:
     from service.orders.placement.recovery_entry import (
         PlacementRecoveryEntry as PlacementRecoveryEntry,
     )
+    from service.orders.placement.recovery_entry import (
+        PlacementRecoveryLifecycle as PlacementRecoveryLifecycle,
+    )
     from service.orders.placement.repair import (
         PlacementRepairService as PlacementRepairService,
     )
@@ -36,6 +39,7 @@ __all__ = [
     "PlacementIntentService",
     "PlacementReconciler",
     "PlacementRecoveryEntry",
+    "PlacementRecoveryLifecycle",
     "PlacementRecoveryHandler",
     "PlacementRepairService",
     "PlacementWorkflow",
@@ -46,6 +50,7 @@ _LAZY_EXPORTS = {
     "PlacementIntentService": "service.orders.placement.intents",
     "PlacementReconciler": "service.orders.placement.reconciliation",
     "PlacementRecoveryEntry": "service.orders.placement.recovery_entry",
+    "PlacementRecoveryLifecycle": "service.orders.placement.recovery_entry",
     "PlacementRecoveryHandler": "service.orders.placement.recovery",
     "PlacementRepairService": "service.orders.placement.repair",
     "PlacementWorkflow": "service.orders.placement.workflow",

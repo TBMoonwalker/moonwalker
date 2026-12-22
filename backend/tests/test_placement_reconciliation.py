@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable
 from typing import Any
+from unittest.mock import AsyncMock
 
+import ccxt.async_support as ccxt
 import model
 import pytest
+from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,
@@ -20,6 +23,7 @@ from service.orders.placement.intents import (
     PlacementIntentState,
 )
 from service.orders.placement.reconciliation import PlacementReconciler
+from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from tortoise import Tortoise
 
 
@@ -905,5 +909,89 @@ async def test_startup_lookup_miss_rejects_never_acked_manual_limit_rows(
         )
         assert intent.reason_code == "exchange_identity_not_found"
         assert summary.ready is True
+    finally:
+        await Tortoise.close_connections()
+
+
+class _NotFoundCcxtStub:
+    """CCXT boundary stub reporting every order as absent; never submits."""
+
+    id = "binance"
+
+    def __init__(self) -> None:
+        self.markets = {
+            "BTC/USDC": {
+                "id": "BTCUSDC",
+                "symbol": "BTC/USDC",
+                "spot": True,
+                "active": True,
+            }
+        }
+        self.fetch_calls: list[tuple[str, str]] = []
+        self.close_calls = 0
+
+    def market(self, symbol: str) -> dict[str, Any]:
+        return self.markets[symbol]
+
+    async def fetch_order(
+        self, order_id: str, symbol: Any = None, params: Any = None
+    ) -> dict[str, Any]:
+        self.fetch_calls.append((str(order_id), str(symbol)))
+        raise ccxt.OrderNotFound(f"order {order_id} not found")
+
+    async def close(self) -> None:
+        self.close_calls += 1
+
+
+@pytest.mark.asyncio
+async def test_entry_reconcile_rejects_accepted_intent_when_venue_reports_not_found(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production wiring: an accepted intent absent on the venue is rejected.
+
+    Drives the real PlacementRecoveryEntry.reconcile_placement_intents over a
+    fresh DcaOrderLifecycle with a CCXT-boundary stub (the
+    test_manual_orders_proof.py pattern), not PlacementReconciler directly:
+    the entry must build the reconciler through the protocol, reject the
+    intent on typed NOT_FOUND evidence, and close the shared exchange.
+    """
+    await _init_database(tmp_path)
+    try:
+        config: dict[str, Any] = {
+            "exchange": "binance",
+            "market": "spot",
+            "dry_run": False,
+        }
+        service = PlacementIntentService()
+        preparation = await _prepare_live_intent(service, "accepted-missing")
+        assert await service.claim_submission(preparation.operation_id) is True
+        await service.transition(
+            preparation.operation_id,
+            PlacementIntentState.ACCEPTED,
+            exchange_order_id="missing-1",
+        )
+
+        stub = _NotFoundCcxtStub()
+        lifecycle = DcaOrderLifecycle()
+        lifecycle.exchange.exchange = stub  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+        monkeypatch.setattr(lifecycle.exchange, "_ensure_exchange", AsyncMock())
+        monkeypatch.setattr(lifecycle.exchange, "_ensure_markets_loaded", AsyncMock())
+
+        summary = await PlacementRecoveryEntry(
+            lifecycle=lifecycle
+        ).reconcile_placement_intents(config)
+
+        assert summary.ready is True
+        assert summary.inspected == 1
+        assert summary.rejected == 1
+        assert summary.completed == 0
+
+        intent = await service.get(str(preparation.operation_id))
+        assert intent.state == PlacementIntentState.REJECTED.value
+        assert intent.reason_code == "exchange_identity_not_found"
+        assert intent.reconciliation_attempts == 1
+
+        assert stub.fetch_calls == [("missing-1", "BTC/USDC")]
+        assert stub.close_calls == 1
     finally:
         await Tortoise.close_connections()

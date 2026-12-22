@@ -13,7 +13,10 @@ from service.log_viewer import LogViewerService
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.admission.trading_controls import TradingControlsService
 from service.orders.exchange.transport import Exchange
-from service.orders.placement.recovery_entry import PlacementRecoveryEntry
+from service.orders.placement.recovery_entry import (
+    PlacementRecoveryEntry,
+    entry_for_lifecycle,
+)
 from service.orders.placement.repair import PlacementRepairService
 from service.statistic import Statistic
 from service.trade_replay_indicators import TradeReplayIndicatorService
@@ -76,17 +79,33 @@ _compatibility_services: RuntimeServices | None = None
 def build_runtime_services(
     *,
     placement_recovery: PlacementRecoveryEntry | None = None,
+    order_lifecycle: DcaOrderLifecycle | None = None,
     delisting_protection: DelistingProtectionService | None = None,
     statistics_balance_cache_ttl_seconds: float = 5.0,
     accumulation: AccumulationRuntime | None = None,
 ) -> RuntimeServices:
     """Build one internally shared controller service graph."""
-    entry = placement_recovery or PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
-    lifecycle = entry.dca
-    trades_service = cast(
-        Trades,
-        getattr(lifecycle, "trades", None) or Trades(),
-    )
+    if placement_recovery is not None:
+        entry = placement_recovery
+        owner = entry_for_lifecycle(entry.dca)
+        if owner is not None and owner is not entry:
+            raise TypeError("placement_recovery must be the entry owning its lifecycle")
+        if order_lifecycle is None:
+            order_lifecycle = entry.dca
+        elif entry.dca is not order_lifecycle:
+            raise TypeError("placement_recovery must wrap the supplied order_lifecycle")
+    else:
+        if order_lifecycle is None:
+            order_lifecycle = DcaOrderLifecycle()
+        entry = entry_for_lifecycle(order_lifecycle)
+        if entry is None:
+            entry = PlacementRecoveryEntry(lifecycle=order_lifecycle)
+    if not isinstance(order_lifecycle, DcaOrderLifecycle):
+        raise TypeError("order_lifecycle must be a DcaOrderLifecycle")
+    if order_lifecycle.trades is None:
+        raise TypeError("order_lifecycle has no trades collaborator")
+    lifecycle = order_lifecycle
+    trades_service = order_lifecycle.trades
     statistic_service = Statistic(trades=trades_service)
     return RuntimeServices(
         order_lifecycle=lifecycle,

@@ -426,7 +426,7 @@ async def test_entry_reconciliation_uses_recovery_handler_and_closes_exchange(
     entry = PlacementRecoveryEntry(lifecycle=lifecycle)
     entry.accumulation_recovery = accumulation_callback
     exchange = _FakeCloseExchange()
-    entry.dca.exchange = exchange  # type: ignore[assignment]
+    lifecycle.exchange = exchange  # diff-guard-ok: test fake exchange injection on concrete lifecycle; suppression intentional  # type: ignore[assignment]
     monkeypatch.setattr(entry_module, "PlacementReconciler", _FakeReconciler)
 
     result = await entry.reconcile_placement_intents({})
