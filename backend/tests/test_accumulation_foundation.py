@@ -10,6 +10,7 @@ import pytest
 import pytest_asyncio
 from service.accumulation.contracts import (
     AccumulationIdentity,
+    AccumulationLifecycle,
     AccumulationStateError,
     canonical_decimal,
     decode_observations,
@@ -332,3 +333,175 @@ def test_legacy_snapshot_roundtrip_and_explicit_unknown_mode():
     )
     with pytest.raises(ValueError):
         LifecycleSnapshotIdentity.from_dict({**old, "lifecycle_mode": "unknown"})
+
+
+def _identity_payload(**overrides):
+    payload = {
+        "activation_id": "11111111-1111-4111-8111-111111111111",
+        "account_scope": "test-account",
+        "generation": "22222222-2222-4222-8222-222222222222",
+        "state": "enabled",
+        "explicitly_paused": False,
+        "strategy_version_id": 3,
+        "strategy_slug": "custom_accumulate",
+        "strategy_version": 1,
+        "observation_epoch": 0,
+        "baseline_close_ms": 1000,
+        "revision": 4,
+        "consumption_revision": 2,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_identity_parser_normalizes_uuids_and_round_trips():
+    identity = AccumulationIdentity.from_dict(
+        _identity_payload(
+            activation_id="AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+            generation="BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB",
+        )
+    )
+
+    assert identity.activation_id == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    assert identity.generation == "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    assert identity.state == "enabled"
+    assert identity.to_dict() == _identity_payload(
+        activation_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        generation="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    )
+    assert AccumulationIdentity.from_dict(identity.to_dict()) == identity
+
+
+def test_identity_is_frozen():
+    identity = AccumulationIdentity.from_dict(_identity_payload())
+
+    with pytest.raises(AttributeError):
+        identity.revision = 99
+    assert replace(identity, revision=99) != identity
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        # Missing and extra fields.
+        {k: v for k, v in _identity_payload().items() if k != "revision"},
+        _identity_payload(extra_field=True),
+        # Non-dict payload.
+        "not-an-identity",
+        # Non-boolean pause flag.
+        _identity_payload(explicitly_paused=1),
+        # Invalid lifecycle state and malformed UUIDs.
+        _identity_payload(state="bogus"),
+        _identity_payload(activation_id="not-a-uuid"),
+        _identity_payload(generation=""),
+        # Text fields: empty, whitespace-only and over the limit.
+        _identity_payload(account_scope=" "),
+        _identity_payload(strategy_slug="x" * 97),
+        # Integer fields: bool, float, string and below the minimum.
+        _identity_payload(strategy_version_id=True),
+        _identity_payload(strategy_version=1.5),
+        _identity_payload(revision="4"),
+        _identity_payload(strategy_version_id=0),
+        _identity_payload(revision=-1),
+    ],
+)
+def test_identity_parser_rejects_invalid_payloads(payload):
+    with pytest.raises(AccumulationStateError):
+        AccumulationIdentity.from_dict(payload)
+
+
+def test_identity_types_are_shared_with_trading():
+    # Value: protects=accumulation/contracts re-exporting the trading leaf's
+    # identity types as the same objects (one exception type, one identity
+    # equality); fails_when=contracts redefines any of the three types
+    # locally or imports them from anywhere but service.trading, forking
+    # exception handlers or identity checks; why_new=Phase 4 #4 moved the
+    # types, so import compatibility is a re-export, not a definition;
+    # seam=none (runtime identity + AST import shape); no_claim=runtime
+    # wiring beyond identity and import shape.
+    import ast
+    from pathlib import Path
+
+    import service.trading
+    from service.accumulation import contracts
+
+    for name in (
+        "AccumulationIdentity",
+        "AccumulationLifecycle",
+        "AccumulationStateError",
+    ):
+        assert getattr(contracts, name) is getattr(service.trading, name), name
+        assert getattr(service.trading, name).__module__ == (
+            "service.trading.accumulation_identity"
+        ), name
+    tree = ast.parse(Path(contracts.__file__).read_text(encoding="utf-8"))
+    imported = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "service.trading"
+        for alias in node.names
+    }
+    assert {
+        "AccumulationIdentity",
+        "AccumulationLifecycle",
+        "AccumulationStateError",
+    } <= imported
+    defined = {
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+    }
+    assert not (
+        {
+            "AccumulationIdentity",
+            "AccumulationLifecycle",
+            "AccumulationStateError",
+            "_integer",
+            "_text",
+        }
+        & defined
+    )
+
+
+# Value: protects=_text's isinstance guard at every call site (UUID fields
+# inside the try, account_scope/strategy_slug outside it) against a
+# regression that drops it; fails_when=a non-string text value leaks
+# AttributeError/TypeError instead of AccumulationStateError; why_new=the
+# invalid-payload parametrize covers empty/whitespace/over-limit strings
+# but no non-string value, so the isinstance sub-condition was unpinned;
+# seam=none (parser only); no_claim=integer/bool/state validation.
+@pytest.mark.parametrize(
+    "payload",
+    [
+        _identity_payload(activation_id=123),
+        _identity_payload(generation=123),
+        _identity_payload(account_scope=123),
+        _identity_payload(strategy_slug=None),
+    ],
+)
+def test_identity_parser_rejects_non_string_text_fields(payload):
+    with pytest.raises(AccumulationStateError):
+        AccumulationIdentity.from_dict(payload)
+
+
+# Value: protects=the serialized AccumulationLifecycle vocabulary moved
+# verbatim into the trading leaf; fails_when=a member is renamed, removed,
+# added, or its persisted value changes; why_new=from_dict tests exercise
+# only "enabled"/"paused", so the other six values were pinned only
+# indirectly through DB lifecycle flows, not at the parser boundary;
+# seam=none (enum + parser round-trip); no_claim=state-machine transitions.
+def test_accumulation_lifecycle_values_are_pinned_and_round_trip():
+    assert {member.name: member.value for member in AccumulationLifecycle} == {
+        "VALIDATING": "validating",
+        "ENABLED": "enabled",
+        "BLOCKED": "blocked",
+        "PAUSED": "paused",
+        "SWITCHING": "switching",
+        "SELLING_PARTIAL": "selling_partial",
+        "CLOSING": "closing",
+        "STOPPED": "stopped",
+    }
+    for value in AccumulationLifecycle:
+        identity = AccumulationIdentity.from_dict(_identity_payload(state=value.value))
+        assert identity.state is value
+        assert AccumulationIdentity.from_dict(identity.to_dict()) == identity
