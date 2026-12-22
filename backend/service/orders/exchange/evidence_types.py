@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, localcontext
 from typing import Any, NotRequired, Self, TypedDict
 
 from helper.utils import canonical_json
 from service.orders.contracts.order_requests import normalize_order_symbol
+from service.trading import canonical_decimal as bounded_decimal
 
 
 class ExchangeOrderPayload(TypedDict, total=False):
@@ -193,22 +194,11 @@ def canonical_decimal(value: str, *, positive: bool = False) -> str:
 
     The round-trip is total: every accepted value's canonical form is
     itself within this contract's bounds, so a persisted value never
-    rejects itself when re-canonicalized.
+    rejects itself when re-canonicalized. The bounds are owned by the
+    stdlib-only ``service.trading`` leaf; this wrapper preserves the
+    exchange ``ValueError`` contract.
     """
-    if not isinstance(value, str) or not value or len(value) > 128:
-        raise ValueError("Expected a bounded decimal string.")
-    try:
-        parsed = Decimal(value)
-    except InvalidOperation as exc:
-        raise ValueError("Invalid decimal string.") from exc
-    if not parsed.is_finite() or parsed < 0 or (positive and parsed == 0):
-        raise ValueError("Decimal must be finite and nonnegative.")
-    if abs(parsed.as_tuple().exponent) > 128:
-        raise ValueError("Decimal exponent is out of bounds.")
-    formatted = format(parsed, "f") if parsed else "0"
-    if len(formatted) > 128:
-        raise ValueError("Decimal canonical form exceeds the length bound.")
-    return formatted
+    return bounded_decimal(value, positive=positive)
 
 
 TERMINAL_ORDER_STATUSES = frozenset(

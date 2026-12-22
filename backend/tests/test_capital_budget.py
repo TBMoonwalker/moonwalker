@@ -1,11 +1,17 @@
+import json
 import os
+from decimal import Decimal
 from typing import Any
 
 import model
 import pytest
 import service.orders.admission.capital_budget_logic as capital_budget_logic
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.orders.admission.capital_budget import CapitalBudgetService
+from service.orders.admission.capital_budget import (
+    CapitalBudgetService,
+    load_pending_capital,
+)
+from service.trading import AccumulationStateError
 from tortoise import Tortoise
 
 
@@ -491,3 +497,160 @@ async def test_public_reservation_guard_and_snapshot_keep_atomic_binding(monkeyp
     assert service.reservation_snapshot()[0].operation_id == "durable-1"
     await lease.release()
     assert service.reservation_snapshot() == ()
+
+
+async def _init_capital_db(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(os.path.join(os.path.dirname(__file__), ".."))
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'test.sqlite'}", modules={"models": ["model"]}
+    )
+    await Tortoise.generate_schemas()
+
+
+async def _seed_buy_placement(
+    operation_id: str = "op-1",
+    *,
+    reserved_quote: float = 200.0,
+    checkpoint: dict[str, Any] | None = None,
+):
+    placement = await model.PlacementIntent.create(
+        operation_id=operation_id,
+        exchange_name="test",
+        symbol="BTC/USDC",
+        action="buy",
+        side="buy",
+        order_type="market",
+        state="accepted",
+        reserved_quote=reserved_quote,
+    )
+    if checkpoint is not None:
+        activation = await model.AccumulationActivation.create(
+            symbol="BTC/USDC", account_scope="test-account"
+        )
+        await model.AccumulationFillCheckpoint.create(
+            placement=placement,
+            activation=activation,
+            quote_cost=checkpoint.get("quote_cost", "0"),
+            fees_json=checkpoint.get("fees_json", "{}"),
+            evidence_json="{}",
+        )
+    return placement
+
+
+@pytest.mark.asyncio
+async def test_load_pending_capital_without_checkpoint_returns_reserved(
+    tmp_path, monkeypatch
+):
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await _seed_buy_placement(reserved_quote=100.0)
+        assert await load_pending_capital() == {"op-1": Decimal("100.0")}
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_load_pending_capital_valid_checkpoint_subtracts_quote_and_fee(
+    tmp_path, monkeypatch
+):
+    # Value: protects=Phase 4 #5's shared validator on the reservation
+    # path; fails_when=quote cost or the quote-currency fee is dropped or
+    # double-counted; why_new=checkpoint arithmetic now runs through the
+    # trading leaf via the capital-budget wrapper; seam=DB rows.
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await _seed_buy_placement(
+            reserved_quote=200.0,
+            checkpoint={
+                "quote_cost": "60",
+                "fees_json": json.dumps({"USDC": "0.5", "BTC": "0.001"}),
+            },
+        )
+        # Only the quote-currency fee is spent against the quote reserve.
+        assert await load_pending_capital() == {"op-1": Decimal("139.5")}
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_load_pending_capital_checkpoint_never_goes_negative(
+    tmp_path, monkeypatch
+):
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await _seed_buy_placement(
+            reserved_quote=50.0,
+            checkpoint={"quote_cost": "60", "fees_json": '{"USDC": "1"}'},
+        )
+        assert await load_pending_capital() == {"op-1": Decimal("0")}
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "checkpoint",
+    [
+        {"quote_cost": "bad", "fees_json": "{}"},
+        {"quote_cost": "-1", "fees_json": "{}"},
+        {"quote_cost": "NaN", "fees_json": "{}"},
+        {"quote_cost": "Infinity", "fees_json": "{}"},
+        {"quote_cost": "1e129", "fees_json": "{}"},
+        {"quote_cost": "1e-128", "fees_json": "{}"},
+        {"quote_cost": "60", "fees_json": '{"USDC": "bad"}'},
+        {"quote_cost": "60", "fees_json": '{"USDC": "-1"}'},
+        {"quote_cost": "60", "fees_json": '{"USDC": "1e129"}'},
+        {"quote_cost": "60", "fees_json": "[]"},
+        {"quote_cost": "60", "fees_json": '"not-a-dict"'},
+    ],
+)
+async def test_load_pending_capital_malformed_checkpoint_raises_state_error(
+    tmp_path, monkeypatch, checkpoint
+):
+    # Value: protects=malformed checkpoints blocking admission through
+    # the shared validator; fails_when=a bad quote cost or fee total is
+    # coerced to zero instead of raising; why_new=Phase 4 #5 moved the
+    # validator; seam=DB rows.
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await _seed_buy_placement(reserved_quote=200.0, checkpoint=checkpoint)
+        with pytest.raises(AccumulationStateError) as excinfo:
+            await load_pending_capital()
+        if str(excinfo.value) != "Invalid checkpoint fee totals.":
+            assert isinstance(excinfo.value.__cause__, ValueError)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_load_pending_capital_negative_reserved_raises_state_error(
+    tmp_path, monkeypatch
+):
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await _seed_buy_placement(reserved_quote=-5.0)
+        with pytest.raises(AccumulationStateError):
+            await load_pending_capital()
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_load_usage_marks_malformed_checkpoint_unavailable(tmp_path, monkeypatch):
+    # Value: protects=invalid reservation checkpoints blocking admission
+    # end-to-end; fails_when=_load_usage swallows a bad checkpoint and
+    # reports available budget; why_new=Phase 4 #5 re-sourced the
+    # validator; seam=CapitalBudgetService._load_usage.
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await _seed_buy_placement(
+            reserved_quote=200.0,
+            checkpoint={"quote_cost": "bad", "fees_json": "{}"},
+        )
+        usage = await CapitalBudgetService()._load_usage(
+            {"capital_max_fund": 1000.0, "capital_reserve_safety_orders": False}
+        )
+        assert usage.unavailable_reason == "capital_budget_unavailable"
+        assert usage.durable_pending_quote == 0.0
+    finally:
+        await Tortoise.close_connections()

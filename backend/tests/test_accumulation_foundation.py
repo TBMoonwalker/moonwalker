@@ -21,11 +21,18 @@ from service.accumulation.state import (
     load_accumulation_context,
     save_accumulation_observations,
 )
+from service.orders.admission.capital_budget import (
+    canonical_decimal as capital_budget_canonical_decimal,
+)
 from service.orders.contracts.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
     snapshots_match,
 )
+from service.orders.exchange.evidence_types import (
+    canonical_decimal as exchange_canonical_decimal,
+)
 from service.strategy_persistence import delete_custom_strategy
+from service.trading import canonical_decimal as trading_canonical_decimal
 from service.trading import parse_lifecycle_mode
 from tortoise import Tortoise
 from tortoise.exceptions import IntegrityError, OperationalError
@@ -321,6 +328,232 @@ def test_exact_decimals_observation_bounds_and_legacy_modes():
     for raw, schema in (("{}", 2), ("null", 1), ('{"x":NaN}', 1)):
         with pytest.raises(AccumulationStateError):
             decode_observations(raw, schema)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("0", "0"),
+        ("0.00", "0"),
+        ("-0", "0"),
+        ("-0.00", "0"),
+        ("0.0", "0"),
+        ("0e5", "0"),
+        # At-bound inputs whose canonical form stays short: these isolate
+        # the input-length and exponent limits from the output bound.
+        ("0" * 128, "0"),
+        ("0e128", "0"),
+        ("0e-128", "0"),
+        ("1.2300", "1.2300"),
+        ("0.10", "0.10"),
+        ("100.00", "100.00"),
+        ("123.456", "123.456"),
+        ("1e-28", "0." + "0" * 27 + "1"),
+        ("1e-126", "0." + "0" * 125 + "1"),
+        ("1e127", "1" + "0" * 127),
+        ("0.123456789123456789123456789", "0.123456789123456789123456789"),
+    ],
+)
+@pytest.mark.parametrize("positive", [False, True])
+def test_bounded_decimal_wrappers_agree_on_valid_values(value, expected, positive):
+    # Value: protects=Phase 4 #5's shared validator against drift between
+    # the trading leaf and its exchange/accumulation wrappers; fails_when=
+    # a wrapper reimplements bounds or normalizes differently (trailing
+    # zeros, signed zero, at-bound expansions); why_new=the leaf move
+    # replaced one delegation chain with two wrappers; seam=none (pure
+    # functions); no_claim=reservation arithmetic (see test_capital_budget).
+    if positive and expected == "0":
+        pytest.skip("zero is invalid when positivity is required")
+    assert trading_canonical_decimal(value, positive=positive) == expected
+    assert exchange_canonical_decimal(value, positive=positive) == expected
+    assert canonical_decimal(value, positive=positive) == expected
+    # Round-trip: an accepted canonical form re-parses through every wrapper.
+    assert trading_canonical_decimal(expected, positive=positive) == expected
+    assert exchange_canonical_decimal(expected, positive=positive) == expected
+    assert canonical_decimal(expected, positive=positive) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Non-strings, including binary floats and booleans.
+        1.25,
+        1,
+        None,
+        True,
+        # Malformed strings and nonfinite / negative values.
+        "",
+        " ",
+        "bad",
+        "1,000",
+        "NaN",
+        "Infinity",
+        "-Infinity",
+        "-1",
+        "-0.5",
+        # Input length bound (129 chars). "1" * 129 also exceeds the
+        # output bound, so the zero-padded case below isolates the
+        # input-length check itself.
+        "1" * 129,
+        "0" * 129,
+        # Absolute exponent bound (129 > 128). The "1e..." forms also
+        # exceed the output bound; the zero forms normalize to "0"
+        # (short output), so they isolate the exponent check itself.
+        "1e129",
+        "1e-129",
+        "0e129",
+        "0e-129",
+        # Fixed-point expansion beyond the 128-char output bound.
+        "1e-128",
+        "1e-127",
+        "1e128",
+        "2.5e-127",
+        "9." + "9" * 122 + "e128",
+    ],
+)
+@pytest.mark.parametrize("positive", [False, True])
+def test_bounded_decimal_wrappers_agree_on_invalid_values(value, positive):
+    # Value: protects=exception compatibility after the leaf move; fails_when=
+    # a wrapper swallows, retypes or drops the cause; why_new=the wrappers
+    # translate differently (exchange stays ValueError, accumulation
+    # raises AccumulationStateError); seam=none; no_claim=DB behavior.
+    with pytest.raises(ValueError) as trading_error:
+        trading_canonical_decimal(value, positive=positive)
+    with pytest.raises(ValueError) as exchange_error:
+        exchange_canonical_decimal(value, positive=positive)
+    # The exchange wrapper must stay a plain ValueError, not the
+    # accumulation domain error.
+    assert type(exchange_error.value) is ValueError
+    assert not isinstance(exchange_error.value, AccumulationStateError)
+    with pytest.raises(AccumulationStateError) as accumulation_error:
+        canonical_decimal(value, positive=positive)
+    assert str(trading_error.value) == str(exchange_error.value)
+    assert str(accumulation_error.value) == str(exchange_error.value)
+    # Accumulation translation chains the leaf ValueError.
+    assert isinstance(accumulation_error.value.__cause__, ValueError)
+
+
+@pytest.mark.parametrize("value", ["0", "0.00", "-0", "-0.00", "0e5"])
+def test_bounded_decimal_wrappers_reject_zero_when_positive(value):
+    with pytest.raises(ValueError):
+        trading_canonical_decimal(value, positive=True)
+    with pytest.raises(ValueError) as exchange_error:
+        exchange_canonical_decimal(value, positive=True)
+    assert type(exchange_error.value) is ValueError
+    with pytest.raises(AccumulationStateError) as accumulation_error:
+        canonical_decimal(value, positive=True)
+    assert isinstance(accumulation_error.value.__cause__, ValueError)
+    # Without positivity the same inputs normalize to plain zero.
+    assert trading_canonical_decimal(value) == "0"
+    assert exchange_canonical_decimal(value) == "0"
+    assert canonical_decimal(value) == "0"
+
+
+def test_bounded_decimal_is_owned_by_the_trading_leaf():
+    # Value: protects=Phase 4 #5's ownership move; fails_when=contracts
+    # or evidence_types redefines the validator locally or imports it
+    # from the other wrapper instead of the leaf; why_new=the move is a
+    # re-export/delegation, not a definition, in both old modules;
+    # seam=none (runtime identity + AST import shape).
+    import ast
+    from pathlib import Path
+
+    from service.accumulation import contracts
+    from service.orders.exchange import evidence_types
+
+    assert trading_canonical_decimal.__module__ == "service.trading.bounded_decimal"
+    assert exchange_canonical_decimal.__module__ == (
+        "service.orders.exchange.evidence_types"
+    )
+    assert canonical_decimal.__module__ == "service.accumulation.contracts"
+    for module, forbidden in (
+        (contracts, "service.orders.exchange.evidence_types"),
+        (evidence_types, "service.accumulation.contracts"),
+    ):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        imported_modules = {
+            node.module
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module
+        }
+        assert forbidden not in imported_modules, module.__name__
+        assert "service.trading" in imported_modules, module.__name__
+        defined = {
+            node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+        }
+        # Both wrappers define a delegating function of this name; the
+        # leaf owns the implementation, so neither defines the bounds
+        # logic itself (the delegation check above pins the import).
+        assert "canonical_decimal" in defined, module.__name__
+
+
+@pytest.mark.parametrize(
+    ("wrapper_name", "translates_to_state_error"),
+    [
+        ("exchange", False),
+        ("accumulation", True),
+        ("capital_budget", True),
+    ],
+)
+def test_bounded_decimal_wrappers_delegate_to_trading_leaf(
+    wrapper_name, translates_to_state_error
+):
+    # Value: protects=Phase 4 #5's delegation, not just its import shape;
+    # fails_when=a wrapper reimplements bounds locally while keeping the
+    # service.trading import (the AST ownership test would still pass);
+    # why_new=the AST test pins imports and definitions, not calls;
+    # seam=monkeypatched module-level bounded_decimal binding.
+    from service.accumulation import contracts
+    from service.orders.admission import capital_budget as capital_budget_module
+    from service.orders.exchange import evidence_types
+
+    modules = {
+        "exchange": evidence_types,
+        "accumulation": contracts,
+        "capital_budget": capital_budget_module,
+    }
+    wrappers = {
+        "exchange": exchange_canonical_decimal,
+        "accumulation": canonical_decimal,
+        "capital_budget": capital_budget_canonical_decimal,
+    }
+    module = modules[wrapper_name]
+    wrapper = wrappers[wrapper_name]
+    original = module.bounded_decimal
+
+    calls: list[tuple[str, bool]] = []
+
+    def recording(value, *, positive=False):
+        calls.append((value, positive))
+        return "7.5-sentinel"
+
+    module.bounded_decimal = recording
+    try:
+        assert wrapper("12.3400", positive=True) == "7.5-sentinel"
+        assert wrapper("0") == "7.5-sentinel"
+    finally:
+        module.bounded_decimal = original
+    assert calls == [("12.3400", True), ("0", False)]
+
+    sentinel_error = ValueError("sentinel decimal failure")
+
+    def raising(value, *, positive=False):
+        raise sentinel_error
+
+    module.bounded_decimal = raising
+    try:
+        if translates_to_state_error:
+            with pytest.raises(AccumulationStateError) as excinfo:
+                wrapper("bad", positive=True)
+            assert str(excinfo.value) == "sentinel decimal failure"
+            assert excinfo.value.__cause__ is sentinel_error
+        else:
+            # The exchange wrapper propagates the leaf error untouched.
+            with pytest.raises(ValueError) as excinfo:
+                wrapper("bad", positive=True)
+            assert excinfo.value is sentinel_error
+    finally:
+        module.bounded_decimal = original
 
 
 def test_legacy_snapshot_roundtrip_and_explicit_unknown_mode():
