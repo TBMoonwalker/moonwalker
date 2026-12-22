@@ -250,13 +250,21 @@ def test_shared_policy_definitions_are_one_object() -> None:
         for alias in node.names
     }
     assert set(shared_names) <= imported, set(shared_names) - imported
-    locally_bound = {
-        target.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
+
+    def _bound_names(target: ast.AST) -> set[str]:
+        if isinstance(target, ast.Name):
+            return {target.id}
+        if isinstance(target, (ast.Tuple, ast.List)):
+            return set().union(*(_bound_names(elt) for elt in target.elts))
+        return set()
+
+    locally_bound: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                locally_bound |= _bound_names(target)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            locally_bound |= _bound_names(node.target)
     assert not (set(shared_names) & locally_bound)
 
 
