@@ -130,8 +130,11 @@ class _FakeConfigFactory:
 
 
 class _FakeGreenPhaseFactory:
+    calls: list[dict[str, object]] = []
+
     @staticmethod
-    async def instance() -> _FakeGreenPhaseService:
+    async def instance(**kwargs) -> _FakeGreenPhaseService:
+        _FakeGreenPhaseFactory.calls.append(dict(kwargs))
         return _FakeGreenPhaseService()
 
 
@@ -362,6 +365,27 @@ async def test_lifespan_supervises_named_critical_and_optional_tasks(
         assert (
             app_module.runtime_state.controller_services.order_lifecycle
             is app_module.runtime_state.placement_recovery.dca
+        )
+        # Value: protects=app.startup wires the accumulation input
+        #     notifier into the real DcaOrderLifecycle it builds and
+        #     into GreenPhaseService.instance();
+        #     fails_when=the balance_notifier argument is dropped from
+        #     either startup construction site;
+        #     why_new=_FakeGreenPhaseFactory previously discarded
+        #     **kwargs, and no assertion inspected the real lifecycle's
+        #     exchange manager, so both drops stayed green;
+        #     seam=none (lifespan fakes for the rest of startup);
+        #     no_claim=none beyond protects.
+        from service.accumulation.notifications import (
+            accumulation_input_notifications,
+        )
+
+        assert _FakeGreenPhaseFactory.calls[-1].get("balance_notifier") is (
+            accumulation_input_notifications
+        )
+        assert (
+            app_module.runtime_state.order_lifecycle.exchange._balance_manager._balance_notifier
+            is accumulation_input_notifications
         )
 
     assert fake_market_cap_service.shutdown_calls == 1

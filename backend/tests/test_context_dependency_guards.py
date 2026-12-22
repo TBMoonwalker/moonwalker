@@ -172,7 +172,6 @@ EXCEPTIONS: set[Edge] = {
     ("service.orders.contracts.order_persistence", "service.dca.recovery_sizing"),
     ("service.orders.admission.trading_controls", "service.dca.order_lifecycle"),
     ("service.orders.admission.capital_budget", "service.accumulation.contracts"),
-    ("service.orders.exchange.balances", "service.accumulation.notifications"),
     ("service.orders.contracts.lifecycle_snapshot", "service.accumulation.contracts"),
 }
 
@@ -367,6 +366,11 @@ def test_context_boundaries() -> None:
         (
             "service.orders.placement.recovery_entry",
             "service.dca.order_lifecycle",
+        ),
+        # Phase 4 #2: the injected notifier removed this import; it must stay rejected.
+        (
+            "service.orders.exchange.balances",
+            "service.accumulation.notifications",
         ),
     ],
 )

@@ -258,3 +258,66 @@ def test_proxy_monkeypatch_undo_restores_class_method(
     monkeypatch.setattr(proxy, "close", lambda: None)
     assert proxy.close is not original
     # Fixture teardown after this body must restore the class method.
+
+
+# Value: protects=build_runtime_services wires the accumulation notifier
+#     into the default lifecycle and statistics exchanges, and delivery
+#     reaches a listener through a real statistics balance read;
+#     fails_when=the balance_notifier argument is dropped from either
+#     construction site in runtime_services.py;
+#     why_new=unit tests stub the notifier or call Exchange directly, so
+#     dropping the production wiring would leave them green;
+#     seam=none (in-process construction, stubbed CCXT client).
+@pytest.mark.asyncio
+async def test_default_runtime_services_deliver_balance_hints(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from service.accumulation.notifications import accumulation_input_notifications
+
+    reset_runtime_services_for_testing()
+    services = build_runtime_services()
+
+    assert services.order_lifecycle.exchange._balance_manager._balance_notifier is (
+        accumulation_input_notifications
+    )
+    assert services.statistics_exchange._balance_manager._balance_notifier is (
+        accumulation_input_notifications
+    )
+
+    class _StubClient:
+        markets = {"BTC/USDT": {"symbol": "BTC/USDT", "spot": True}}
+        balance = {
+            "free": {"USDT": "250.5", "BTC": "1.2345"},
+            "used": {"USDT": "10", "BTC": "0"},
+        }
+
+        async def fetch_balance(self):
+            return self.balance
+
+    client = _StubClient()
+    services.statistics_exchange.exchange = client
+    monkeypatch.setattr(services.statistics_exchange, "_ensure_exchange", AsyncMock())
+    monkeypatch.setattr(
+        services.statistics_exchange, "_ensure_markets_loaded", AsyncMock()
+    )
+
+    hints: list[object] = []
+    owner = object()
+    accumulation_input_notifications.attach(owner, hints.append)
+    try:
+        assert (
+            await services.statistics_exchange.get_free_quote_balance({}, "BTC/USDT")
+            == 250.5
+        )
+        assert hints == [None]
+        client.balance["used"]["USDT"] = "20"
+        assert (
+            await services.statistics_exchange.get_free_quote_balance(
+                {}, "BTC/USDT", force_refresh=True
+            )
+            == 250.5
+        )
+        assert hints == [None, None]
+    finally:
+        accumulation_input_notifications.detach(owner)
+    assert not accumulation_input_notifications.connected
