@@ -441,7 +441,7 @@ Target rules. Phase 1a enforces the subset listed under [matrix results](#phase-
 | `controller/` | context public surfaces (via runtime proxies) |
 | any context except `trading` and `model` | `trading`, `model`, `helper`, `infra` |
 | `dca/`, `accumulation/` | `orders` public, `trading`, `model`; **never each other** (0 edges today, verified) |
-| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 4 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
+| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 3 edges ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
 | `signals` (intake) | `trading`, `orders` (admission), `model` |
 | `strategies` | `marketdata` (read), `trading`, `model`, `accumulation.strategy` (presets bridge) |
 | `marketdata` | `trading`, `model`, `infra` |
