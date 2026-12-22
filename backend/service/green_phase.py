@@ -20,6 +20,7 @@ from service.green_phase_logic import (
     to_float,
     to_int,
 )
+from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.transport import Exchange
 from service.realized_trades import completed_sale_trades
 
@@ -39,10 +40,10 @@ class GreenPhaseService:
     MIN_RECENT_PROFITABLE_CLOSES = 2
     IDLE_LOOP_SECONDS = 5.0
 
-    def __init__(self) -> None:
+    def __init__(self, *, balance_notifier: BalanceNotifier | None = None) -> None:
         """Initialize service state and runtime collaborators."""
         self.config: dict[str, Any] = {}
-        self.exchange = Exchange()
+        self.exchange = Exchange(balance_notifier=balance_notifier)
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._confirm_counter = 0
@@ -50,12 +51,22 @@ class GreenPhaseService:
         self._state = self._build_default_state()
 
     @classmethod
-    async def instance(cls) -> "GreenPhaseService":
-        """Return the shared Green Phase service instance."""
+    async def instance(
+        cls, *, balance_notifier: BalanceNotifier | None = None
+    ) -> "GreenPhaseService":
+        """Return the shared Green Phase service instance.
+
+        A notifier passed after first creation is attached through the
+        exchange setter (re-arming the funding baseline) instead of being
+        silently dropped, so first-caller ordering cannot leave the
+        singleton unwired.
+        """
         async with cls._lock:
             if cls._instance is None:
-                cls._instance = cls()
+                cls._instance = cls(balance_notifier=balance_notifier)
                 await cls._instance.init()
+            elif balance_notifier is not None:
+                cls._instance.exchange.balance_notifier = balance_notifier
             return cls._instance
 
     @staticmethod
