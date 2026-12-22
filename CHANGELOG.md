@@ -104,6 +104,15 @@ All notable changes to Moonwalker are documented in this file.
   serialization, legacy-mode fallback and persisted sizing decisions are
   unchanged, and the dependency guards now reject the removed import
   explicitly (four exception pairs become three).
+- **Lifecycle snapshots no longer depend on the accumulation mode engine
+  for the decision identity.** `AccumulationIdentity`, `AccumulationLifecycle`
+  and `AccumulationStateError` now live in the trading package's public
+  surface, with the accumulation contracts re-exporting them and keeping
+  only decimal validation and the custody/observation contracts — Phase 4
+  slice #4 of the approved backend target architecture. Identity equality,
+  serialization, UUID normalization and strict validation are unchanged,
+  and the dependency guards now reject the removed import explicitly
+  (three exception pairs become two).
 
 ### Fixed
 

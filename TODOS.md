@@ -4,8 +4,8 @@
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
-**Next up** — Slice #3 is implemented (pending the shipment gate).
-Slices #7, #1 and #2 have merged. Keep the open #7 failure-path fixes in
+**Next up** — Slice #4 is implemented (pending the shipment gate).
+Slices #7, #1, #2 and #3 have merged. Keep the open #7 failure-path fixes in
 separate PRs.
 
 Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
@@ -28,40 +28,58 @@ guard, `test_orders_package_guards.py`, `test_orders_split_guards.py` and the
 focused tests below. Update `BIDIRECTIONAL` as cycles disappear.
 Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
-#### #3 — Share recovery sizing calculations
+#### #4 — Share accumulation identity
 
 **Status:** Implemented (pending the shipment gate). **Priority:** P2.
 
-The pure policy definitions moved unchanged into
-`service.trading.recovery_sizing` and are exposed through the lazy
-`service.trading` public surface (31 curated names); `dca/recovery_sizing.py`
-keeps the config-to-policy building and sizing calculations and re-exports
-the shared definitions, so DCA, backtest and configuration import sites keep
-working against one definition. `orders/contracts/order_persistence.py` now
-imports the policy from `service.trading`. The guard exception was removed
-(four pairs become three) and the reintroduced import is rejected explicitly;
-`BIDIRECTIONAL` is unchanged: `dca` ↔ `orders` remains while #6 remains.
+`AccumulationIdentity`, `AccumulationLifecycle` and `AccumulationStateError`
+(with the parser's `_integer`/`_text` helpers) moved unchanged into
+`service.trading.accumulation_identity` and are exposed through the lazy
+`service.trading` public surface (34 curated names); `accumulation/contracts.py`
+keeps decimal validation and the custody/observation contracts and re-exports
+the three types, so existing accumulation import sites and exception handlers
+keep working against one definition. `orders/contracts/lifecycle_snapshot.py`
+now imports the identity from `service.trading`. The guard exception was
+removed (three pairs become two) and the reintroduced import is rejected
+explicitly; `BIDIRECTIONAL` is unchanged: accumulation ↔ orders remains while
+#5 removes the capital-budget dependency. Both `lifecycle_snapshot.py` and
+the new `accumulation_identity.py` keep 100% branch coverage floors.
 
-- **Seam** — Remove the dependency from `orders/contracts/order_persistence.py`
-  on `dca/recovery_sizing.py`. Share one definition of `RecoverySizingPolicy`,
-  `normalize_recovery_sizing_mode` and `LEGACY_SIZING_MODE` with DCA.
-  Prefer the lazy `service.trading` API for these pure definitions. Keep
-  trading independent of orders and DCA, and leave orchestration in DCA.
-- **Invariant** — Preserve policy serialization and round trips, fallback
-  to legacy mode, rounding and persisted sizing decisions for
-  `legacy_factors`, `recovery_shadow` and `recovery_target`. Check existing
-  DCA, backtest and configuration callers for import compatibility.
-- **Guard** — Remove only the `orders.contracts.order_persistence` →
-  `dca.recovery_sizing` exception (four pairs become three). Retarget
-  `test_exception_replacement` to a remaining pair and explicitly reject
-  reintroducing the removed import. Keep DCA and orders in `BIDIRECTIONAL`
-  until #6 removes the lazy lifecycle import.
-- **Verify** — Run `test_dca_recovery_sizing.py`, `test_order_persistence.py`,
-  `test_dca_recovery_runtime.py` and `test_dca_golden_baseline.py` with
-  unchanged expected results. Check invalid policy inputs and open-trade policy snapshots.
-  Verify legacy safety orders leave recovery fields untouched while shadow
-  and target orders persist the decision JSON. Run `test_trading_package_guards.py` and
-  backend mypy alongside the shared checks above.
+- **Seam** — Move `AccumulationIdentity` from `accumulation/contracts.py`
+  to the lazy `service.trading` API. Import it from there in
+  `orders/contracts/lifecycle_snapshot.py`. Keep trading independent of
+  accumulation and orders.
+- **Proposed split with #5** — The identity parser uses
+  `AccumulationLifecycle`, `AccumulationStateError`, `_integer` and `_text`.
+  Move these dependencies with the identity and re-export the same public
+  types from accumulation contracts so existing imports and exception
+  handlers keep working. Leave decimal validation and capital budgeting
+  for #5.
+- **Invariant** — Preserve frozen identity equality, serialized fields,
+  UUID normalization, strict validation and stale snapshot detection.
+  Require a complete identity in accumulation mode. Accept old DCA
+  snapshots without identity and reject a supplied identity in DCA mode.
+- **Guard** — Remove only the `orders.contracts.lifecycle_snapshot` →
+  `accumulation.contracts` exception (three pairs become two). Test that
+  restoring the import fails. Keep accumulation and orders in
+  `BIDIRECTIONAL` until #5 removes the capital budget dependency.
+- **Verify** — Exercise round trips, missing and extra fields, invalid
+  states and changed revisions in `test_lifecycle_snapshot.py` and
+  `test_accumulation_foundation.py`. Verify shared type identity and lazy
+  exports in `test_trading_package_guards.py`. Keep the 100% branch coverage
+  threshold for `lifecycle_snapshot.py` and run backend mypy.
+
+#### #3 — Share recovery sizing calculations
+
+**Status:** Merged in [PR #239](https://github.com/TBMoonwalker/moonwalker/pull/239)
+at `5f2f3dd8`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51137519614)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51137518086)
+passed on `main`.
+
+`orders/contracts/order_persistence.py` now reads the shared recovery sizing
+policy from `service.trading`. DCA retains policy construction and sizing
+calculations and re-exports the shared definitions. The guard rejects the
+former orders → DCA sizing import. Three exception pairs remain after #3.
 
 #### #2 — Inject balance notifications
 
@@ -228,21 +246,11 @@ refreshed in the same PR.
 **Priority:** P3
 **Depends on:** None
 
-#### #4 — Share accumulation identity
-
-- **Seam** — Move `AccumulationIdentity` into `service.trading` and use its
-  public API from accumulation and `contracts/lifecycle_snapshot.py`.
-- **Invariant** — Preserve serialized identity, mode validation and detection
-  of stale snapshots. Keep `service.trading` independent of orders.
-- **Verify** — Check round trips and invalid identities in
-  `test_lifecycle_snapshot.py` and `test_accumulation_foundation.py`.
-  Run `test_trading_package_guards.py`.
-
 #### #5 — Share bounded decimal validation
 
 - **Seam** — First extract the bounded validator from `exchange/evidence_types.py`
-  into `service.trading` without importing order requests. Move
-  `AccumulationStateError` there and delegate both decimal wrappers to the
+  into `service.trading` without importing order requests. Reuse the
+  shared `AccumulationStateError` and delegate both decimal wrappers to the
   validator. Remove the accumulation import from `admission/capital_budget.py`.
 - **Invariant** — Preserve canonical strings, input bounds, exception types
   and reservation decisions for valid and malformed checkpoints.
