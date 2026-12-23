@@ -4,9 +4,10 @@
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
-**Next up** — Slice #5 is implemented (pending the shipment gate).
-Slices #7 and #1–#4 have merged. Keep the open #7 failure-path fixes in
-separate PRs.
+**Next up** — Slice #6 is implemented (pending the shipment gate).
+Slices #7 and #1–#5 have merged. This was the last planned dependency
+removal; check the Phase 4 completion criteria below before closing the
+phase. Keep the open #7 failure-path fixes in separate PRs.
 
 Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
 [admission (#233)](https://github.com/TBMoonwalker/moonwalker/pull/233) and
@@ -28,47 +29,48 @@ guard, `test_orders_package_guards.py`, `test_orders_split_guards.py` and the
 focused tests below. Update `BIDIRECTIONAL` as cycles disappear.
 Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
-#### #5 — Share bounded decimal validation
+#### #6 — Inject lifecycle controls
 
 **Status:** Implemented (pending the shipment gate). **Priority:** P2.
 
-The bounded-decimal validator moved unchanged from
-`orders/exchange/evidence_types.py` into `service.trading.bounded_decimal`
-and is exposed through the lazy `service.trading` public surface (35 curated
-names). Both the exchange and accumulation wrappers delegate to the leaf,
-preserving plain `ValueError` and chained `AccumulationStateError`
-respectively, and `orders/admission/capital_budget.py` reads the validator
-and `AccumulationStateError` from `service.trading`, so malformed
-reservation checkpoints still block admission. The guard exception was
-removed (two pairs become one) and the reintroduced import is rejected
-explicitly; `accumulation` ↔ `orders` leaves `BIDIRECTIONAL` (accumulation
-→ orders remains unidirectional).
+`TradingControlsService` now requires an injected, orders-owned
+`TpLimitCancellationLifecycle` protocol exposing only
+`cancel_tp_limit_order_prelocked`; `DcaOrderLifecycle` implements it
+structurally, so the lazy import and fallback construction in
+`orders/admission/trading_controls.py` are gone. `runtime_services` already
+passes the shared lifecycle and trades service, so production wiring is
+unchanged. Pause still cancels an armed TP limit under the symbol lock
+before writing pause state and returns `tp_cancel_failed` without pausing
+on cancellation failure; legacy controls still return `lifecycle_required`
+for accumulation missions. The final guard exception was removed, the
+`EXCEPTIONS` set is empty, and the DCA ↔ orders entry left `BIDIRECTIONAL`
+(DCA → orders remains unidirectional).
 
-- **Seam** — Extract the pure validator from `orders/exchange/evidence_types.py`
-  into the lazy `service.trading` API. Keep trading free of orders and
-  accumulation imports. Have both exchange and `accumulation/contracts.py`
-  wrappers delegate to it. In `orders/admission/capital_budget.py`, use the
-  shared validation and `AccumulationStateError` from trading. Leave custody
-  rules and the observation format unchanged.
-- **Invariant** — Preserve canonical strings and round trips, including
-  trailing zeros on nonzero amounts and normalization of signed zero.
-  Keep the 128-character input and output limits, absolute exponent limit
-  of 128, finite nonnegative values and strict positivity when requested.
-  Preserve exchange `ValueError` and accumulation `AccumulationStateError`
-  behavior, including exception chaining. Invalid reservation checkpoints
-  must still block admission.
-- **Guard** — Remove the `orders.admission.capital_budget` →
-  `accumulation.contracts` exception and the accumulation ↔ orders entry
-  in `BIDIRECTIONAL`. Test that reintroducing the import fails. Only the
-  lazy `orders.admission.trading_controls` → `dca.order_lifecycle` exception
-  should remain for #6.
-- **Verify** — Compare both wrappers at and beyond each bound, including
-  exponent expansion, malformed strings, floats, nonfinite values and zero
-  with `positive=True`. Extend `test_accumulation_foundation.py` and run
-  `test_accumulation_custody.py` and `test_trading_package_guards.py`.
-  Verify reserved amounts, fee totals and preview/execution parity for
-  valid and malformed checkpoints in `test_capital_budget.py` and
-  `test_capital_budget_preview_parity.py`. Run backend mypy.
+- **Seam** — Require the narrow orders-owned protocol above; preserve the
+  `runtime_services` wiring.
+- **Invariant** — Pause and resume stay idempotent under the symbol lock;
+  cancellation failure leaves automation unpaused.
+- **Guard** — `EXCEPTIONS` is empty and restoring the lazy import is
+  rejected; `test_exception_replacement` asserts the empty set.
+- **Verify** — Injected doubles in `test_trading_controls.py` and
+  `test_accumulation_lifecycle.py` cover successful and failed
+  cancellation, no armed order, repeated requests and mode routing;
+  `test_runtime_services.py`, `test_lifecycle_mutation.py`,
+  `test_manual_orders_cancel.py`, the orders guards and backend mypy pass.
+  The full `MOONWALKER_RUN_E2E=1 ./ci.sh` shipment gate still runs on ship.
+
+#### #5 — Share bounded decimal validation
+
+**Status:** Merged in [PR #242](https://github.com/TBMoonwalker/moonwalker/pull/242)
+at `9d6c91d4`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51353374465)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51353374259)
+passed on `main`.
+
+The exchange and accumulation wrappers use `service.trading.bounded_decimal`
+and preserve their respective `ValueError` and chained `AccumulationStateError`
+behavior. Capital budgeting reads the shared definitions from trading.
+Orders no longer imports accumulation. Only the lazy DCA lifecycle import
+remains in the Phase 4 exception set.
 
 #### #4 — Share accumulation identity
 
@@ -259,15 +261,6 @@ refreshed in the same PR.
 **Effort:** S
 **Priority:** P3
 **Depends on:** None
-
-#### #6 — Inject lifecycle controls
-
-- **Seam** — Supply the lifecycle collaborator at composition time and remove
-  the lazy DCA import in `admission/trading_controls.py`.
-- **Invariant** — Keep pause and resume under the symbol lock, preserve
-  prelocked cancellation and reject legacy controls for accumulation.
-- **Verify** — Exercise success, cancellation failure and mode routing through
-  `test_trading_controls.py` and `test_lifecycle_mutation.py`.
 
 #### Phase 4 completion checks
 

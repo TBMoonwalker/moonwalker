@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import helper
 import model
@@ -99,26 +99,41 @@ class MissionPauseResult:
     automation_paused: bool
 
 
+@runtime_checkable
+class TpLimitCancellationLifecycle(Protocol):
+    """Orders-owned surface for cancelling an armed proactive TP limit.
+
+    Only the prelocked cancellation ``TradingControlsService`` uses: the
+    caller already owns the symbol mutation lock and the implementation
+    must cancel without reacquiring it. Return ``False`` when the order
+    could not be canceled safely so the caller can leave automation
+    unpaused. ``DcaOrderLifecycle`` implements this protocol structurally;
+    orders code never imports the mode engine.
+    """
+
+    async def cancel_tp_limit_order_prelocked(
+        self,
+        symbol: str,
+        config: dict[str, Any],
+    ) -> bool:
+        """Cancel an armed proactive TP limit order while prelocked."""
+        ...
+
+
 class TradingControlsService:
     """Persist and enforce mission-level pause controls."""
 
     def __init__(
         self,
         *,
-        order_lifecycle: Any | None = None,
+        order_lifecycle: TpLimitCancellationLifecycle,
         trades: Any | None = None,
     ) -> None:
-        """Initialize optionally shared lifecycle collaborators."""
+        """Initialize with the injected lifecycle collaborator."""
+        if order_lifecycle is None:
+            raise TypeError("order_lifecycle is required")
         self._order_lifecycle = order_lifecycle
         self._trades = trades
-
-    async def _get_order_lifecycle(self) -> Any:
-        """Return the lazily constructed DCA order lifecycle."""
-        if self._order_lifecycle is None:
-            from service.dca.order_lifecycle import DcaOrderLifecycle
-
-            self._order_lifecycle = DcaOrderLifecycle()
-        return self._order_lifecycle
 
     async def _legacy_pause_rejection(self, symbol: str) -> MissionPauseResult | None:
         """Require revisioned accumulation commands instead of mutating DCA flags."""
@@ -272,8 +287,7 @@ class TradingControlsService:
             )
 
         if mission.get("tp_limit_order_id"):
-            order_lifecycle = await self._get_order_lifecycle()
-            canceled = await order_lifecycle.cancel_tp_limit_order_prelocked(
+            canceled = await self._order_lifecycle.cancel_tp_limit_order_prelocked(
                 mission["symbol"], config or {}
             )
             if not canceled:

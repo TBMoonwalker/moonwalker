@@ -590,7 +590,14 @@ async def test_partial_sale_rejects_full_or_unknown_inventory(lifecycle_db):
 @pytest.mark.asyncio
 async def test_legacy_pause_resume_cannot_bypass_revisioned_activation(lifecycle_db):
     activation = await _activation(holding=True)
-    controls = TradingControlsService()
+
+    class _UnusedLifecycle:
+        async def cancel_tp_limit_order_prelocked(
+            self, symbol: str, config: dict[str, object]
+        ) -> bool:
+            raise AssertionError("legacy routing must reject before cancellation")
+
+    controls = TradingControlsService(order_lifecycle=_UnusedLifecycle())
     assert (await controls.pause_mission("BTC/USDC", {})).status == "lifecycle_required"
     assert (await controls.resume_mission("BTC/USDC")).status == "lifecycle_required"
     await activation.refresh_from_db()
