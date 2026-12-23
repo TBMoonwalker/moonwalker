@@ -69,6 +69,32 @@ class CapitalReservation:
     operation_id: str | None
 
 
+def _load_fee_totals(fees_json: str) -> dict[str, object]:
+    """Decode checkpoint fee totals, rejecting duplicate currency keys.
+
+    ``json.loads`` silently keeps the last occurrence of a duplicate key,
+    so a trailing fee could release the whole pending commitment. The
+    admission gate must fail closed instead of guessing which value the
+    writer intended.
+    """
+
+    def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        totals: dict[str, object] = {}
+        for key, value in pairs:
+            if key in totals:
+                raise AccumulationStateError("Invalid checkpoint fee totals.")
+            totals[key] = value
+        return totals
+
+    try:
+        fees = json.loads(fees_json, object_pairs_hook=_unique_object)
+    except json.JSONDecodeError as exc:
+        raise AccumulationStateError("Invalid checkpoint fee totals.") from exc
+    if not isinstance(fees, dict):
+        raise AccumulationStateError("Invalid checkpoint fee totals.")
+    return fees
+
+
 async def load_pending_capital() -> dict[str, Decimal]:
     """Count unresolved buys, less accumulation costs already in inventory.
 
@@ -91,7 +117,7 @@ async def load_pending_capital() -> dict[str, Decimal]:
         remaining = Decimal(canonical_decimal(str(row["reserved_quote"])))
         checkpoint = checkpoints.get(row["id"])
         if checkpoint is not None:
-            fees = json.loads(checkpoint["fees_json"])
+            fees = _load_fee_totals(checkpoint["fees_json"])
             if not isinstance(fees, dict):
                 raise AccumulationStateError("Invalid checkpoint fee totals.")
             quote = row["symbol"].split("/")[-1]

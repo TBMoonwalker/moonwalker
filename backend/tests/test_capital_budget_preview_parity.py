@@ -219,10 +219,14 @@ async def test_pending_checkpoint_feeds_gate_like_preview_formula(
         rejected_lease, rejected_check = await service.acquire_order_lease(
             {"symbol": "BTC/USDC", "ordersize": 70.0}, config
         )
-        await rejected_lease.release()
-        assert rejected_check.ok is False
-        assert rejected_check.reason == "capital_budget_exceeded"
-        assert CapitalBudgetService.reservation_snapshot() == ()
+        try:
+            assert rejected_check.ok is False
+            assert rejected_check.reason == "capital_budget_exceeded"
+            # Assert before releasing: a rejected order that reserved
+            # capital must not be masked by the cleanup release.
+            assert CapitalBudgetService.reservation_snapshot() == ()
+        finally:
+            await rejected_lease.release()
     finally:
         CapitalBudgetService._leases.clear()
         await Tortoise.close_connections()
@@ -256,10 +260,14 @@ async def test_malformed_checkpoint_never_reaches_gate_as_zero_pending(
         lease, lease_check = await service.acquire_order_lease(
             {"symbol": "BTC/USDC", "ordersize": 50.0}, config
         )
-        await lease.release()
-        assert lease_check.ok is False
-        assert lease_check.reason == "capital_budget_unavailable"
-        assert CapitalBudgetService.reservation_snapshot() == ()
+        try:
+            assert lease_check.ok is False
+            assert lease_check.reason == "capital_budget_unavailable"
+            # Assert before releasing: a fail-closed rejection that
+            # reserved capital must not be masked by the cleanup.
+            assert CapitalBudgetService.reservation_snapshot() == ()
+        finally:
+            await lease.release()
     finally:
         CapitalBudgetService._leases.clear()
         await Tortoise.close_connections()
