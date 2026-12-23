@@ -2,11 +2,13 @@
 
 The decision identity and its lifecycle vocabulary
 (``AccumulationIdentity``, ``AccumulationLifecycle`` and
-``AccumulationStateError``) live in the stdlib-only ``trading`` leaf and are
-re-exported here so existing accumulation import sites keep working against
-one definition; decimal validation and the custody/observation contracts
-stay in this module until Phase 4 #5, which removes the remaining
-accumulation import from the capital-budget admission gate.
+``AccumulationStateError``) and the bounded-decimal validator
+(``canonical_decimal``) live in the stdlib-only ``trading`` leaf. The
+identity types are re-exported here so existing accumulation import sites
+keep working against one definition; ``canonical_decimal`` is a thin
+wrapper that translates the leaf's ``ValueError`` into
+``AccumulationStateError``. The custody/observation contracts stay in this
+module.
 """
 
 from __future__ import annotations
@@ -15,12 +17,10 @@ import json
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from service.orders.exchange.evidence_types import (
-    canonical_decimal as exchange_canonical_decimal,
-)
 from service.trading import AccumulationIdentity as AccumulationIdentity
 from service.trading import AccumulationLifecycle as AccumulationLifecycle
 from service.trading import AccumulationStateError
+from service.trading import canonical_decimal as bounded_decimal
 
 MAX_OBSERVATION_BYTES = 32_768
 OBSERVATION_SCHEMA_VERSION = 1
@@ -33,7 +33,7 @@ OFF_EXCHANGE_CUSTODY_ACTIVE = "OFF_EXCHANGE_CUSTODY_ACTIVE"
 def canonical_decimal(value: str, *, positive: bool = False) -> str:
     """Validate exact monetary strings with the legacy accumulation exception."""
     try:
-        return exchange_canonical_decimal(value, positive=positive)
+        return bounded_decimal(value, positive=positive)
     except ValueError as exc:
         raise AccumulationStateError(str(exc)) from exc
 
@@ -80,7 +80,7 @@ def custody_quantity_bounded(value: Decimal) -> bool:
     """Finite, nonnegative, and within the displayable fixed-point bound.
 
     The exponent bound mirrors the canonical writer's own input contract
-    (exchange_types.canonical_decimal); the expansion bound keeps the
+    (``service.trading.canonical_decimal``); the expansion bound keeps the
     fixed-point notation the display and rebuild paths format from
     staying bounded: anything beyond is a DoS, not a quantity.
     """

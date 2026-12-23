@@ -113,6 +113,16 @@ All notable changes to Moonwalker are documented in this file.
   serialization, UUID normalization and strict validation are unchanged,
   and the dependency guards now reject the removed import explicitly
   (three exception pairs become two).
+- **Capital-budget admission no longer depends on the accumulation mode
+  engine for decimal validation.** The bounded-decimal validator
+  (`canonical_decimal`) now lives in the trading package's public surface,
+  with the exchange and accumulation wrappers delegating to it (plain
+  `ValueError` vs `AccumulationStateError` with chaining preserved) and
+  the capital-budget gate reading the validator from `service.trading` —
+  Phase 4 slice #5 of the approved backend target architecture. Canonical
+  strings, bounds, exception types and reservation decisions are unchanged,
+  and the dependency guards now reject the removed import explicitly
+  (two exception pairs become one).
 
 ### Fixed
 
@@ -128,6 +138,11 @@ All notable changes to Moonwalker are documented in this file.
   manual limit books the fill instead of dropping it, booked fills carry the
   evidence cost (never the full requested quote), and the close-while-armed
   guard fails closed when the placement journal cannot be read.
+- **Malformed reservation checkpoints fail closed.** The capital-budget
+  admission gate now rejects checkpoint fee totals with duplicate currency
+  keys instead of silently keeping the last value, which could release a
+  pending capital commitment; malformed checkpoints block admission as
+  before.
 - **Statistics reasons stay readable.** The reasons column wraps at commas
   instead of breaking words mid-token, and small captions meet the 12px floor.
 - **Green-phase wallet hints survive startup ordering.** A balance notifier

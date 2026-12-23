@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import helper
 import model
-from service.accumulation.contracts import AccumulationStateError, canonical_decimal
 from service.orders.admission.capital_budget_logic import (
     CapitalBudgetCheck,
     build_capital_budget_settings,
@@ -26,11 +25,27 @@ from service.realized_trades import (
     has_unverified_manual_stop_profit,
     realized_closed_trades,
 )
+from service.trading import AccumulationStateError
+from service.trading import canonical_decimal as bounded_decimal
 from tortoise.exceptions import BaseORMException
 from tortoise.functions import Sum
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/capital_budget.log", "capital_budget")
+
+
+def canonical_decimal(value: str, *, positive: bool = False) -> str:
+    """Validate a persisted decimal, reporting bad checkpoints as state errors.
+
+    The bounds are owned by the stdlib-only ``service.trading`` leaf; this
+    wrapper preserves the admission gate's ``AccumulationStateError``
+    contract for malformed reservation checkpoints so they block admission
+    exactly as before the shared validator moved.
+    """
+    try:
+        return bounded_decimal(value, positive=positive)
+    except ValueError as exc:
+        raise AccumulationStateError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -52,6 +67,37 @@ class CapitalReservation:
     lease_id: str
     quote: Decimal
     operation_id: str | None
+
+
+def _load_fee_totals(fees_json: str) -> dict[str, object]:
+    """Decode checkpoint fee totals, rejecting duplicate currency keys.
+
+    ``json.loads`` silently keeps the last occurrence of a duplicate key,
+    so a trailing fee could release the whole pending commitment. The
+    admission gate must fail closed instead of guessing which value the
+    writer intended.
+    """
+
+    def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        totals: dict[str, object] = {}
+        seen_currencies: set[str] = set()
+        for key, value in pairs:
+            # The writer uppercases currencies and aggregates by the
+            # normalized key, so two spellings of one currency are a
+            # corrupted checkpoint, not two fees.
+            if key.upper() in seen_currencies:
+                raise AccumulationStateError("Invalid checkpoint fee totals.")
+            seen_currencies.add(key.upper())
+            totals[key] = value
+        return totals
+
+    try:
+        fees = json.loads(fees_json, object_pairs_hook=_unique_object)
+    except json.JSONDecodeError as exc:
+        raise AccumulationStateError("Invalid checkpoint fee totals.") from exc
+    if not isinstance(fees, dict):
+        raise AccumulationStateError("Invalid checkpoint fee totals.")
+    return fees
 
 
 async def load_pending_capital() -> dict[str, Decimal]:
@@ -76,7 +122,7 @@ async def load_pending_capital() -> dict[str, Decimal]:
         remaining = Decimal(canonical_decimal(str(row["reserved_quote"])))
         checkpoint = checkpoints.get(row["id"])
         if checkpoint is not None:
-            fees = json.loads(checkpoint["fees_json"])
+            fees = _load_fee_totals(checkpoint["fees_json"])
             if not isinstance(fees, dict):
                 raise AccumulationStateError("Invalid checkpoint fee totals.")
             quote = row["symbol"].split("/")[-1]

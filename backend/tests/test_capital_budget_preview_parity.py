@@ -24,7 +24,18 @@ Documented boundaries (intentional, not defects):
    the two agree for every value the preview can show.
 """
 
+import json
+import os
+
+import model
+import pytest
 import service.orders.admission.capital_budget_logic as cb
+from service.orders.admission.capital_budget import (
+    CapitalBudgetService,
+    load_pending_capital,
+)
+from service.trading import AccumulationStateError
+from tortoise import Tortoise
 
 # Shared draft, matching frontend/tests-vitest/capital-budget-preview.test.ts:
 # base order 12 USDC, max safety orders 5, reserve on, buffer 30% (API ratio 0.30),
@@ -132,3 +143,131 @@ def test_negative_buffer_clamps_like_frontend() -> None:
     assert _requirement(-5, True) == 72.0
     assert cb.normalize_buffer_pct(-5.0) == 0.0
     assert cb.normalize_buffer_pct(0) == 0.0
+
+
+async def _seed_pending_checkpoint(tmp_path, monkeypatch, *, quote_cost: str):
+    monkeypatch.chdir(os.path.join(os.path.dirname(__file__), ".."))
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'test.sqlite'}", modules={"models": ["model"]}
+    )
+    await Tortoise.generate_schemas()
+    placement = await model.PlacementIntent.create(
+        operation_id="parity-op",
+        exchange_name="test",
+        symbol="BTC/USDC",
+        action="buy",
+        side="buy",
+        order_type="market",
+        state="accepted",
+        reserved_quote=200.0,
+    )
+    activation = await model.AccumulationActivation.create(
+        symbol="BTC/USDC", account_scope="test-account"
+    )
+    await model.AccumulationFillCheckpoint.create(
+        placement=placement,
+        activation=activation,
+        quote_cost=quote_cost,
+        fees_json=json.dumps({"USDC": "0.5"}),
+        evidence_json="{}",
+    )
+
+
+@pytest.mark.asyncio
+async def test_pending_checkpoint_feeds_gate_like_preview_formula(
+    tmp_path, monkeypatch
+):
+    # Value: protects=Phase 4 #5's checkpoint arithmetic feeding the
+    # execution gate the same pending_quote the preview formula would
+    # use; fails_when=fee totals or quote cost change the pending
+    # commitment the gate sees, or the gate ignores durable pending;
+    # why_new=checkpoints now validate through the trading leaf;
+    # seam=DB row + CapitalBudgetService.check_order/acquire_order_lease.
+    # Note: the preview itself has no pending-checkpoint input; the
+    # parity claim is that the gate's pending_quote (139.5) matches the
+    # checkpoint arithmetic the preview formula would compute.
+    await _seed_pending_checkpoint(tmp_path, monkeypatch, quote_cost="60")
+    CapitalBudgetService._leases.clear()
+    service = CapitalBudgetService()
+    try:
+        pending = float(next(iter((await load_pending_capital()).values())))
+        assert pending == 139.5
+        config = {
+            "capital_max_fund": 200.0,
+            "capital_reserve_safety_orders": False,
+        }
+        # funds_locked + open_trade_reserve + pending + order vs limit.
+        allowed = await service.check_order(
+            {"symbol": "BTC/USDC", "ordersize": 50.0}, config
+        )
+        blocked = await service.check_order(
+            {"symbol": "BTC/USDC", "ordersize": 70.0}, config
+        )
+        assert allowed.ok is True and allowed.pending_quote == 139.5
+        assert blocked.ok is False and blocked.reason == "capital_budget_exceeded"
+        assert blocked.pending_quote == 139.5
+        # The same decisions through the leasing entry point, and a
+        # rejected order must not reserve capital.
+        lease, lease_check = await service.acquire_order_lease(
+            {"symbol": "BTC/USDC", "ordersize": 50.0}, config
+        )
+        try:
+            assert lease_check.ok is True and lease_check.pending_quote == 139.5
+            assert CapitalBudgetService.reservation_snapshot()
+        finally:
+            await lease.release()
+        rejected_lease, rejected_check = await service.acquire_order_lease(
+            {"symbol": "BTC/USDC", "ordersize": 70.0}, config
+        )
+        try:
+            assert rejected_check.ok is False
+            assert rejected_check.reason == "capital_budget_exceeded"
+            # Assert before releasing: a rejected order that reserved
+            # capital must not be masked by the cleanup release.
+            assert CapitalBudgetService.reservation_snapshot() == ()
+        finally:
+            await rejected_lease.release()
+    finally:
+        CapitalBudgetService._leases.clear()
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_malformed_checkpoint_never_reaches_gate_as_zero_pending(
+    tmp_path, monkeypatch
+):
+    # Value: protects=malformed checkpoints blocking admission instead
+    # of silently becoming a zero pending_quote in the gate; fails_when=
+    # a bad quote cost is coerced and the gate admits on stale budget;
+    # why_new=Phase 4 #5 moved the validator to the trading leaf;
+    # seam=load_pending_capital raises; check_order/acquire_order_lease
+    # fail closed with capital_budget_unavailable and no lease.
+    await _seed_pending_checkpoint(tmp_path, monkeypatch, quote_cost="bad")
+    CapitalBudgetService._leases.clear()
+    service = CapitalBudgetService()
+    config = {
+        "capital_max_fund": 200.0,
+        "capital_reserve_safety_orders": False,
+    }
+    try:
+        with pytest.raises(AccumulationStateError):
+            await load_pending_capital()
+        check = await service.check_order(
+            {"symbol": "BTC/USDC", "ordersize": 50.0}, config
+        )
+        assert check.ok is False
+        assert check.reason == "capital_budget_unavailable"
+        lease, lease_check = await service.acquire_order_lease(
+            {"symbol": "BTC/USDC", "ordersize": 50.0}, config
+        )
+        try:
+            assert lease_check.ok is False
+            assert lease_check.reason == "capital_budget_unavailable"
+            # Assert before releasing: a fail-closed rejection that
+            # reserved capital must not be masked by the cleanup.
+            assert CapitalBudgetService.reservation_snapshot() == ()
+        finally:
+            await lease.release()
+    finally:
+        CapitalBudgetService._leases.clear()
+        await Tortoise.close_connections()
