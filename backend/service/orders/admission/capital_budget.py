@@ -80,9 +80,14 @@ def _load_fee_totals(fees_json: str) -> dict[str, object]:
 
     def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
         totals: dict[str, object] = {}
+        seen_currencies: set[str] = set()
         for key, value in pairs:
-            if key in totals:
+            # The writer uppercases currencies and aggregates by the
+            # normalized key, so two spellings of one currency are a
+            # corrupted checkpoint, not two fees.
+            if key.upper() in seen_currencies:
                 raise AccumulationStateError("Invalid checkpoint fee totals.")
+            seen_currencies.add(key.upper())
             totals[key] = value
         return totals
 

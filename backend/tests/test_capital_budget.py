@@ -624,6 +624,11 @@ async def test_load_pending_capital_checkpoint_never_goes_negative(
         # whole pending commitment instead of blocking admission.
         {"quote_cost": "60", "fees_json": '{"USDC": "0.5", "USDC": "140"}'},
         {"quote_cost": "60", "fees_json": '{"BTC": "0.001", "BTC": "0.002"}'},
+        # Case-variant spellings of one currency are duplicates too:
+        # the writer uppercases and aggregates, so both orders must
+        # fail closed instead of letting fees.get pick one spelling.
+        {"quote_cost": "60", "fees_json": '{"usdc": "0.5", "USDC": "140"}'},
+        {"quote_cost": "60", "fees_json": '{"USDC": "0.5", "usdc": "140"}'},
         # Duplicate keys in a nested object: object_pairs_hook recurses,
         # so a nested duplicate must fail closed like a top-level one.
         {
@@ -751,6 +756,7 @@ async def test_load_usage_accumulation_remaining_cost_uses_bounded_decimal(
         '{"USDC": "0.5", "USDC": "140"}',
         '{"BTC": "0.001", "BTC": "0.002"}',
         '{"nested": {"USDC": "0.001", "USDC": "0.002"}}',
+        '{"usdc": "0.5", "USDC": "140"}',
     ],
 )
 async def test_duplicate_fee_checkpoint_fails_gate_closed(
