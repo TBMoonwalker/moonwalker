@@ -549,25 +549,32 @@ async def test_load_pending_capital_without_checkpoint_returns_reserved(
         await Tortoise.close_connections()
 
 
+@pytest.mark.parametrize(
+    ("fees_json", "expected"),
+    [
+        # Only the quote-currency fee is spent against the quote reserve.
+        (json.dumps({"USDC": "0.5", "BTC": "0.001"}), Decimal("139.5")),
+        # No quote-currency fee recorded: the "0" default applies.
+        ("{}", Decimal("140")),
+        ('{"BTC": "0.001"}', Decimal("140")),
+    ],
+)
 @pytest.mark.asyncio
 async def test_load_pending_capital_valid_checkpoint_subtracts_quote_and_fee(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, fees_json, expected
 ):
     # Value: protects=Phase 4 #5's shared validator on the reservation
     # path; fails_when=quote cost or the quote-currency fee is dropped or
-    # double-counted; why_new=checkpoint arithmetic now runs through the
-    # trading leaf via the capital-budget wrapper; seam=DB rows.
+    # double-counted, or a missing quote fee is treated as an error;
+    # why_new=checkpoint arithmetic now runs through the trading leaf via
+    # the capital-budget wrapper; seam=DB rows; no_claim=gate decisions.
     await _init_capital_db(tmp_path, monkeypatch)
     try:
         await _seed_buy_placement(
             reserved_quote=200.0,
-            checkpoint={
-                "quote_cost": "60",
-                "fees_json": json.dumps({"USDC": "0.5", "BTC": "0.001"}),
-            },
+            checkpoint={"quote_cost": "60", "fees_json": fees_json},
         )
-        # Only the quote-currency fee is spent against the quote reserve.
-        assert await load_pending_capital() == {"op-1": Decimal("139.5")}
+        assert await load_pending_capital() == {"op-1": expected}
     finally:
         await Tortoise.close_connections()
 
@@ -617,8 +624,23 @@ async def test_load_pending_capital_checkpoint_never_goes_negative(
         # whole pending commitment instead of blocking admission.
         {"quote_cost": "60", "fees_json": '{"USDC": "0.5", "USDC": "140"}'},
         {"quote_cost": "60", "fees_json": '{"BTC": "0.001", "BTC": "0.002"}'},
+        # Duplicate keys in a nested object: object_pairs_hook recurses,
+        # so a nested duplicate must fail closed like a top-level one.
+        {
+            "quote_cost": "60",
+            "fees_json": '{"nested": {"USDC": "0.001", "USDC": "0.002"}}',
+        },
+        # Malformed JSON syntax (JSONDecodeError branch in _load_fee_totals).
+        {"quote_cost": "60", "fees_json": ""},
+        {"quote_cost": "60", "fees_json": "{"},
+        {"quote_cost": "60", "fees_json": '{"USDC": "0.5",}'},
+        {"quote_cost": "60", "fees_json": "not-json"},
         {"quote_cost": "60", "fees_json": "[]"},
         {"quote_cost": "60", "fees_json": '"not-a-dict"'},
+        # Scalar JSON values are non-dicts too, like the list/string cases.
+        {"quote_cost": "60", "fees_json": "123"},
+        {"quote_cost": "60", "fees_json": "true"},
+        {"quote_cost": "60", "fees_json": "null"},
     ],
 )
 async def test_load_pending_capital_malformed_checkpoint_raises_state_error(
@@ -627,9 +649,11 @@ async def test_load_pending_capital_malformed_checkpoint_raises_state_error(
     # Value: protects=malformed checkpoints blocking admission through
     # the shared validator; fails_when=a bad quote cost or fee total is
     # coerced to zero instead of raising; why_new=Phase 4 #5 moved the
-    # validator; seam=DB rows. The added rows pin non-string JSON fee
-    # values, the fee output bound and the quote-cost input-length
-    # bound through the DB checkpoint path, not only through the leaf.
+    # validator; seam=DB rows; no_claim=gate decisions (see preview
+    # parity). The rows pin non-string JSON fee values, the fee output
+    # bound, the quote-cost input-length bound, duplicate (incl.
+    # nested) fee keys, malformed JSON syntax, and non-dict fee totals
+    # through the DB checkpoint path, not only through the leaf.
     await _init_capital_db(tmp_path, monkeypatch)
     try:
         await _seed_buy_placement(reserved_quote=200.0, checkpoint=checkpoint)
