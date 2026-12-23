@@ -292,7 +292,7 @@ whether a seam is safe to move are invisible to it:
 
 A change here is only as safe as the net that catches it. The backend carries
 179 test modules (~84k LOC, more than 1:1 against source), a file-path-pinned
-coverage ratchet (`scripts/check_coverage_thresholds.py`, 24 critical module
+coverage ratchet (`scripts/check_coverage_thresholds.py`, 26 critical module
 paths), structural guard tests (for example
 `backend/tests/test_context_dependency_guards.py` and
 `backend/tests/test_orders_package_guards.py`), and `cd scripts && ./ci.sh` as
