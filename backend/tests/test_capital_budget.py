@@ -612,6 +612,11 @@ async def test_load_pending_capital_checkpoint_never_goes_negative(
         # Input-length bound on the quote cost itself, isolated with a
         # zero-padded value whose canonical form stays short.
         {"quote_cost": "0" * 129, "fees_json": "{}"},
+        # Duplicate currency keys: json.loads silently keeps the last
+        # occurrence, which would let a large trailing fee release the
+        # whole pending commitment instead of blocking admission.
+        {"quote_cost": "60", "fees_json": '{"USDC": "0.5", "USDC": "140"}'},
+        {"quote_cost": "60", "fees_json": '{"BTC": "0.001", "BTC": "0.002"}'},
         {"quote_cost": "60", "fees_json": "[]"},
         {"quote_cost": "60", "fees_json": '"not-a-dict"'},
     ],
