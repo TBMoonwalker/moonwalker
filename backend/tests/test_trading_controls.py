@@ -57,6 +57,8 @@ def test_trading_controls_service_requires_injected_order_lifecycle() -> None:
         TypeError, match="missing 1 required keyword-only argument: 'order_lifecycle'"
     ):
         TradingControlsService()
+    with pytest.raises(TypeError, match="order_lifecycle is required"):
+        TradingControlsService(order_lifecycle=None)  # type: ignore[arg-type]
 
 
 def test_dca_lifecycle_satisfies_cancellation_protocol() -> None:

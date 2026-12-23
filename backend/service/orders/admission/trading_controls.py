@@ -130,6 +130,8 @@ class TradingControlsService:
         trades: Any | None = None,
     ) -> None:
         """Initialize with the injected lifecycle collaborator."""
+        if order_lifecycle is None:
+            raise TypeError("order_lifecycle is required")
         self._order_lifecycle = order_lifecycle
         self._trades = trades
 
