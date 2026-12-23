@@ -2,7 +2,11 @@ import os
 
 import model
 import pytest
-from service.orders.admission.trading_controls import TradingControlsService
+from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.orders.admission.trading_controls import (
+    TpLimitCancellationLifecycle,
+    TradingControlsService,
+)
 from tortoise import Tortoise
 
 
@@ -33,6 +37,19 @@ class _FakeLifecycle:
         return True
 
 
+class _FakeTrades:
+    def __init__(self) -> None:
+        self.invalidate_calls = 0
+
+    async def invalidate_trade_caches(self) -> None:
+        self.invalidate_calls += 1
+
+
+def test_dca_lifecycle_satisfies_cancellation_protocol() -> None:
+    assert isinstance(DcaOrderLifecycle(), TpLimitCancellationLifecycle)
+    assert isinstance(_FakeLifecycle(cancel_result=True), TpLimitCancellationLifecycle)
+
+
 @pytest.mark.asyncio
 async def test_pause_and_resume_classic_mission_are_idempotent(
     tmp_path,
@@ -57,16 +74,17 @@ async def test_pause_and_resume_classic_mission_are_idempotent(
         tp_limit_order_armed_at="2026-05-14T08:05:00+00:00",
     )
 
-    controls = TradingControlsService()
     fake_lifecycle = _FakeLifecycle(cancel_result=True)
-    monkeypatch.setattr(
-        controls, "_get_order_lifecycle", lambda: _async_result(fake_lifecycle)
+    fake_trades = _FakeTrades()
+    controls = TradingControlsService(
+        order_lifecycle=fake_lifecycle, trades=fake_trades
     )
 
     paused = await controls.pause_mission("BTC/USDT", {"exchange": "binance"})
     assert paused.status == "paused"
     assert paused.automation_paused is True
     assert fake_lifecycle.cancel_calls == [("BTC/USDT", {"exchange": "binance"})]
+    assert fake_trades.invalidate_calls == 1
 
     open_trade = await model.OpenTrades.get(symbol="BTC/USDT")
     assert open_trade.automation_paused is True
@@ -75,10 +93,12 @@ async def test_pause_and_resume_classic_mission_are_idempotent(
 
     already_paused = await controls.pause_mission("BTC/USDT", {"exchange": "binance"})
     assert already_paused.status == "already_paused"
+    assert fake_lifecycle.cancel_calls == [("BTC/USDT", {"exchange": "binance"})]
 
     resumed = await controls.resume_mission("BTC/USDT")
     assert resumed.status == "resumed"
     assert resumed.automation_paused is False
+    assert fake_trades.invalidate_calls == 2
 
     open_trade = await model.OpenTrades.get(symbol="BTC/USDT")
     assert open_trade.automation_paused is False
@@ -107,23 +127,47 @@ async def test_pause_mission_reports_tp_cancel_failure(tmp_path, monkeypatch) ->
         tp_limit_order_id="tp-limit-9",
     )
 
-    controls = TradingControlsService()
     fake_lifecycle = _FakeLifecycle(cancel_result=False)
-    monkeypatch.setattr(
-        controls, "_get_order_lifecycle", lambda: _async_result(fake_lifecycle)
-    )
+    controls = TradingControlsService(order_lifecycle=fake_lifecycle)
 
     result = await controls.pause_mission("SOL/USDT", {})
 
     assert result.status == "tp_cancel_failed"
+    assert result.automation_paused is False
+    assert fake_lifecycle.cancel_calls == [("SOL/USDT", {})]
     open_trade = await model.OpenTrades.get(symbol="SOL/USDT")
     assert open_trade.automation_paused is False
     assert open_trade.tp_limit_order_id == "tp-limit-9"
     await Tortoise.close_connections()
 
 
-def _async_result(value):
-    async def _inner():
-        return value
+@pytest.mark.asyncio
+async def test_pause_mission_without_armed_tp_order_skips_cancellation(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(os.path.join(os.path.dirname(__file__), ".."))
+    db_path = tmp_path / "pause-no-tp.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
 
-    return _inner()
+    await model.OpenTrades.create(
+        symbol="ETH/USDT",
+        amount=1.0,
+        cost=200.0,
+        current_price=200.0,
+        tp_price=220.0,
+        avg_price=200.0,
+        open_date="2026-05-14T08:00:00+00:00",
+    )
+
+    fake_lifecycle = _FakeLifecycle(cancel_result=True)
+    controls = TradingControlsService(order_lifecycle=fake_lifecycle)
+
+    result = await controls.pause_mission("ETH/USDT", {})
+
+    assert result.status == "paused"
+    assert result.automation_paused is True
+    assert fake_lifecycle.cancel_calls == []
+    open_trade = await model.OpenTrades.get(symbol="ETH/USDT")
+    assert open_trade.automation_paused is True
+    await Tortoise.close_connections()

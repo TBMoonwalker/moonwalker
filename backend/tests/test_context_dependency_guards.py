@@ -170,10 +170,9 @@ ROOTS = {
     "model": "model",
 }
 # Phase 4 removes each pair when its replacement is proven. A freed slot
-# cannot be reused for a different source or a different target.
-EXCEPTIONS: set[Edge] = {
-    ("service.orders.admission.trading_controls", "service.dca.order_lifecycle"),
-}
+# cannot be reused for a different source or a different target. Phase 4
+# #6 emptied the set: no orders -> mode-engine exceptions remain.
+EXCEPTIONS: set[Edge] = set()
 
 
 # Existing two-way context dependencies are review points, not permissions.
@@ -190,7 +189,6 @@ BIDIRECTIONAL = {
     ("config", "dca"),
     ("config", "signals"),
     ("controller", "entry"),
-    ("dca", "orders"),
     ("marketdata", "orchestration"),
     ("marketdata", "strategies"),
     ("orders", "signals"),
@@ -386,6 +384,11 @@ def test_context_boundaries() -> None:
             "service.orders.admission.capital_budget",
             "service.accumulation.contracts",
         ),
+        # Phase 4 #6: the injected lifecycle protocol removed this import; it must stay rejected.
+        (
+            "service.orders.admission.trading_controls",
+            "service.dca.order_lifecycle",
+        ),
     ],
 )
 def test_forbidden_edge(edge: Edge) -> None:
@@ -429,15 +432,27 @@ def test_facade_import_cannot_hide_reverse_arrow(statement: str, expected: str) 
 
 
 def test_exception_replacement() -> None:
-    """A same-count target swap must not inherit an old exception."""
-    edges = EXCEPTIONS - {
-        ("service.orders.admission.trading_controls", "service.dca.order_lifecycle")
-    }
-    with pytest.raises(AssertionError, match="Remove stale exceptions"):
-        _check_boundaries(edges)
-    edges.add(("service.orders.admission.trading_controls", "service.dca.engine"))
+    """The exception inventory is empty: no pairs remain to swap or inherit."""
+    assert EXCEPTIONS == set()
+    _check_boundaries(EXCEPTIONS)
     with pytest.raises(AssertionError, match="Unexpected dependencies"):
-        _check_boundaries(edges)
+        _check_boundaries(
+            {
+                (
+                    "service.orders.admission.trading_controls",
+                    "service.dca.order_lifecycle",
+                )
+            }
+        )
+    with pytest.raises(AssertionError, match="Unexpected dependencies"):
+        _check_boundaries(
+            {
+                (
+                    "service.orders.admission.trading_controls",
+                    "service.dca.engine",
+                )
+            }
+        )
 
 
 def test_missing_member() -> None:
