@@ -742,3 +742,37 @@ async def test_load_usage_accumulation_remaining_cost_uses_bounded_decimal(
             assert usage.funds_locked_exact == "123.456"
     finally:
         await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fees_json",
+    [
+        '{"USDC": "0.5", "USDC": "140"}',
+        '{"BTC": "0.001", "BTC": "0.002"}',
+        '{"nested": {"USDC": "0.001", "USDC": "0.002"}}',
+    ],
+)
+async def test_duplicate_fee_checkpoint_fails_gate_closed(
+    tmp_path, monkeypatch, fees_json
+):
+    # Value: protects=duplicate fee keys blocking the admission gate, not
+    # only load_pending_capital; fails_when=json.loads last-wins silently
+    # releases pending capital and check_order admits the order;
+    # why_new=_load_fee_totals fail-closed behaviour is new in Phase 4 #5;
+    # seam=DB checkpoint row through CapitalBudgetService.check_order;
+    # no_claim=load_pending_capital raising (see malformed-checkpoint table).
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await _seed_buy_placement(
+            reserved_quote=200.0,
+            checkpoint={"quote_cost": "60", "fees_json": fees_json},
+        )
+        check = await CapitalBudgetService().check_order(
+            {"symbol": "BTC/USDC", "ordersize": 50.0},
+            {"capital_max_fund": 200.0, "capital_reserve_safety_orders": False},
+        )
+        assert check.ok is False
+        assert check.reason == "capital_budget_unavailable"
+    finally:
+        await Tortoise.close_connections()
