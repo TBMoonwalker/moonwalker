@@ -356,7 +356,7 @@ Phase 6 evaluates consolidation):
 |---|---|
 | `capital_budget.py` (455) | `orders/admission/capital_budget.py` |
 | `capital_budget_logic.py` (399) | `orders/admission/capital_budget_logic.py` |
-| `trading_controls.py` (395) | `orders/admission/trading_controls.py` |
+| `trading_controls.py` (397) | `orders/admission/trading_controls.py` |
 | `delisting_protection.py` (986) | `orders/admission/delisting_protection.py` |
 
 Phase 6 consolidation candidates (not landed): `capital_budget` +
@@ -451,7 +451,7 @@ Target rules. Phase 1a enforces the subset listed under [matrix results](#phase-
 | `controller/` | context public surfaces (via runtime proxies) |
 | any context except `trading` and `model` | `trading`, `model`, `helper`, `infra` |
 | `dca/`, `accumulation/` | `orders` public, `trading`, `model`; **never each other** (0 edges today, verified) |
-| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (target — current 1 edge ratcheted, below); `placement → exchange` one-way (verified: zero reverse imports) |
+| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (0 edges today — Phase 4 #6 resolved the last edge 2026-12-23, below); `placement → exchange` one-way (verified: zero reverse imports) |
 | `signals` (intake) | `trading`, `orders` (admission), `model` |
 | `strategies` | `marketdata` (read), `trading`, `model`, `accumulation.strategy` (presets bridge) |
 | `marketdata` | `trading`, `model`, `infra` |
