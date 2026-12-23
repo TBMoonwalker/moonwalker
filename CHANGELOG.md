@@ -123,6 +123,14 @@ All notable changes to Moonwalker are documented in this file.
   strings, bounds, exception types and reservation decisions are unchanged,
   and the dependency guards now reject the removed import explicitly
   (two exception pairs become one).
+- **Mission pause no longer depends on the DCA engine for TP-limit
+  cancellation.** `TradingControlsService` now receives its cancellation
+  collaborator through an orders-owned protocol at composition time, with the
+  lazy import and fallback construction removed — Phase 4 slice #6 of the
+  approved backend target architecture. Pause and resume behavior is
+  unchanged, including `tp_cancel_failed` when cancellation fails, and the
+  dependency guards now reject the removed import explicitly (the exception
+  set is empty and the orders↔DCA pair leaves the bidirectional list).
 
 ### Fixed
 
