@@ -1,4 +1,5 @@
 import os
+from typing import Any, cast
 
 import model
 import pytest
@@ -51,14 +52,14 @@ class _FakeTrades:
 #     why_new=every other construction site injects a lifecycle, so a
 #     reintroduced default would leave the suite green; seam=none
 #     (constructor signature); no_claim=runtime None validation (the
-#     annotation is static only; no validation branch exists to pin).
+#     constructor rejects explicit None at runtime as well).
 def test_trading_controls_service_requires_injected_order_lifecycle() -> None:
     with pytest.raises(
         TypeError, match="missing 1 required keyword-only argument: 'order_lifecycle'"
     ):
         TradingControlsService()
     with pytest.raises(TypeError, match="order_lifecycle is required"):
-        TradingControlsService(order_lifecycle=None)  # type: ignore[arg-type]
+        TradingControlsService(order_lifecycle=cast("Any", None))
 
 
 def test_dca_lifecycle_satisfies_cancellation_protocol() -> None:
