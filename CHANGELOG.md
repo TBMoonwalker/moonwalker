@@ -138,6 +138,11 @@ All notable changes to Moonwalker are documented in this file.
   manual limit books the fill instead of dropping it, booked fills carry the
   evidence cost (never the full requested quote), and the close-while-armed
   guard fails closed when the placement journal cannot be read.
+- **Malformed reservation checkpoints fail closed.** The capital-budget
+  admission gate now rejects checkpoint fee totals with duplicate currency
+  keys instead of silently keeping the last value, which could release a
+  pending capital commitment; malformed checkpoints block admission as
+  before.
 - **Statistics reasons stay readable.** The reasons column wraps at commas
   instead of breaking words mid-token, and small captions meet the 12px floor.
 - **Green-phase wallet hints survive startup ordering.** A balance notifier
