@@ -600,6 +600,18 @@ async def test_load_pending_capital_checkpoint_never_goes_negative(
         {"quote_cost": "60", "fees_json": '{"USDC": "bad"}'},
         {"quote_cost": "60", "fees_json": '{"USDC": "-1"}'},
         {"quote_cost": "60", "fees_json": '{"USDC": "1e129"}'},
+        # Fee expansion beyond the output bound (the quote-cost cases
+        # above isolate the same bound for the other field).
+        {"quote_cost": "60", "fees_json": '{"USDC": "1e-128"}'},
+        # Non-string JSON fee values: fees.get() feeds them to the
+        # wrapper unconverted, so a number, null or bool must raise
+        # through the bounded-decimal guard instead of Decimal().
+        {"quote_cost": "60", "fees_json": '{"USDC": 0.5}'},
+        {"quote_cost": "60", "fees_json": '{"USDC": null}'},
+        {"quote_cost": "60", "fees_json": '{"USDC": true}'},
+        # Input-length bound on the quote cost itself, isolated with a
+        # zero-padded value whose canonical form stays short.
+        {"quote_cost": "0" * 129, "fees_json": "{}"},
         {"quote_cost": "60", "fees_json": "[]"},
         {"quote_cost": "60", "fees_json": '"not-a-dict"'},
     ],
@@ -610,7 +622,9 @@ async def test_load_pending_capital_malformed_checkpoint_raises_state_error(
     # Value: protects=malformed checkpoints blocking admission through
     # the shared validator; fails_when=a bad quote cost or fee total is
     # coerced to zero instead of raising; why_new=Phase 4 #5 moved the
-    # validator; seam=DB rows.
+    # validator; seam=DB rows. The added rows pin non-string JSON fee
+    # values, the fee output bound and the quote-cost input-length
+    # bound through the DB checkpoint path, not only through the leaf.
     await _init_capital_db(tmp_path, monkeypatch)
     try:
         await _seed_buy_placement(reserved_quote=200.0, checkpoint=checkpoint)
@@ -652,5 +666,50 @@ async def test_load_usage_marks_malformed_checkpoint_unavailable(tmp_path, monke
         )
         assert usage.unavailable_reason == "capital_budget_unavailable"
         assert usage.durable_pending_quote == 0.0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("remaining_cost", "expected_funds_locked", "expected_unavailable"),
+    [
+        ("123.456", 123.456, None),
+        ("bad", 0.0, "capital_budget_unavailable"),
+        ("-1", 0.0, "capital_budget_unavailable"),
+        ("1e129", 0.0, "capital_budget_unavailable"),
+        (None, 0.0, "capital_budget_unavailable"),
+    ],
+)
+async def test_load_usage_accumulation_remaining_cost_uses_bounded_decimal(
+    tmp_path, monkeypatch, remaining_cost, expected_funds_locked, expected_unavailable
+):
+    # Value: protects=_load_usage's accumulation remaining-cost path, the
+    # second DB call site of the capital-budget canonical_decimal wrapper
+    # introduced by Phase 4 #5; fails_when=a malformed, negative,
+    # out-of-bounds or missing remaining cost is coerced (or crashes)
+    # instead of failing the usage snapshot closed, or a valid exact
+    # string stops contributing to funds_locked; why_new=no test
+    # exercised this call site before the wrapper move; seam=DB OpenTrades
+    # row with lifecycle_mode="accumulation".
+    await _init_capital_db(tmp_path, monkeypatch)
+    try:
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            lifecycle_mode="accumulation",
+            accumulation_remaining_cost=remaining_cost,
+            cost=999.0,
+        )
+        usage = await CapitalBudgetService()._load_usage(
+            {
+                "capital_max_fund": 1000.0,
+                "capital_reserve_safety_orders": False,
+                "currency": "USDC",
+            }
+        )
+        assert usage.unavailable_reason == expected_unavailable
+        assert usage.funds_locked == expected_funds_locked
+        if expected_unavailable is None:
+            assert usage.funds_locked_exact == "123.456"
     finally:
         await Tortoise.close_connections()
