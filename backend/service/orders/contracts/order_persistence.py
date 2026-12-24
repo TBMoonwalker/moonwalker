@@ -1514,19 +1514,11 @@ async def persist_unsellable_remainder(
 
             # The archive deletes every trade row, so the remainder must
             # account for the whole sellable inventory. Derive bought
-            # from the Trades ledger (written with each buy; OpenTrades
-            # lags safety buys until statistics refresh). The sum is
-            # symbol-wide: every close path deletes by symbol, and CSV
-            # imports write rows without a deal_id, so deal-scoping
-            # would miss imported inventory. Prior sold is the larger
-            # of bookkeeping and booked sell executions. No-ledger
-            # positions fall back to the open-trade amount.
-            # Two-sided: a capped fallback under-reports, a stale
-            # snapshot over-reports.
-            # Sum per row in Decimal arithmetic: a database float SUM
-            # accumulates binary rounding (0.1 + 0.2 is
-            # 0.30000000000000004), which would floor the expected
-            # remainder one lot step low.
+            # symbol-wide from the Trades ledger (OpenTrades lags safety
+            # buys; CSV rows have no deal_id). Prior sold is the larger
+            # of bookkeeping and booked executions; no-ledger positions
+            # fall back to the open-trade amount. Sum per row in Decimal:
+            # a database float SUM drifts (0.1 + 0.2 is 0.30000000000000004).
             bought_rows = await (
                 model.Trades.filter(symbol=symbol)
                 .using_db(conn)
@@ -1618,16 +1610,11 @@ async def persist_unsellable_remainder(
             if step_decimal is not None:
                 # Accept an exact remainder, or the expected remainder
                 # as the exchange would round it (floored or nearest
-                # lot step); a free-balance cap even one step below
-                # is not rounding. Stored precision is decimal places
-                # of historical amounts, so exact matches bypass it.
-                # Decimal arithmetic: binary float division can land
-                # just below an exact step boundary (1000.0 / 1e-5 is
-                # 99999999.99999999) and floor one step too low.
-                # Stored amounts also carry float drift from fee
-                # subtraction (0.3 - 0.0003 is 0.29969999999999997);
-                # snap a remainder that sits within float-drift scale
-                # of a lot boundary onto that boundary first.
+                # lot step); a cap even one step below is not rounding.
+                # Decimal arithmetic avoids float landing just below an
+                # exact boundary (1000.0 / 1e-5 is 99999999.99999999);
+                # snap remainders within float-drift scale of a boundary
+                # (e.g. fee-subtraction drift) onto it first.
                 units = expected_decimal / step_decimal
                 nearest_unit = units.quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
                 if abs(units - nearest_unit) <= max(

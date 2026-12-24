@@ -123,8 +123,12 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
         unsellable_reason="minimum_notional",
         lot_step=0.1,
     )
-    second["_placement_operation_id"] = "child-op"  # type: ignore[typeddict-unknown-key]
-    second["_placement_source_operation_id"] = "parent-op"  # type: ignore[typeddict-unknown-key]
+    second["_placement_operation_id"] = (
+        "child-op"  # diff-guard-ok: test fixture stamps placement ids the TypedDict omits; suppression intentional  # type: ignore[typeddict-unknown-key]
+    )
+    second["_placement_source_operation_id"] = (
+        "parent-op"  # diff-guard-ok: test fixture stamps placement ids the TypedDict omits; suppression intentional  # type: ignore[typeddict-unknown-key]
+    )
     combined = combine_partial_sell_statuses(
         symbol="BTC/USDT",
         first_partial_amount=0.4,
@@ -147,8 +151,12 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
         unsellable_reason="minimum_notional",
         lot_step=0.1,
     )
-    zero_fill["_placement_operation_id"] = "child-op"  # type: ignore[typeddict-unknown-key]
-    zero_fill["_placement_source_operation_id"] = "parent-op"  # type: ignore[typeddict-unknown-key]
+    zero_fill["_placement_operation_id"] = (
+        "child-op"  # diff-guard-ok: test fixture stamps placement ids the TypedDict omits; suppression intentional  # type: ignore[typeddict-unknown-key]
+    )
+    zero_fill["_placement_source_operation_id"] = (
+        "parent-op"  # diff-guard-ok: test fixture stamps placement ids the TypedDict omits; suppression intentional  # type: ignore[typeddict-unknown-key]
+    )
     combined_zero = combine_partial_sell_statuses(
         symbol="BTC/USDT",
         first_partial_amount=0.9,
