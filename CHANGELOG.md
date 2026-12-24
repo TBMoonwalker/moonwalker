@@ -134,6 +134,15 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Fixed
 
+- **Rejected minimum-notional take-profit sells stay rejected while their
+  remainder archives.** A proactive take-profit limit order the exchange
+  rejects for falling below its minimum notional now archives the unsellable
+  remainder in one atomic step without rewriting the rejection, so a restart
+  cannot re-archive the same remainder or lose the rejection record. The
+  archive checks the remainder against the trade ledger, restores the
+  complete remainder and its ledger cost when exchange rounding trimmed
+  the reported amount, and refuses balance-capped or over-reported
+  remainders instead of dropping inventory.
 - **Take-profit failure paths fail closed instead of losing sales.** Cancelling
   a proactive take-profit limit order now validates the exchange evidence
   before booking, records partial fills atomically with the metadata clear,

@@ -117,8 +117,10 @@ execution and no proceeds. The archive refuses to run without an open
 trade, so a restart cannot re-archive the same remainder; a failure
 before the archive commits leaves the open trade intact for a retry.
 It also refuses when the remainder does not account for the whole
-sellable inventory (open amount minus prior sold minus this partial):
-a free-balance-capped attempt reports only the available fraction, and
+sellable inventory (ledger-derived bought amount, falling back to the
+open amount, minus prior sold — the larger of the open trade's booked
+sold amount and booked sell executions — minus this partial): a
+free-balance-capped attempt reports only the available fraction, and
 archiving that fraction must not drop the locked remainder. Prior
 partial sells stay in the cost accounting and produce a closed-trade
 summary, and the dust read fails closed on a transient open-trade
