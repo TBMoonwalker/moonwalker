@@ -1001,6 +1001,62 @@ async def test_startup_lookup_miss_keeps_acknowledged_tp_limit_sell_quarantined(
         await Tortoise.close_connections()
 
 
+# Value: protects=an interrupted startup must not lose a durable
+#     acknowledgment: mark_reconciling persists RECONCILING (preserving
+#     reason_code=local_finalization_pending) before the lookup, so a
+#     restart sees a no-exchange-id TP row that must still quarantine;
+#     fails_when=the predicate counts local_finalization_pending only
+#     for ACCEPTED rows, releasing the row as REJECTED on NOT_FOUND
+#     and letting a fresh arm duplicate the protective sell;
+#     why_new=existing acknowledged-TP tests use ACCEPTED rows with an
+#     exchange order id; seam=none; no_claim=fake exchange lookup only.
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_keeps_reconciling_tp_limit_sell_quarantined(
+    tmp_path,
+) -> None:
+    """A restart after mark_reconciling keeps TP acknowledgment evidence.
+
+    The exchange accepted the submission but returned no order id, so
+    the durable evidence is ``local_finalization_pending`` on a row
+    already moved to RECONCILING. A lookup miss must quarantine it,
+    not release it as REJECTED.
+    """
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await _create_limit_sell_intent(
+            operation_id="tp-reconciling-startup-miss",
+            state="reconciling",
+            exchange_order_id=None,
+            request={
+                "type_sell": "order_sell",
+                "sell_reason": "take_profit_prearm",
+                "limit_price": 95.0,
+                "total_amount": 0.26,
+            },
+            config=config,
+            reason_code="local_finalization_pending",
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(
+            operation_id="tp-reconciling-startup-miss"
+        )
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+        assert intent.reason_code == "tp_limit_sell_unconfirmed"
+        assert summary.ready is False
+        assert summary.action_required == ("tp-reconciling-startup-miss",)
+    finally:
+        await Tortoise.close_connections()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "recorded_request",

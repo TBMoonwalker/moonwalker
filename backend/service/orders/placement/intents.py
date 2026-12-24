@@ -405,10 +405,13 @@ class TpLimitSellGuardEvidence:
 
     acknowledged: bool
     """True when the journal holds durable acknowledgment evidence — the
-    exchange order id recorded at the acknowledgment transition, or an
-    ACCEPTED row recorded as ``local_finalization_pending`` (the
-    exchange accepted the submission but returned no order id, so the
-    client order id is the durable acceptance evidence)."""
+    exchange order id recorded at the acknowledgment transition, or a
+    row recorded as ``local_finalization_pending`` (the exchange
+    accepted the submission but returned no order id, so the client
+    order id is the durable acceptance evidence). The state check
+    covers ACCEPTED and RECONCILING: ``mark_reconciling`` persists
+    RECONCILING (preserving the reason code) before the lookup, so a
+    restart in between must still see the acknowledgment."""
 
     ambiguous: bool
     """True when the row has the limit-sell shape but its recorded
@@ -441,13 +444,20 @@ def tp_limit_sell_guard_evidence(intent: Any) -> TpLimitSellGuardEvidence:
         and str(intent.side) == "sell"
         and str(intent.order_type) == "limit"
     )
-    # An exchange order id is acknowledgment evidence, and so is an
-    # ACCEPTED row the workflow recorded as local_finalization_pending:
-    # the exchange accepted the submission but returned no id, and the
-    # client order id is the durable acceptance evidence. Genuinely
-    # unacknowledged rows (e.g. SUBMITTING) carry neither.
+    # An exchange order id is acknowledgment evidence, and so is a
+    # row the workflow recorded as local_finalization_pending: the
+    # exchange accepted the submission but returned no id, and the
+    # client order id is the durable acceptance evidence. Both
+    # ACCEPTED and RECONCILING count: mark_reconciling persists
+    # RECONCILING (preserving the reason code) before the lookup, so
+    # an interrupted startup must not lose the acknowledgment.
+    # Genuinely unacknowledged rows (e.g. SUBMITTING) carry neither.
     acknowledged = bool(str(intent.exchange_order_id or "").strip()) or (
-        str(getattr(intent, "state", "") or "") == PlacementIntentState.ACCEPTED.value
+        str(getattr(intent, "state", "") or "")
+        in {
+            PlacementIntentState.ACCEPTED.value,
+            PlacementIntentState.RECONCILING.value,
+        }
         and str(getattr(intent, "reason_code", "") or "")
         == "local_finalization_pending"
     )
