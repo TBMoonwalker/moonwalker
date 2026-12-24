@@ -36,9 +36,13 @@ from service.orders.exchange.capabilities import (
     exchange_execution_scope,
 )
 from service.orders.placement.intents import (
+    PlacementAction,
     PlacementIntentService,
     PlacementIntentState,
+    QuarantineResolution,
+    is_verified_compensation_cancel,
     mark_placement_persisted_in_transaction,
+    validate_repair_target_in_transaction,
 )
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.orders.placement.repair import (
@@ -46,6 +50,7 @@ from service.orders.placement.repair import (
     PlacementRepairInvalid,
     PlacementRepairNotFound,
     PlacementRepairService,
+    has_reliable_cancel_evidence,
     has_terminal_partial_sell,
 )
 from tortoise import Tortoise
@@ -525,6 +530,102 @@ async def test_real_repair_commits_tp_effect_with_disposition(
         else:
             assert trade.tp_limit_order_id == "tp-1"
             assert await model.TradeExecutions.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_failed_tp_cancel_replays_once_through_repair_after_restart(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancellation write failure leaves the intent for a fresh-lifecycle repair."""
+    from tortoise.exceptions import OperationalError
+
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2.0, deal_id="deal-tp")
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal-tp",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        evidence = {
+            "id": "tp-1",
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "status": "canceled",
+            "filled": 0.4,
+            "amount": 2.0,
+            "average": 11.0,
+            "cost": 4.4,
+        }
+
+        class _CancelExchange:
+            async def fetch_spot_order(
+                self, *_args: Any, **_kwargs: Any
+            ) -> dict[str, Any]:
+                return {"status": "open", "filled": 0.0, "amount": 2.0}
+
+            async def cancel_spot_order(
+                self, *_args: Any, **_kwargs: Any
+            ) -> dict[str, Any]:
+                return dict(evidence)
+
+            async def close(self) -> None:
+                return None
+
+        lifecycle = DcaOrderLifecycle()
+        lifecycle.exchange = _CancelExchange()  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+        original_retry = order_persistence.run_sqlite_write_with_retry
+        fail_state = {"enabled": True}
+
+        async def fail_when_enabled(operation: Any, description: str) -> Any:
+            if fail_state["enabled"]:
+                raise OperationalError("injected write failure")
+            return await original_retry(operation, description)
+
+        monkeypatch.setattr(
+            order_persistence, "run_sqlite_write_with_retry", fail_when_enabled
+        )
+        assert await lifecycle.cancel_tp_limit_order("BTC/USDC", REPAIR_CONFIG) is False
+        intent = await model.PlacementIntent.get(action="cancel")
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+        assert intent.reason_code == "tp_cancellation_persistence_failed"
+        trade = await model.OpenTrades.get(symbol="BTC/USDC")
+        assert trade.sold_amount == pytest.approx(0.0)
+        assert trade.tp_limit_order_id == "tp-1"
+        assert await model.TradeExecutions.all().count() == 0
+
+        # Restart: a fresh lifecycle over the same database, with only the
+        # exchange lookup stubbed, replays the quarantined cancel once.
+        fail_state["enabled"] = False
+        fresh_lifecycle = DcaOrderLifecycle()
+        fresh_lifecycle.exchange = _FakeExchange(  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.FOUND, order=evidence
+            )
+        )
+        repair = PlacementRecoveryEntry(
+            lifecycle=fresh_lifecycle
+        ).build_placement_repair()
+        result = await repair.repair(str(intent.operation_id), REPAIR_CONFIG)
+        assert result["status"] == "completed"
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.COMPLETED.value
+        await trade.refresh_from_db()
+        assert trade.sold_amount == pytest.approx(0.4)
+        assert trade.sold_proceeds == pytest.approx(4.4)
+        assert trade.tp_limit_order_id is None
+        assert await model.TradeExecutions.all().count() == 1
+        with pytest.raises(PlacementRepairConflict):
+            await repair.repair(str(intent.operation_id), REPAIR_CONFIG)
+        assert await model.TradeExecutions.all().count() == 1
     finally:
         await Tortoise.close_connections()
 
@@ -3676,4 +3777,358 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     intents_source = (service_dir / predicate_module).read_text(encoding="utf-8")
     assert "manual_limit_guard_evidence(candidate)" in intents_source, (
         "the conflict guard must consult the predicate, not re-derive the marking"
+    )
+
+
+@pytest.mark.asyncio
+async def test_compensation_cancel_replays_once_through_repair(
+    tmp_path, monkeypatch
+) -> None:
+    """A compensation child replays even though arming never persisted TP metadata."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2.0, deal_id="deal-tp")
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal-tp",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+        )
+        await model.PlacementIntent.create(
+            operation_id="comp-arm-1",
+            client_order_id="mw-comp-arm-1",
+            exchange_order_id="tp-1",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state="quarantined",
+            reason_code="limit_persistence_failed_cancellation_unpersisted",
+            deal_id="deal-tp",
+            requested_amount=2.0,
+            request_json=json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "deal_id": "deal-tp",
+                    "_execution_scope": REPAIR_SCOPE,
+                }
+            ),
+        )
+        await model.PlacementIntent.create(
+            operation_id="comp-cancel-1",
+            client_order_id="mw-comp-cancel-1",
+            exchange_order_id="tp-1",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="cancel",
+            side="sell",
+            order_type="limit",
+            state="quarantined",
+            reason_code="tp_cancellation_persistence_failed",
+            deal_id="deal-tp",
+            requested_amount=2.0,
+            source_operation_id="comp-arm-1",
+            request_json=json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "deal_id": "deal-tp",
+                    "source_operation_id": "comp-arm-1",
+                    "_execution_scope": REPAIR_SCOPE,
+                }
+            ),
+        )
+        evidence = {
+            "id": "tp-1",
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "status": "canceled",
+            "filled": 0.4,
+            "amount": 2.0,
+            "average": 11.0,
+            "cost": 4.4,
+        }
+        fresh_lifecycle = DcaOrderLifecycle()
+        fresh_lifecycle.exchange = _FakeExchange(  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.FOUND, order=evidence
+            )
+        )
+        repair = PlacementRecoveryEntry(
+            lifecycle=fresh_lifecycle
+        ).build_placement_repair()
+        result = await repair.repair("comp-cancel-1", REPAIR_CONFIG)
+        assert result["status"] == "completed"
+        trade = await model.OpenTrades.get(symbol="BTC/USDC")
+        assert trade.sold_amount == pytest.approx(0.4)
+        assert trade.sold_proceeds == pytest.approx(4.4)
+        assert trade.tp_limit_order_id is None
+        assert await model.TradeExecutions.all().count() == 1
+        child = await model.PlacementIntent.get(operation_id="comp-cancel-1")
+        assert child.state == PlacementIntentState.COMPLETED.value
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=is_verified_compensation_cancel is fail-closed: a
+#     compensation cancel replays only when the child, its quarantined
+#     limit_sell parent, deal, and exchange order identity all agree,
+#     with the source also recoverable from the durable request payload;
+# fails_when=any one of those checks is dropped, or repair's CANCEL
+#     target validation stops consulting the verifier for a cleared TP
+#     slot, letting an unrelated cancel book a sale against the deal;
+# why_new=the only prior coverage is the all-matching happy path via
+#     repair, which passes even if every negative check is removed;
+# seam=none (direct durable-row checks in a transaction); no_claim=exchange
+#     lookup behavior (covered by the repair tests).
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "verified_attribute",
+        "verified_request_json_fallback",
+        "verified_compensated_reason",
+        "verified_metadata_compensated_reason",
+        "verified_sell_fill_unconfirmed_reason",
+        "verified_rejected_exchange_order_reason",
+        "verified_cancel_uncertain_reason",
+        "verified_cancel_pending_reason",
+        "verified_accepted_parent_reason",
+        "verified_operator_repair_rejected_reason",
+        "verified_no_deal",
+        "empty_operation_id",
+        "empty_exchange_order_id",
+        "child_missing",
+        "child_not_cancel",
+        "child_symbol_mismatch",
+        "child_order_mismatch",
+        "child_deal_mismatch",
+        "no_source",
+        "bad_source_json",
+        "parent_missing",
+        "parent_not_limit_sell",
+        "parent_state_not_quarantined",
+        "parent_reason_wrong",
+        "parent_symbol_mismatch",
+        "parent_order_mismatch",
+        "parent_deal_mismatch",
+    ],
+)
+async def test_verified_compensation_cancel_requires_child_parent_and_deal_agreement(
+    tmp_path, case: str
+) -> None:
+    await _init_database(tmp_path)
+    try:
+        child_id = f"child-{case}"
+        parent_id = f"parent-{case}"
+        child_kwargs: dict[str, Any] = {
+            "operation_id": child_id,
+            "client_order_id": f"mw-{child_id}",
+            "exchange_order_id": "tp-1",
+            "exchange_name": "binance",
+            "symbol": "BTC/USDC",
+            "action": "cancel",
+            "side": "sell",
+            "order_type": "limit",
+            "state": "quarantined",
+            "reason_code": "tp_cancellation_persistence_failed",
+            "deal_id": "deal-tp",
+            "requested_amount": 2.0,
+            "source_operation_id": parent_id,
+            "request_json": json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "deal_id": "deal-tp",
+                    "_execution_scope": REPAIR_SCOPE,
+                }
+            ),
+        }
+        parent_kwargs: dict[str, Any] = {
+            "operation_id": parent_id,
+            "client_order_id": f"mw-{parent_id}",
+            "exchange_order_id": "tp-1",
+            "exchange_name": "binance",
+            "symbol": "BTC/USDC",
+            "action": "limit_sell",
+            "side": "sell",
+            "order_type": "limit",
+            "state": "quarantined",
+            "reason_code": "limit_persistence_failed_cancellation_unpersisted",
+            "deal_id": "deal-tp",
+            "requested_amount": 2.0,
+            "request_json": json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "deal_id": "deal-tp",
+                    "_execution_scope": REPAIR_SCOPE,
+                }
+            ),
+        }
+        call_kwargs: dict[str, Any] = {
+            "operation_id": child_id,
+            "symbol": "BTC/USDC",
+            "exchange_order_id": "tp-1",
+            "deal_id": "deal-tp",
+        }
+        expected = case.startswith("verified_")
+        if case == "verified_request_json_fallback":
+            child_kwargs["source_operation_id"] = None
+            child_kwargs["request_json"] = json.dumps(
+                {
+                    "symbol": "BTC/USDC",
+                    "deal_id": "deal-tp",
+                    "source_operation_id": parent_id,
+                    "_execution_scope": REPAIR_SCOPE,
+                }
+            )
+        elif case == "verified_compensated_reason":
+            parent_kwargs["reason_code"] = "limit_persistence_failed_compensated"
+        elif case == "verified_metadata_compensated_reason":
+            parent_kwargs["reason_code"] = (
+                "limit_metadata_persistence_failed_compensated"
+            )
+        elif case == "verified_sell_fill_unconfirmed_reason":
+            parent_kwargs["reason_code"] = "sell_fill_unconfirmed"
+        elif case == "verified_rejected_exchange_order_reason":
+            parent_kwargs["state"] = "rejected"
+            parent_kwargs["reason_code"] = "exchange_order_canceled"
+        elif case == "verified_cancel_uncertain_reason":
+            parent_kwargs["reason_code"] = "limit_persistence_and_cancel_uncertain"
+        elif case == "verified_cancel_pending_reason":
+            parent_kwargs["reason_code"] = "limit_persistence_and_cancel_pending"
+        elif case == "verified_accepted_parent_reason":
+            parent_kwargs["state"] = "accepted"
+        elif case == "verified_operator_repair_rejected_reason":
+            parent_kwargs["state"] = "rejected"
+            parent_kwargs["reason_code"] = "operator_repair_exchange_order_canceled"
+        elif case == "verified_no_deal":
+            call_kwargs["deal_id"] = None
+        elif case == "empty_operation_id":
+            call_kwargs["operation_id"] = ""
+        elif case == "empty_exchange_order_id":
+            call_kwargs["exchange_order_id"] = ""
+        elif case == "child_missing":
+            child_kwargs = {}
+        elif case == "child_not_cancel":
+            child_kwargs["action"] = "sell"
+        elif case == "child_symbol_mismatch":
+            child_kwargs["symbol"] = "ETH/USDC"
+        elif case == "child_order_mismatch":
+            child_kwargs["exchange_order_id"] = "tp-2"
+        elif case == "child_deal_mismatch":
+            child_kwargs["deal_id"] = "other-deal"
+        elif case == "no_source":
+            child_kwargs["source_operation_id"] = None
+        elif case == "bad_source_json":
+            child_kwargs["source_operation_id"] = None
+            child_kwargs["request_json"] = "{not json"
+        elif case == "parent_missing":
+            parent_kwargs = {}
+        elif case == "parent_not_limit_sell":
+            parent_kwargs["action"] = "sell"
+        elif case == "parent_state_not_quarantined":
+            parent_kwargs["state"] = "submitting"
+        elif case == "parent_reason_wrong":
+            parent_kwargs["reason_code"] = "cancel_response_lost"
+        elif case == "parent_symbol_mismatch":
+            parent_kwargs["symbol"] = "ETH/USDC"
+        elif case == "parent_order_mismatch":
+            parent_kwargs["exchange_order_id"] = "tp-2"
+        elif case == "parent_deal_mismatch":
+            parent_kwargs["deal_id"] = "other-deal"
+
+        if child_kwargs:
+            await model.PlacementIntent.create(**child_kwargs)
+        if parent_kwargs:
+            await model.PlacementIntent.create(**parent_kwargs)
+
+        async with in_transaction() as connection:
+            verified = await is_verified_compensation_cancel(connection, **call_kwargs)
+        assert verified is expected, case
+
+        if case in {"child_missing", "verified_attribute"}:
+            # validate_repair_target_in_transaction consults the same
+            # verifier when the TP slot is already cleared: unverified
+            # cancels are refused, verified ones pass.
+            await model.OpenTrades.create(
+                symbol="BTC/USDC",
+                deal_id="deal-tp",
+                amount=2.0,
+                cost=20.0,
+                execution_history_complete=True,
+            )
+            resolution = QuarantineResolution(
+                operation_id=child_id,
+                request_json="{}",
+                symbol="BTC/USDC",
+                action=PlacementAction.CANCEL.value,
+                exchange_name="binance",
+                exchange_order_id="tp-1",
+                expected_exchange_order_id="tp-1",
+                client_order_id=f"mw-{child_id}",
+                deal_id="deal-tp",
+                base_buy=False,
+                execution_scope=REPAIR_SCOPE,
+                config_provider=lambda: dict(REPAIR_CONFIG),
+                reason_code="operator_repair",
+                result={},
+            )
+            async with in_transaction() as connection:
+                if case == "child_missing":
+                    with pytest.raises(
+                        ValueError,
+                        match="Repair cannot verify the canceled TP order identity",
+                    ):
+                        await validate_repair_target_in_transaction(
+                            resolution, connection, symbol="BTC/USDC"
+                        )
+                else:
+                    await validate_repair_target_in_transaction(
+                        resolution, connection, symbol="BTC/USDC"
+                    )
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=cancel evidence stays reliable when the exchange rounded
+#     or capped the submitted quantity below the requested amount, while
+#     an exchange amount above the request is still rejected;
+# fails_when=exact amount equality rejects a genuine rounded cancel, or
+#     the relaxation accepts an amount above the request;
+# why_new=the compensation child copies the parent's requested amount,
+#     never the acknowledged exchange quantity;
+# seam=none (pure evidence check); no_claim=repair booking (covered by
+#     the restart-replay tests).
+@pytest.mark.parametrize(
+    "order,expected",
+    [
+        ({"filled": 0.4, "amount": 2.005, "cost": 4.4}, True),
+        ({"filled": 0.4, "amount": 2.0, "cost": 4.4}, True),
+        ({"filled": 0.4, "amount": 2.01, "cost": 4.4}, False),
+        ({"filled": 0.3, "amount": 0.3, "cost": 3.0}, False),
+        ({"filled": 2.1, "amount": 2.0, "cost": 23.1}, False),
+        ({"filled": 0.0, "amount": 2.0}, True),
+        ({"filled": 0.4, "cost": 4.4}, True),
+        ({"amount": 2.0}, False),
+        ({"filled": "bad", "amount": 2.0, "cost": 4.4}, False),
+    ],
+)
+def test_has_reliable_cancel_evidence_allows_rounded_amount(
+    order: dict[str, Any], expected: bool
+) -> None:
+    """A rounded-down exchange amount is reliable; above-request is not."""
+    intent = SimpleNamespace(requested_amount=2.005)
+    assert has_reliable_cancel_evidence(intent, order) is expected
+
+
+def test_has_reliable_cancel_evidence_missing_requested_is_false() -> None:
+    """A missing requested amount is unreliable, never a TypeError."""
+    intent = SimpleNamespace(requested_amount=None)
+    assert (
+        has_reliable_cancel_evidence(
+            intent, {"filled": 0.4, "amount": 2.0, "cost": 4.4}
+        )
+        is False
     )

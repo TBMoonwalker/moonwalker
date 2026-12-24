@@ -448,8 +448,15 @@ async def handle_partial_sell_status(
     placement_operation_id: str | None = None,
     placement_operation_ids: list[str] | None = None,
     resolution: QuarantineResolution | None = None,
+    tp_order_id_to_clear: str | None = None,
 ) -> None:
-    """Persist partial sell execution while keeping the trade open."""
+    """Persist partial sell execution while keeping the trade open.
+
+    When ``tp_order_id_to_clear`` names the TP order this fill consumes,
+    its metadata clears in the same transaction as the booking. The
+    unsellable branch deletes the open trade, so no separate clearing is
+    needed there.
+    """
     if bool(order_status.get("unsellable", False)):
         await handle_unsellable_remainder(
             order_status,
@@ -486,6 +493,8 @@ async def handle_partial_sell_status(
             partial_options["recovery_tp_order_id"] = order_status.get(
                 "recovery_tp_order_id"
             )
+        if tp_order_id_to_clear:
+            partial_options["tp_order_id_to_clear"] = tp_order_id_to_clear
         await persist_partial_sell_execution(
             order_status["symbol"],
             partial_amount,

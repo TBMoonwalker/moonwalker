@@ -4,60 +4,239 @@
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
-**Next up** — Slice #6 is implemented (pending the shipment gate).
-Slices #7 and #1–#5 have merged. This was the last planned dependency
-removal; check the Phase 4 completion criteria below before closing the
-phase. Keep the open #7 failure-path fixes in separate PRs.
+**Status** — All seven dependency slices have merged. Phase 4 remains
+open for the checks and fixes below. [PR #243](https://github.com/TBMoonwalker/moonwalker/pull/243)
+merged slice #6 at `35924cc9`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51387865530)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51387865118)
+passed on `main`.
 
-Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
-[admission (#233)](https://github.com/TBMoonwalker/moonwalker/pull/233) and
-[manual orders, maintenance and monitoring (#234)](https://github.com/TBMoonwalker/moonwalker/pull/234)
-merged into `main`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/50664207167)
-and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50664206086)
-passed at `6cd29822`. All 18 modules are in place and all ten orders coverage
-thresholds resolve.
+**Recommended order** — Address take-profit (TP) accounting first, then
+startup reconciliation and minimum-notional archival. Use a separate PR
+for each trading P1 and a separate test-only PR for the guard rules. The local
+Playwright Firefox P1 below stays in a dedicated dependency change.
 
-The slice numbers match the
+#### Phase 4 completion checks
+
+- [x] Remove all ten dependency exceptions. The guard rejects orders →
+  DCA/accumulation, ledger → orders and exchange → placement imports.
+  Keep the two Phase 5 live-candle readers separate.
+- [x] Verify production recovery wiring in `test_placement_reconciliation.py`
+  and `test_manual_orders_proof.py`. These cover the real recovery entry
+  and manual-order restart scenarios.
+- [ ] Enforce the two internal orders rules below and rerun the dependency,
+  orders package and split guards.
+- [ ] Prove rollback and restart for **both TP arming and cancellation**.
+  Start a fresh `DcaOrderLifecycle` on the same temporary SQLite database,
+  call `PlacementRecoveryEntry.reconcile_placement_intents` with only the
+  exchange boundary stubbed, and retry the same operation. Verify durable
+  trade and intent state and no duplicate exchange effect. A same-session
+  retry or the crash worker alone cannot establish this.
+- [ ] Record passing regression tests for all three trading P1s and recheck the
+  [migration plan](docs/designs/backend-target-architecture.md#migration-phases)
+  before marking Phase 4 complete.
+
+For each PR run the focused tests below, `test_context_dependency_guards.py`,
+`test_orders_package_guards.py` and `test_orders_split_guards.py`. Keep the
+[module mapping](docs/designs/backend-target-architecture.md#module-mapping)
+and coverage thresholds aligned with any moves. Run
+`cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
+
+#### Enforce the contracts → admission layering in the dependency guards
+
+**Status** — Open (P3). The current graph passes, but
+`backend/tests/test_context_dependency_guards.py` treats both packages
+as orders. Add two explicit checks in `_check_boundaries` and a negative
+test for each of the following imports that currently pass.
+
+- Reject contracts → admission, including `orders.contracts.order_requests`
+  → `orders.admission.trading_controls`. Preserve admission → contracts.
+- Reject `orders.admission.capital_budget_logic` →
+  `orders.admission.capital_budget` so pure calculations stay independent
+  of reservation state.
+
+Verify the real graph passes with an empty `EXCEPTIONS` set and that both
+synthetic imports fail. Keep the existing lazy and facade import checks.
+
+#### #7 follow-up — TP failure-path accounting (both take-profit paths)
+
+**Status:** Implemented (pending shipment gate).
+
+**What:** Result-check `persist_tp_limit_cancellation` at the cancel-confirm
+call sites, make partial-fill booking atomic with TP metadata clearing, and
+validate cancellation evidence before booking it.
+
+**Why:** Failure-path defects verified as inherited from `main` with
+identical semantics. (1) The cancel-confirm and pre-arm cancel sites
+(`backend/service/dca/order_lifecycle.py:577,2996`) discard the persistence
+result; on DB failure the intent stays `ACCEPTED` and the following
+`COMPLETED` transition raises `ValueError` (`intents.py:151-158,604-609`
+forbid `ACCEPTED -> COMPLETED`), masking the failure. (2) The reconcile
+partial-fill path (`order_lifecycle.py:388`) books the fill and clears
+metadata in two transactions with no placement intent; a crash between them
+(or a failed clear) re-books the same exchange fill, double-counting
+`sold_amount`/`sold_proceeds` (`order_persistence.py:891-892` accumulates
+unconditionally on the live path). The arming-failure compensation
+(`order_lifecycle.py:841–954`) also completes the cancel intent without booking
+an exchange-reported partial fill; repair then defers to manual
+reconciliation (`repair.py:416-423`). A related inherited gap (named by the
+2026-12-21 structured review): the reconcile cancel site
+(`order_lifecycle.py:422–424`) passes inactive-order evidence straight into
+persistence and discards its result, where a missing or negative `filled`
+becomes `max(0.0, ...)` (`order_persistence.py:1045` here; byte-identical on
+`main`) — a canceled order with an omitted fill field loses its TP metadata
+without recording any sale, and positive fills whose evidence lacks cost and
+price book at zero proceeds.
+
+**Invariant** — A failed write must leave the intent recoverable. Never
+complete it on a false persistence result. Reject missing or negative fill
+amounts and positive fills without usable proceeds before clearing metadata.
+Book a confirmed partial fill exactly once, including during compensation.
+
+**Verify** — Extend `test_order_persistence.py`, `test_orders_tp_limit_prearm.py`
+and `test_placement_repair.py` with the production restart proof above.
+Exercise both cancel-confirm and pre-arm cancellation. Inject a retryable
+write failure through `run_sqlite_write_with_retry` and a failure before
+commit. Assert rollback of trade and intent together, a single change to
+`sold_amount` and `sold_proceeds` after replay, and cache invalidation
+through the real `trades` collaborator after commit. Keep exchange
+compensation separate from database atomicity.
+
+**Effort:** M
+**Priority:** P1
+**Prerequisite met:** #7 merged in PR #236.
+
+**Outcome (2026-12-23):** `persist_tp_limit_cancellation` validates cancel
+evidence before any write (missing/negative `filled`, and positive fills
+without usable proceeds, raise `ValueError`); the cancel-confirm, pre-arm,
+reconcile, and arming-failure-compensation sites check the persistence
+result and quarantine the intent (or keep the TP metadata for retry)
+instead of completing it on a false result. Reconcile partial fills book
+and clear TP metadata in one `persist_partial_sell_execution`
+transaction (`tp_order_id_to_clear`), and compensation books any
+exchange-reported partial fill through `persist_tp_limit_cancellation`.
+Regression proof: retryable-write-failure rollback and replay in
+`test_order_persistence.py`, cancel-confirm/pre-arm/compensation failure
+handling in `test_orders_tp_limit_prearm.py`, and the fresh-lifecycle
+repair restart proof `test_failed_tp_cancel_replays_once_through_repair_after_restart`
+in `test_placement_repair.py`.
+
+#### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
+
+**Status:** Open.
+
+**What:** Extend the acknowledged-order guard in
+`backend/service/orders/placement/reconciliation.py` beyond manual limit
+buys: when a startup lookup reports `NOT_FOUND` for an `ACCEPTED` intent
+that carries an exchange order id (acknowledged proactive TP limit sell),
+quarantine it instead of transitioning to `REJECTED`.
+
+**Why:** Verified inherited defect (2026-12-21 structured review, files
+untouched by #7). `manual_limit_guard_evidence`
+(`backend/service/orders/placement/intents.py:353`) only marks manual
+buy/limit intents, so an acknowledged TP sell whose lookup misses is
+transitioned to terminal `REJECTED` (`exchange_identity_not_found`) even
+though the live sell order may still exist on the exchange — leaving it
+untracked and permitting another placement. Deferred from the #7 slice
+2026-12-21; needs its own slice with regression proof.
+
+**Invariant** — A lookup miss alone cannot release a potentially live
+acknowledged TP sell for another placement.
+
+**Verify** — In `test_placement_reconciliation.py`, restart with an
+`ACCEPTED` TP sell carrying an exchange order ID and return typed
+`NOT_FOUND`. Assert durable quarantine, blocked readiness and no second
+placement on another restart. Retain the acknowledged manual-limit,
+never-acknowledged and ordinary market-sell lookup cases. Exercise operator
+resolution in `test_placement_repair.py`.
+
+**Effort:** M
+**Priority:** P1
+**Depends on:** None
+
+#### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
+
+**Status:** Open.
+
+**What:** Fix the minimum-notional fallback path in
+`backend/service/dca/order_lifecycle.py` so unsellable-remainder
+persistence does not call `mark_placements_persisted_in_transaction` on an
+intent already transitioned to `REJECTED`.
+
+**Why:** Verified inherited defect (2026-12-21 structured review, files
+untouched by #7). The lifecycle transitions the placement to `REJECTED`,
+then `handle_partial_sell_status` archives the remainder with the same
+operation id; marking persisted is only allowed from `ACCEPTED`/`FILLED`
+(`backend/service/orders/placement/intents.py:993-1014`), so the
+`ValueError` rolls back archival and the trade stays eligible for repeated
+attempts. Deferred from the #7 slice 2026-12-21; needs its own slice with
+regression proof.
+
+**Invariant** — Keep the rejected placement terminal and archive the
+unsellable remainder once. Preserve normal accepted and filled transitions.
+
+**Verify** — Extend `test_orders_tp_limit_prearm.py` beyond the mocked
+partial-status handler. Drive a minimum-notional rejection through real
+finalization and SQLite. In `test_orders_unsellable_archive.py` and
+`test_order_persistence.py`, check rollback on archival failure and retry
+after restart. Assert one archive, no new sell and no attempt to mark the
+rejected intent persisted.
+
+**Effort:** M
+**Priority:** P1
+**Depends on:** None
+
+#### #7 follow-up — order_persistence.log visibility in the monitoring viewer
+
+**What:** Add `order_persistence.log` to `DEFAULT_LOG_SOURCES` in
+`backend/service/log_viewer.py`, or route the TP-write incident messages
+through an allowlisted logger.
+
+**Why:** Introduced by the #7 move: the TP arming/cancellation failure
+messages previously logged via `Trades._log_db_error` into `trades.log`
+(allowlisted at `log_viewer.py:76`) and now log into `order_persistence.log`
+(`order_persistence.py:1008,1168`), which is absent from the allowlist
+(`log_viewer.py:61-86`); `propagate=False` (`helper/logger.py:194`) also
+keeps them out of `run.log`, so operators lose dashboard visibility of these
+incidents. Purely additive fix.
+
+**Effort:** S
+**Priority:** P2
+**Depends on:** None
+
+#### #7 follow-up — single owner for resolve_mission_pause_fields
+
+**What:** Have `orders/admission/trading_controls.py` import the shared
+`resolve_mission_pause_fields` from `service.trading` and drop its identical
+local copy; correct the design-doc claim and refresh the stale
+module-mapping LOC rows.
+
+**Why:** Introduced by the #7 move: the helper was copied, not moved.
+`trading_controls.py:33-44` still defines it and `:176` consumes the local
+copy while `trades.py` imports the `lifecycle_types.py:53-64` copy, but the
+design doc (violation #7 decision) claims it was relocated with every
+consumer on the public surface. Two sources of truth for pause
+normalization can drift undetected — the import guards check imports, not
+duplicated definitions. Orders → trading is a sanctioned arrow. Secondary:
+module-mapping LOC for `order_persistence.py` (1,176 → now 1,273) and
+`trades.py` (1,078 → now 977) is stale while the `trading/` row was
+refreshed in the same PR.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** None
+
+### Phase 4 merged slices
+
+The slice numbers follow the
 [dependency findings](docs/designs/backend-target-architecture.md#current-coupling-violations-and-remediation).
-Use one PR per slice. Preserve persisted values, trading decisions and exchange
-effects in both modes. Keep the ledger package move in Phase 5.
-
-For each slice, update the [module mapping](docs/designs/backend-target-architecture.md#module-mapping),
-move any affected coverage keys and remove only the resolved pairs from
-`EXCEPTIONS` in `backend/tests/test_context_dependency_guards.py`. Run that
-guard, `test_orders_package_guards.py`, `test_orders_split_guards.py` and the
-focused tests below. Update `BIDIRECTIONAL` as cycles disappear.
-Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
 #### #6 — Inject lifecycle controls
 
-**Status:** Implemented (pending the shipment gate). **Priority:** P2.
-
-`TradingControlsService` now requires an injected, orders-owned
-`TpLimitCancellationLifecycle` protocol exposing only
-`cancel_tp_limit_order_prelocked`; `DcaOrderLifecycle` implements it
-structurally, so the lazy import and fallback construction in
-`orders/admission/trading_controls.py` are gone. `runtime_services` already
-passes the shared lifecycle and trades service, so production wiring is
-unchanged. Pause still cancels an armed TP limit under the symbol lock
-before writing pause state and returns `tp_cancel_failed` without pausing
-on cancellation failure; legacy controls still return `lifecycle_required`
-for accumulation missions. The final guard exception was removed, the
-`EXCEPTIONS` set is empty, and the DCA ↔ orders entry left `BIDIRECTIONAL`
-(DCA → orders remains unidirectional).
-
-- **Seam** — Require the narrow orders-owned protocol above; preserve the
-  `runtime_services` wiring.
-- **Invariant** — Pause and resume stay idempotent under the symbol lock;
-  cancellation failure leaves automation unpaused.
-- **Guard** — `EXCEPTIONS` is empty and restoring the lazy import is
-  rejected; `test_exception_replacement` asserts the empty set.
-- **Verify** — Injected doubles in `test_trading_controls.py` and
-  `test_accumulation_lifecycle.py` cover successful and failed
-  cancellation, no armed order, repeated requests and mode routing;
-  `test_runtime_services.py`, `test_lifecycle_mutation.py`,
-  `test_manual_orders_cancel.py`, the orders guards and backend mypy pass.
-  The full `MOONWALKER_RUN_E2E=1 ./ci.sh` shipment gate still runs on ship.
+**Status:** Merged in PR #243. `TradingControlsService` requires the
+orders-owned `TpLimitCancellationLifecycle` protocol. Runtime services
+inject the shared lifecycle. Pause cancels an armed TP order under the
+symbol lock before writing pause state. The lazy DCA import and final
+exception are gone. Only DCA → orders remains between those contexts.
 
 #### #5 — Share bounded decimal validation
 
@@ -137,140 +316,18 @@ ledger ↔ orders cycle.
 
 `test_order_persistence.py`, `test_orders_tp_limit_prearm.py` and
 `test_placement_repair.py` cover transaction rollback, retries and repair.
-The remaining failure and restart cases below are still open.
+The [Phase 4 completion checks](#phase-4-completion-checks) track the
+remaining failure and restart cases.
 
-#### #7 follow-up — TP failure-path accounting (both take-profit paths)
+#### Phase 3 baseline
 
-**What:** Result-check `persist_tp_limit_cancellation` at the cancel-confirm
-call sites, make partial-fill booking atomic with TP metadata clearing, and
-validate cancellation evidence before booking it.
-
-**Why:** Failure-path defects verified as inherited from `main` with
-identical semantics. (1) The cancel-confirm and pre-arm cancel sites
-(`backend/service/dca/order_lifecycle.py:571,2990`) discard the persistence
-result; on DB failure the intent stays `ACCEPTED` and the following
-`COMPLETED` transition raises `ValueError` (`intents.py:151-158,604-609`
-forbid `ACCEPTED -> COMPLETED`), masking the failure. (2) The reconcile
-partial-fill path (`order_lifecycle.py:387`) books the fill and clears
-metadata in two transactions with no placement intent; a crash between them
-(or a failed clear) re-books the same exchange fill, double-counting
-`sold_amount`/`sold_proceeds` (`order_persistence.py:893-894` accumulates
-unconditionally on the live path). The arming-failure compensation
-(`order_lifecycle.py:946`) also completes the cancel intent without booking
-an exchange-reported partial fill; repair then defers to manual
-reconciliation (`repair.py:416-423`). A related inherited gap (named by the
-2026-12-21 structured review): the reconcile cancel site
-(`order_lifecycle.py:415-417`) passes inactive-order evidence straight into
-persistence and discards its result, where a missing or negative `filled`
-becomes `max(0.0, ...)` (`order_persistence.py:1045` here; byte-identical on
-`main`) — a canceled order with an omitted fill field loses its TP metadata
-without recording any sale, and positive fills whose evidence lacks cost and
-price book at zero proceeds.
-
-**Verify:** Prove rollback and restart on both TP paths. Pin
-the lifecycle `trades=` invalidation wiring (the recorders strip the
-collaborator) and inject a retryable failure through
-`run_sqlite_write_with_retry` — the current tests flip intent state manually
-inside one live session, so restart-retry is unproven. The docstring correction landed in the 2026-12-21 ship run
-(`persist_tp_limit_arming` now states the atomic intent/metadata
-consistency guarantee and that caller compensation is outside it).
-Failure-path semantics change, so this needs its own slice with production-composition
-acceptance per AGENTS.md.
-
-**Effort:** M
-**Priority:** P1
-**Prerequisite met:** #7 merged in PR #236.
-
-#### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
-
-**What:** Extend the acknowledged-order guard in
-`backend/service/orders/placement/reconciliation.py` beyond manual limit
-buys: when a startup lookup reports `NOT_FOUND` for an `ACCEPTED` intent
-that carries an exchange order id (acknowledged proactive TP limit sell),
-quarantine it instead of transitioning to `REJECTED`.
-
-**Why:** Verified inherited defect (2026-12-21 structured review, files
-untouched by #7). `manual_limit_guard_evidence`
-(`backend/service/orders/placement/intents.py:353`) only marks manual
-buy/limit intents, so an acknowledged TP sell whose lookup misses is
-transitioned to terminal `REJECTED` (`exchange_identity_not_found`) even
-though the live sell order may still exist on the exchange — leaving it
-untracked and permitting another placement. Deferred from the #7 slice
-2026-12-21; needs its own slice with regression proof.
-
-**Effort:** M
-**Priority:** P1
-**Depends on:** None
-
-#### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
-
-**What:** Fix the minimum-notional fallback path in
-`backend/service/dca/order_lifecycle.py` so unsellable-remainder
-persistence does not call `mark_placements_persisted_in_transaction` on an
-intent already transitioned to `REJECTED`.
-
-**Why:** Verified inherited defect (2026-12-21 structured review, files
-untouched by #7). The lifecycle transitions the placement to `REJECTED`,
-then `handle_partial_sell_status` archives the remainder with the same
-operation id; marking persisted is only allowed from `ACCEPTED`/`FILLED`
-(`backend/service/orders/placement/intents.py:993-1014`), so the
-`ValueError` rolls back archival and the trade stays eligible for repeated
-attempts. Deferred from the #7 slice 2026-12-21; needs its own slice with
-regression proof.
-
-**Effort:** M
-**Priority:** P1
-**Depends on:** None
-
-#### #7 follow-up — order_persistence.log visibility in the monitoring viewer
-
-**What:** Add `order_persistence.log` to `DEFAULT_LOG_SOURCES` in
-`backend/service/log_viewer.py`, or route the TP-write incident messages
-through an allowlisted logger.
-
-**Why:** Introduced by the #7 move: the TP arming/cancellation failure
-messages previously logged via `Trades._log_db_error` into `trades.log`
-(allowlisted at `log_viewer.py:76`) and now log into `order_persistence.log`
-(`order_persistence.py:1008,1168`), which is absent from the allowlist
-(`log_viewer.py:61-86`); `propagate=False` (`helper/logger.py:194`) also
-keeps them out of `run.log`, so operators lose dashboard visibility of these
-incidents. Purely additive fix.
-
-**Effort:** S
-**Priority:** P2
-**Depends on:** None
-
-#### #7 follow-up — single owner for resolve_mission_pause_fields
-
-**What:** Have `orders/admission/trading_controls.py` import the shared
-`resolve_mission_pause_fields` from `service.trading` and drop its identical
-local copy; correct the design-doc claim and refresh the stale
-module-mapping LOC rows.
-
-**Why:** Introduced by the #7 move: the helper was copied, not moved.
-`trading_controls.py:33-44` still defines it and `:176` consumes the local
-copy while `trades.py` imports the `lifecycle_types.py:53-64` copy, but the
-design doc (violation #7 decision) claims it was relocated with every
-consumer on the public surface. Two sources of truth for pause
-normalization can drift undetected — the import guards check imports, not
-duplicated definitions. Orders → trading is a sanctioned arrow. Secondary:
-module-mapping LOC for `order_persistence.py` (1,176 → now 1,273) and
-`trades.py` (1,078 → now 977) is stale while the `trading/` row was
-refreshed in the same PR.
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** None
-
-#### Phase 4 completion checks
-
-- Prove zero orders → DCA/accumulation and zero ledger → orders imports,
-  including lazy imports. Reject reintroduced edges with negative tests.
-  Keep the two Phase 5 snapshot exceptions separate.
-- Include the contracts → admission guard follow-up below
-  and its two negative tests. Confirm placement → exchange stays one-way.
-- Require the production recovery proof and rollback and restart evidence for
-  both take-profit paths before closing Phase 4.
+Phase 3 is complete. [Contracts and persistence (#232)](https://github.com/TBMoonwalker/moonwalker/pull/232),
+[admission (#233)](https://github.com/TBMoonwalker/moonwalker/pull/233) and
+[manual orders, maintenance and monitoring (#234)](https://github.com/TBMoonwalker/moonwalker/pull/234)
+merged into `main`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/50664207167)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50664206086)
+passed at `6cd29822`. All 18 modules are in place and all ten orders coverage
+thresholds resolve.
 
 ### Phase 5 prerequisite — live candle snapshots
 
@@ -290,43 +347,6 @@ in `test_watcher_ohlcv_merge.py`, `test_data_ohlcv_serialization.py` and
 `test_trade_replay_archive.py`. Run `test_context_dependency_guards.py`.
 
 **Priority:** P2
-
-### Enforce the contracts → admission layering in the dependency guards
-
-**Status:** Recorded 2026-12-20 from the Phase 3b pre-landing review
-(base `d8e80742`, head `4432094a`; codex outside-voice P2, reproduced
-in-host). `_contexts()` in
-`backend/tests/test_context_dependency_guards.py` collapses
-`orders.admission` into `orders`, so `_check_boundaries()` has no rule
-rejecting `orders.contracts.* → orders.admission.*`: injecting
-`service.orders.contracts.order_requests →
-service.orders.admission.trading_controls` and
-`service.orders.admission.capital_budget_logic →
-service.orders.admission.capital_budget` both pass the guard.
-Pre-existing — the same gap existed for the flat pre-move modules, and
-the Phase 3b move changes no enforcement. No such edge exists today
-(the contracts → admission import list is empty), so the layering
-currently holds by convention.
-
-**What:** Add an explicit directional rule rejecting
-`orders.contracts.* → orders.admission.*` imports (admission →
-contracts stays allowed: `trading_controls` imports
-`lifecycle_mutation`, `lifecycle_routing` and `order_requests`), plus
-negative regression tests injecting both synthetic edges above. The
-rule is a guard behavior change, so it must not ride inside a
-mechanical move slice — it belongs with the Phase 4 zero-exception
-guard work or the Phase 5 per-context arrow guards.
-
-**Invariant:** Admission depends on contracts, never the reverse, and
-`capital_budget_logic` (pure calculations) never imports
-`capital_budget` (reservation state) — the Phase 3b budget-state
-separation.
-
-**Verify:** `test_context_dependency_guards.py` green with the new rule
-and both negative tests; the current graph passes unchanged (no real
-contracts → admission edges exist).
-
-**Priority:** P3
 
 ### Upgrade to Litestar 3.x and pandas 4.x after release
 

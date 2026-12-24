@@ -134,6 +134,13 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Fixed
 
+- **Take-profit failure paths fail closed instead of losing sales.** Cancelling
+  a proactive take-profit limit order now validates the exchange evidence
+  before booking, records partial fills atomically with the metadata clear,
+  and quarantines the order for repair when a write fails instead of
+  completing it on a false result. Failed arming is compensated through the
+  same accounting, so a confirmed fill is never dropped, and exposure stays
+  blocked while a take-profit cancel is unresolved.
 - **Manual buys fail closed and answer clearly.** Record buy and market buy
   return typed rejections for invalid sizes or unreadable venue/denylist state
   instead of silent server errors, and record-buy hands its payload snapshot to

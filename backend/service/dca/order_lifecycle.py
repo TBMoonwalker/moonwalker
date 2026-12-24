@@ -385,14 +385,26 @@ class DcaOrderLifecycle:
                     return False
                 if not is_sold_check_status(order_status):
                     if is_partial_sell_status(order_status):
-                        await handle_partial_sell_status(
-                            order_status,
-                            config,
-                            dependencies=self.finalization,
-                        )
-                        await persist_tp_limit_cancellation(
-                            symbol, None, trades=self.trades
-                        )
+                        try:
+                            # Booking and TP-metadata clearing share one
+                            # transaction: a failed write rolls both back so
+                            # the fill can be booked exactly once on retry.
+                            await handle_partial_sell_status(
+                                order_status,
+                                config,
+                                dependencies=self.finalization,
+                                tp_order_id_to_clear=order_id,
+                            )
+                        except (BaseORMException, ValueError) as exc:
+                            logging.error(
+                                "Partial proactive TP limit fill for %s from order "
+                                "%s could not be persisted. Keeping metadata "
+                                "for retry. Cause: %s",
+                                symbol,
+                                order_id,
+                                exc,
+                            )
+                            return False
                         logging.info(
                             "Processed partial proactive TP limit fill for %s from order %s.",
                             symbol,
@@ -419,9 +431,69 @@ class DcaOrderLifecycle:
                 )
                 return True
             if is_exchange_order_inactive(exchange_status):
-                await persist_tp_limit_cancellation(
-                    symbol, exchange_status, trades=self.trades
-                )
+                # Any nonterminal cancel owns this order: only its resume
+                # or repair may settle it. Booking here without the
+                # operation would clear the TP metadata and strand the
+                # intent, whose recovery then fails the TP identity check.
+                # Action-required rows alone miss INDETERMINATE/ACCEPTED
+                # cancels, so check every nonterminal intent.
+                try:
+                    # QUARANTINED is a terminal state, so action-required
+                    # rows and nonterminal rows are disjoint ownership sets.
+                    pending_rows = list(
+                        await self.placement_intents.list_nonterminal()
+                    ) + list(await self.placement_intents.list_action_required())
+                except (BaseORMException, ConfigurationError) as exc:
+                    # Fail closed: ownership cannot be established, so keep
+                    # the TP metadata for retry instead of consuming an
+                    # order a pending cancel may own.
+                    logging.error(
+                        "Could not list pending placements while reconciling "
+                        "inactive proactive TP limit order %s for %s. Keeping "
+                        "metadata for retry. Cause: %s",
+                        order_id,
+                        symbol,
+                        exc,
+                    )
+                    return False
+                for pending in pending_rows:
+                    if (
+                        str(getattr(pending, "action", ""))
+                        == PlacementAction.CANCEL.value
+                        and str(getattr(pending, "symbol", "")) == symbol
+                        and str(getattr(pending, "exchange_order_id", "") or "")
+                        == order_id
+                    ):
+                        logging.info(
+                            "Leaving inactive proactive TP limit order %s for "
+                            "%s to its pending cancel %s.",
+                            order_id,
+                            symbol,
+                            pending.operation_id,
+                        )
+                        return False
+                try:
+                    persisted = await persist_tp_limit_cancellation(
+                        symbol, exchange_status, trades=self.trades
+                    )
+                except ValueError as exc:
+                    logging.error(
+                        "Inactive proactive TP limit order %s for %s carries "
+                        "invalid cancellation evidence. Keeping metadata for "
+                        "retry. Cause: %s",
+                        order_id,
+                        symbol,
+                        exc,
+                    )
+                    return False
+                if not persisted:
+                    logging.error(
+                        "Could not persist cancellation of inactive proactive "
+                        "TP limit order %s for %s. Keeping metadata for retry.",
+                        order_id,
+                        symbol,
+                    )
+                    return False
                 logging.info(
                     "Cleared inactive proactive TP limit order %s for %s.",
                     order_id,
@@ -534,6 +606,7 @@ class DcaOrderLifecycle:
                             config,
                             placement_operation_id=placement.operation_id,
                             dependencies=self.finalization,
+                            tp_order_id_to_clear=order_id,
                         )
                 recovered = await self.placement_intents.get(
                     str(placement.operation_id or "")
@@ -574,12 +647,38 @@ class DcaOrderLifecycle:
                     exchange_order_id=order_id,
                     result=dict(exchange_status),
                 )
-                await persist_tp_limit_cancellation(
-                    symbol,
-                    exchange_status,
-                    placement_operation_id=placement.operation_id,
-                    trades=self.trades,
-                )
+                try:
+                    persisted = await persist_tp_limit_cancellation(
+                        symbol,
+                        exchange_status,
+                        placement_operation_id=placement.operation_id,
+                        trades=self.trades,
+                    )
+                except ValueError as exc:
+                    persisted = False
+                    logging.error(
+                        "Confirmed cancel of proactive TP limit order %s for "
+                        "%s carries invalid cancellation evidence: %s",
+                        order_id,
+                        symbol,
+                        exc,
+                    )
+                if not persisted:
+                    # The write rolled back, so the trade still shows the
+                    # armed order. Quarantine the intent for repair instead
+                    # of completing it on a false persistence result.
+                    await self.placement_intents.transition(
+                        placement.operation_id,
+                        PlacementIntentState.QUARANTINED,
+                        reason_code="tp_cancellation_persistence_failed",
+                    )
+                    logging.error(
+                        "Could not persist cancellation of proactive TP limit "
+                        "order %s for %s. Keeping metadata for repair.",
+                        order_id,
+                        symbol,
+                    )
+                    return False
                 await self.placement_intents.transition(
                     placement.operation_id,
                     PlacementIntentState.COMPLETED,
@@ -815,6 +914,7 @@ class DcaOrderLifecycle:
                         order_id,
                         config,
                         source_operation_id=placement.operation_id,
+                        acknowledged_amount=amount,
                     )
                     await self.placement_intents.transition(
                         placement.operation_id,
@@ -845,6 +945,7 @@ class DcaOrderLifecycle:
         config: dict[str, Any],
         *,
         source_operation_id: str | None,
+        acknowledged_amount: float = 0.0,
     ) -> str:
         """Durably compensate a limit order whose local metadata was not saved."""
         source = (
@@ -882,9 +983,12 @@ class DcaOrderLifecycle:
             side="sell",
             order_type="limit",
             exchange_order_id=order_id,
-            requested_amount=float(source.requested_amount or 0.0)
-            if source_matches
-            else 0.0,
+            # Durably record the exchange-acknowledged quantity: repair and
+            # reconciliation gate on the intent's requested_amount, and the
+            # parent's request may have been rounded or capped below it.
+            requested_amount=float(acknowledged_amount or 0.0)
+            if acknowledged_amount
+            else (float(source.requested_amount or 0.0) if source_matches else 0.0),
         )
         if cancellation.completed:
             return "limit_metadata_persistence_failed_compensated"
@@ -915,27 +1019,59 @@ class DcaOrderLifecycle:
             return "limit_persistence_and_cancel_uncertain"
 
         if not is_exchange_order_inactive(exchange_status):
-            target_state = (
-                PlacementIntentState.REJECTED
-                if is_exchange_order_filled(exchange_status)
-                else PlacementIntentState.INDETERMINATE
-            )
+            if not is_exchange_order_filled(exchange_status):
+                await self.placement_intents.transition(
+                    cancellation.operation_id,
+                    PlacementIntentState.INDETERMINATE,
+                    exchange_order_id=order_id,
+                    result=dict(exchange_status),
+                    reason_code="cancel_status_still_open",
+                )
+                return "limit_persistence_and_cancel_uncertain"
+            # The order filled before the cancel landed: book the
+            # confirmed fill through the same persistence path as the
+            # inactive branch instead of terminally rejecting it, so
+            # the sale is recorded and the child stays recoverable.
             await self.placement_intents.transition(
                 cancellation.operation_id,
-                target_state,
+                PlacementIntentState.ACCEPTED,
                 exchange_order_id=order_id,
                 result=dict(exchange_status),
-                reason_code=(
-                    "order_filled_before_cancel"
-                    if target_state == PlacementIntentState.REJECTED
-                    else "cancel_status_still_open"
-                ),
             )
-            return (
-                "limit_persistence_failed_order_filled"
-                if target_state == PlacementIntentState.REJECTED
-                else "limit_persistence_and_cancel_uncertain"
+            try:
+                persisted = await persist_tp_limit_cancellation(
+                    symbol,
+                    exchange_status,
+                    placement_operation_id=cancellation.operation_id,
+                    trades=self.trades,
+                )
+            except ValueError as exc:
+                persisted = False
+                logging.error(
+                    "Filled compensation cancel of unpersisted TP limit order "
+                    "%s for %s carries invalid cancellation evidence: %s",
+                    order_id,
+                    symbol,
+                    exc,
+                )
+            if not persisted:
+                await self.placement_intents.transition(
+                    cancellation.operation_id,
+                    PlacementIntentState.QUARANTINED,
+                    reason_code="tp_cancellation_persistence_failed",
+                )
+                logging.error(
+                    "Could not persist filled compensation cancel of TP limit "
+                    "order %s for %s. Keeping the cancellation for repair.",
+                    order_id,
+                    symbol,
+                )
+                return "limit_persistence_failed_cancellation_unpersisted"
+            await self.placement_intents.transition(
+                cancellation.operation_id,
+                PlacementIntentState.COMPLETED,
             )
+            return "limit_metadata_persistence_failed_compensated"
 
         await self.placement_intents.transition(
             cancellation.operation_id,
@@ -943,10 +1079,38 @@ class DcaOrderLifecycle:
             exchange_order_id=order_id,
             result=dict(exchange_status),
         )
-        await self.placement_intents.transition(
-            cancellation.operation_id,
-            PlacementIntentState.PERSISTED,
-        )
+        # Book any exchange-reported partial fill and clear TP metadata in
+        # the same transaction that marks the cancel persisted; completing
+        # the intent without this write would lose a confirmed fill.
+        try:
+            persisted = await persist_tp_limit_cancellation(
+                symbol,
+                exchange_status,
+                placement_operation_id=cancellation.operation_id,
+                trades=self.trades,
+            )
+        except ValueError as exc:
+            persisted = False
+            logging.error(
+                "Compensating cancel of unpersisted TP limit order %s for %s "
+                "carries invalid cancellation evidence: %s",
+                order_id,
+                symbol,
+                exc,
+            )
+        if not persisted:
+            await self.placement_intents.transition(
+                cancellation.operation_id,
+                PlacementIntentState.QUARANTINED,
+                reason_code="tp_cancellation_persistence_failed",
+            )
+            logging.error(
+                "Could not persist compensating cancel of TP limit order %s "
+                "for %s. Keeping the cancellation for repair.",
+                order_id,
+                symbol,
+            )
+            return "limit_persistence_failed_cancellation_unpersisted"
         await self.placement_intents.transition(
             cancellation.operation_id,
             PlacementIntentState.COMPLETED,
@@ -2993,12 +3157,41 @@ class DcaOrderLifecycle:
                 exchange_order_id=order_id,
                 result=dict(exchange_status),
             )
-            await persist_tp_limit_cancellation(
-                symbol,
-                exchange_status,
-                placement_operation_id=placement.operation_id,
-                trades=self.trades,
-            )
+            try:
+                persisted = await persist_tp_limit_cancellation(
+                    symbol,
+                    exchange_status,
+                    placement_operation_id=placement.operation_id,
+                    trades=self.trades,
+                )
+            except ValueError as exc:
+                persisted = False
+                logging.error(
+                    "Confirmed cancel of proactive TP limit order %s for %s "
+                    "before manual limit arming carries invalid cancellation "
+                    "evidence: %s",
+                    order_id,
+                    symbol,
+                    exc,
+                )
+            if not persisted:
+                # The write rolled back, so the TP slot stays intact and
+                # the manual limit must not arm over it. Quarantine the
+                # intent for repair instead of completing it on a false
+                # persistence result.
+                await self.placement_intents.transition(
+                    placement.operation_id,
+                    PlacementIntentState.QUARANTINED,
+                    reason_code="tp_cancellation_persistence_failed",
+                )
+                logging.error(
+                    "Could not persist cancellation of proactive TP limit "
+                    "order %s for %s before manual limit arming. Keeping "
+                    "the TP limit untouched.",
+                    order_id,
+                    symbol,
+                )
+                return False
             await self.placement_intents.transition(
                 placement.operation_id,
                 PlacementIntentState.COMPLETED,

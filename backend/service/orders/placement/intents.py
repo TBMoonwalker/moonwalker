@@ -484,6 +484,26 @@ class PlacementIntentService:
                             operation_id=source_operation_id
                         )
                 pending = await pending_query.order_by("created_at").first()
+                if pending is None and normalized_action in EXPOSURE_PLACEMENT_ACTIONS:
+                    # A quarantined LIMIT_SELL/CANCEL for this symbol may
+                    # carry an unbooked fill (e.g. failed compensation);
+                    # exposure placements must wait until repair/dismiss
+                    # resolves it, or the next sell could arm against
+                    # stale holdings. CANCEL placements themselves are not
+                    # exposure actions, so compensation is unaffected.
+                    pending = (
+                        await model.PlacementIntent.filter(
+                            exchange_name=exchange_name,
+                            symbol=symbol,
+                            action__in=[
+                                PlacementAction.LIMIT_SELL.value,
+                                PlacementAction.CANCEL.value,
+                            ],
+                            state__in=sorted(_QUARANTINED_MANUAL_LIMIT_STATES),
+                        )
+                        .order_by("created_at")
+                        .first()
+                    )
                 if pending is None and PlacementAction.BUY.value in conflicting_actions:
                     # Re-review P0: a quarantined manual-limit buy keeps
                     # blocking until repair/dismiss resolves it (parity
@@ -870,6 +890,109 @@ async def mark_placement_persisted_in_transaction(
     )
 
 
+async def is_verified_compensation_cancel(
+    connection: Any,
+    *,
+    operation_id: str,
+    symbol: str,
+    exchange_order_id: str,
+    deal_id: str | None,
+) -> bool:
+    """Verify a cancel compensating a limit arm that never persisted metadata.
+
+    Arming-failure compensation creates a CANCEL child whose durable
+    request carries ``source_operation_id`` naming the LIMIT_SELL parent.
+    Because the arming write failed, the open trade has no
+    ``tp_limit_order_id`` for the cancel to match. Recovery may therefore
+    proceed only when the child, its quarantined parent, the deal, and the
+    exchange order identity all agree inside one transaction.
+    """
+    if not operation_id or not exchange_order_id:
+        return False
+    child = (
+        await model.PlacementIntent.filter(operation_id=operation_id)
+        .using_db(connection)
+        .first()
+    )
+    if child is None or str(child.action) != PlacementAction.CANCEL.value:
+        return False
+    if (
+        str(child.symbol) != symbol
+        or str(child.exchange_order_id or "") != exchange_order_id
+    ):
+        return False
+    if deal_id and str(child.deal_id or "") != str(deal_id):
+        return False
+    source_id = str(getattr(child, "source_operation_id", None) or "").strip()
+    if not source_id:
+        try:
+            request = deserialize_placement_payload(child.request_json)
+        except Exception:  # diff-guard-ok: unreadable durable evidence is not verified; broad except intentional  # noqa: BLE001 - unreadable durable evidence is not verified.
+            return False
+        source_id = str(request.get("source_operation_id") or "").strip()
+    if not source_id:
+        return False
+    parent = (
+        await model.PlacementIntent.filter(operation_id=source_id)
+        .using_db(connection)
+        .first()
+    )
+    if parent is None:
+        return False
+    parent_reason = str(parent.reason_code or "")
+    parent_disposition = (
+        (
+            str(parent.state) == PlacementIntentState.QUARANTINED.value
+            and parent_reason
+            in {
+                # Production emission after a completed compensation
+                # (DcaOrderLifecycle._cancel_unpersisted_tp_limit_order).
+                "limit_metadata_persistence_failed_compensated",
+                # Legacy spelling kept for rows quarantined before the rename.
+                "limit_persistence_failed_compensated",
+                "limit_persistence_failed_cancellation_unpersisted",
+                # Startup reconciliation quarantines a canceled LIMIT_SELL with a
+                # positive fill as sell_fill_unconfirmed when compensation was
+                # interrupted after the child quarantined but before the parent
+                # transition landed; the child's source linkage still proves
+                # compensation ownership.
+                "sell_fill_unconfirmed",
+                # Compensation left the child indeterminate/pending (lost or
+                # unconfirmed cancel response, or a still-open order) and the
+                # caller quarantined the parent with the matching reason; the
+                # child's source linkage still proves compensation ownership.
+                "limit_persistence_and_cancel_uncertain",
+                "limit_persistence_and_cancel_pending",
+            }
+        )
+        or (
+            # Zero-fill crash window: startup reconciliation rejects a
+            # canceled LIMIT_SELL (exchange_order_canceled/expired/...) before
+            # the parent quarantine lands; the child's durable source linkage
+            # still proves this cancel compensates that parent.
+            str(parent.state) == PlacementIntentState.REJECTED.value
+            and (
+                parent_reason.startswith("exchange_order_")
+                or parent_reason.startswith("operator_repair_exchange_order_")
+            )
+        )
+        or (
+            # Crash between cancel_spot_order and the child's ACCEPTED
+            # transition: the parent has not been dispositioned yet, but the
+            # child's durable source linkage plus the identity checks below
+            # prove this cancel compensates that parent.
+            str(parent.state) == PlacementIntentState.ACCEPTED.value
+        )
+    )
+    return bool(
+        str(parent.action) == PlacementAction.LIMIT_SELL.value
+        and str(parent.symbol) == symbol
+        and str(parent.exchange_order_id or "") == exchange_order_id
+        and parent_disposition
+        and (not deal_id or str(parent.deal_id or "") == str(deal_id))
+    )
+
+
 async def validate_repair_target_in_transaction(
     resolution: QuarantineResolution | None,
     connection: Any,
@@ -924,8 +1047,19 @@ async def validate_repair_target_in_transaction(
     if target.action == PlacementAction.SELL.value and trade.tp_limit_order_id:
         raise ValueError("Repair cannot close a deal with an active TP order.")
     if target.action == PlacementAction.CANCEL.value:
-        if not target.exchange_order_id or (
-            trade.tp_limit_order_id != target.exchange_order_id
+        if not target.exchange_order_id or trade.tp_limit_order_id not in (
+            None,
+            target.exchange_order_id,
+        ):
+            raise ValueError("Repair cannot verify the canceled TP order identity.")
+        if trade.tp_limit_order_id != target.exchange_order_id and not (
+            await is_verified_compensation_cancel(
+                connection,
+                operation_id=target.operation_id,
+                symbol=target.symbol,
+                exchange_order_id=target.exchange_order_id,
+                deal_id=target.deal_id,
+            )
         ):
             raise ValueError("Repair cannot verify the canceled TP order identity.")
     if target.action == PlacementAction.LIMIT_SELL.value:
