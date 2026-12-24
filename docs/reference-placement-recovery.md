@@ -144,9 +144,11 @@ request:
   fails closed and stays quarantined under `tp_limit_sell_unconfirmed`.
 
 Startup reconciliation requires durable acknowledgment before quarantining
-a TP or ambiguous row: an exchange order id, or an `ACCEPTED` row recorded
-as `local_finalization_pending` (the exchange accepted the submission but
-returned no order id). A never-acknowledged submission (e.g. `SUBMITTING`
+a TP or ambiguous row: an exchange order id, or an `ACCEPTED` or
+`RECONCILING` row recorded as `local_finalization_pending` (the exchange
+accepted the submission but returned no order id; `mark_reconciling`
+persists `RECONCILING` before the lookup so an interrupted startup does
+not lose the acknowledgment). A never-acknowledged submission (e.g. `SUBMITTING`
 with neither) keeps the definitive-miss release, because a client-ID lookup
 on a capability-verified exchange proves it never reached the exchange.
 Operator repair holds on
