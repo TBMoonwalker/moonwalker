@@ -2024,3 +2024,187 @@ async def test_minimum_notional_archive_retries_once_after_precommit_failure(
         assert {intent.reason_code for intent in intents} == {"minimum_notional"}
     finally:
         await Tortoise.close_connections()
+
+
+# Value: protects=an audit-only id must belong to the symbol being archived;
+# fails_when=a REJECTED intent for another symbol is accepted as audit
+# evidence; why_new=wrong-symbol case was not covered by the audit-only tests;
+# seam=none; no_claim=temporary SQLite, same shape as the audit-only test
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_audit_only_for_other_symbol(
+    tmp_path,
+) -> None:
+    """A rejected intent for a different symbol is not audit-only evidence here."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-audit-wrong-symbol.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="LINK/USDC",
+            deal_id="deal-wrong-symbol",
+            amount=1.0,
+            cost=10.0,
+            execution_history_complete=True,
+        )
+        await model.PlacementIntent.create(
+            operation_id="tp-rejected-other-symbol",
+            client_order_id="mw-tp-rejected-other-symbol",
+            exchange_name="binance",
+            symbol="OTHER/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.REJECTED.value,
+            reason_code="minimum_notional",
+            deal_id="deal-other",
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "LINK/USDC",
+                "amount": 1.0,
+                "cost": 10.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+
+        with pytest.raises(ValueError, match="different symbol"):
+            await persistence_module.persist_unsellable_remainder(
+                "LINK/USDC",
+                payload,
+                audit_only_operation_ids=["tp-rejected-other-symbol"],
+            )
+        assert await model.OpenTrades.filter(symbol="LINK/USDC").count() == 1
+        assert await model.UnsellableTrades.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=repair resolutions and audit-only placements are mutually
+# exclusive and the guard fires before any transaction work; fails_when=both
+# are accepted together; why_new=combination guard was untested; seam=none;
+# no_claim=no DB needed, the guard precedes all persistence work
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_resolution_with_audit_only() -> (
+    None
+):
+    from service.orders.placement.intents import QuarantineResolution
+
+    resolution = QuarantineResolution(
+        operation_id="op-repair",
+        request_json="{}",
+        symbol="LINK/USDC",
+        action="limit_sell",
+        exchange_name="binance",
+        exchange_order_id=None,
+        expected_exchange_order_id=None,
+        client_order_id=None,
+        deal_id="deal-repair",
+        base_buy=False,
+        execution_scope="scope",
+        config_provider=lambda: {"exchange": "binance", "dry_run": True},
+        reason_code="operator_repair",
+        result={},
+    )
+    payload: UnsellableTradePersistenceRecord = cast(
+        UnsellableTradePersistenceRecord,
+        {
+            "symbol": "LINK/USDC",
+            "amount": 1.0,
+            "cost": 10.0,
+            "unsellable_reason": "minimum_notional",
+        },
+    )
+
+    # The guard fires before any transaction work, so no DB is needed.
+    with pytest.raises(ValueError, match="Repair resolution cannot combine"):
+        await persistence_module.persist_unsellable_remainder(
+            "LINK/USDC",
+            payload,
+            audit_only_operation_ids=["tp-rejected"],
+            resolution=resolution,
+        )
+
+
+# Value: protects=audit-only ids are normalized (strip/dedupe/drop blanks)
+# and one-shot iterables are materialized once for overlap, validation and
+# PERSISTED marking; fails_when=a generator is consumed early or un-stripped
+# audit ids reach validation; why_new=generator/normalization path untested;
+# seam=none; no_claim=temporary SQLite database
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_materializes_and_normalizes_ids(
+    tmp_path,
+) -> None:
+    """Generator inputs with duplicates/whitespace archive exactly once."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-audit-generators.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="LINK/USDC",
+            deal_id="deal-audit-generators",
+            amount=1.0,
+            cost=10.0,
+            execution_history_complete=True,
+        )
+        rejected = await model.PlacementIntent.create(
+            operation_id="tp-rejected-dup",
+            client_order_id="mw-tp-rejected-dup",
+            exchange_name="binance",
+            symbol="LINK/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.REJECTED.value,
+            reason_code="minimum_notional",
+            deal_id="deal-audit-generators",
+        )
+        accepted = await model.PlacementIntent.create(
+            operation_id="tp-accepted-exec",
+            client_order_id="mw-tp-accepted-exec",
+            exchange_name="binance",
+            symbol="LINK/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.ACCEPTED.value,
+            deal_id="deal-audit-generators",
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "LINK/USDC",
+                "amount": 1.0,
+                "cost": 10.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+
+        await persistence_module.persist_unsellable_remainder(
+            "LINK/USDC",
+            payload,
+            placement_operation_ids=(
+                operation_id for operation_id in ["tp-accepted-exec"]
+            ),
+            audit_only_operation_ids=(
+                operation_id
+                for operation_id in ["  tp-rejected-dup ", "tp-rejected-dup", "", "   "]
+            ),
+        )
+
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.UnsellableTrades.all().count() == 1
+        await rejected.refresh_from_db()
+        assert rejected.state == PlacementIntentState.REJECTED.value
+        await accepted.refresh_from_db()
+        assert accepted.state == PlacementIntentState.PERSISTED.value
+    finally:
+        await Tortoise.close_connections()

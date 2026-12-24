@@ -1,5 +1,6 @@
 """Tests for limit sell helper utilities."""
 
+import pytest
 from service.dca.limit_sell import (
     build_market_fallback_status,
     build_partial_status_from_fallback,
@@ -46,3 +47,49 @@ def test_build_partial_status_from_fallback_uses_default_symbol() -> None:
     assert partial["partial_filled_amount"] == 1.25
     assert partial["partial_avg_price"] == 101.0
     assert partial["remaining_amount"] == 0.5
+
+
+# Value: protects=build_partial_status_from_fallback carries minimum-notional
+# context to the unsellable archive, converting numeric strings and preserving
+# explicit None / missing keys as None; fails_when=the fields are dropped or
+# None/missing is coerced to 0.0; why_new=previously untested propagation;
+# seam=none; no_claim=pure unit test, no DB
+def test_build_partial_status_from_fallback_propagates_min_notional() -> None:
+    partial = build_partial_status_from_fallback(
+        {
+            "symbol": "XPL/USDC",
+            "remaining_amount": 1.0,
+            "partial_filled_amount": 0.0,
+            "partial_avg_price": 0.0,
+            "unsellable_min_notional": "5.0",
+            "unsellable_estimated_notional": 2.5,
+        },
+        default_symbol="ETH/USDT",
+    )
+
+    assert partial["unsellable_min_notional"] == pytest.approx(5.0)
+    assert partial["unsellable_estimated_notional"] == pytest.approx(2.5)
+
+    explicit_none = build_partial_status_from_fallback(
+        {
+            "remaining_amount": 0.5,
+            "partial_filled_amount": 0.0,
+            "partial_avg_price": 0.0,
+            "unsellable_min_notional": None,
+            "unsellable_estimated_notional": None,
+        },
+        default_symbol="ETH/USDT",
+    )
+    assert explicit_none["unsellable_min_notional"] is None
+    assert explicit_none["unsellable_estimated_notional"] is None
+
+    missing = build_partial_status_from_fallback(
+        {
+            "remaining_amount": 0.5,
+            "partial_filled_amount": 0.0,
+            "partial_avg_price": 0.0,
+        },
+        default_symbol="ETH/USDT",
+    )
+    assert missing["unsellable_min_notional"] is None
+    assert missing["unsellable_estimated_notional"] is None

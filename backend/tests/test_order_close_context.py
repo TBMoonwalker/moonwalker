@@ -146,3 +146,47 @@ def test_build_unsellable_remainder_context_skips_close_payload_without_partial_
     assert context.unsellable_payload["amount"] == pytest.approx(0.001)
     assert context.unsellable_payload["cost"] == pytest.approx(0.0)
     assert context.unsellable_payload["avg_price"] == pytest.approx(0.0)
+
+
+# Value: protects=unsellable remainder context after both a prior partial
+# sale and a current partial fill summarizes the combined sale, not either
+# fill alone; fails_when=only the current fill or only the prior sale is
+# summed; why_new=prior-only and current-only cases existed, combined did not;
+# seam=none; no_claim=pure unit test, no DB
+def test_build_unsellable_remainder_context_combines_prior_and_current_sales() -> None:
+    snapshot = build_unsellable_status_snapshot(
+        {
+            "symbol": "LPT/USDC",
+            "partial_filled_amount": 1.0,
+            "partial_proceeds": 11.0,
+            "remaining_amount": 1.0,
+            "unsellable_reason": "minimum_notional",
+        }
+    )
+
+    context = build_unsellable_remainder_context(
+        snapshot,
+        open_trade={
+            "amount": 11.0,
+            "cost": 110.0,
+            "current_price": 10.0,
+            "open_date": "1773580000000",
+            "sold_amount": 9.0,
+            "sold_proceeds": 90.0,
+            "unsellable_notice_sent": False,
+        },
+        so_count=0,
+        open_timestamp_ms=1_773_580_000_000.0,
+        closed_at=datetime(2026, 3, 14, 12, 0, 0),
+        unsellable_since="2026-03-18T12:34:56",
+    )
+
+    assert context.closed_trade_payload is not None
+    assert context.closed_trade_payload["amount"] == pytest.approx(10.0)
+    assert context.closed_trade_payload["cost"] == pytest.approx(100.0)
+    assert context.closed_trade_payload["profit"] == pytest.approx(1.0)
+    assert context.closed_trade_payload["profit_percent"] == pytest.approx(1.0)
+    assert context.closed_trade_payload["tp_price"] == pytest.approx(10.1)
+    assert context.unsellable_payload["amount"] == pytest.approx(1.0)
+    assert context.unsellable_payload["cost"] == pytest.approx(10.0)
+    assert context.unsellable_payload["avg_price"] == pytest.approx(10.0)
