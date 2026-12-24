@@ -10,15 +10,17 @@ merged slice #6 at `35924cc9`. [CI](https://github.com/TBMoonwalker/moonwalker/a
 and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51387865118)
 passed on `main`.
 
-**Next P1** — Protect acknowledged take-profit (TP) sells during startup
-reconciliation. TP failure accounting merged in
-[PR #244](https://github.com/TBMoonwalker/moonwalker/pull/244) at `7211b338`.
-[CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51526408441)
-and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51526407597)
+**Next P1** — Minimum-notional TP archival is implemented (see the #7
+follow-up below); the remaining Phase 4 work is the internal orders guards
+and the TP arming/cancellation startup-restart proof. Startup
+reconciliation merged in
+[PR #245](https://github.com/TBMoonwalker/moonwalker/pull/245) at `40bc1085`.
+[CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51558667682)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51558666552)
 passed on `main`.
 
-Keep minimum-notional archival in the next trading PR, the internal orders
-guards in a test-only PR and the local Firefox P1 in a dependency change.
+Keep the internal orders guards in a test-only PR and the local Firefox P1
+in a dedicated dependency change.
 
 #### Phase 4 completion checks
 
@@ -44,7 +46,11 @@ guards in a test-only PR and the local Firefox P1 in a dependency change.
   `reconciliation.py` and `repair.py`; fresh-lifecycle proof in
   `test_placement_reconciliation.py` and miss-then-resolution proof in
   `test_placement_repair.py`).
-- [ ] Verify minimum-notional archival and retry after restart.
+- [x] Verify minimum-notional archival and retry after restart
+  (`test_orders_tp_limit_prearm.py`,
+  `test_orders_unsellable_archive.py`, `test_order_persistence.py`,
+  `test_dca_finalization.py`). The separate TP arming and cancellation
+  startup-replay check above remains open.
 - [ ] Recheck the
   [migration plan](docs/designs/backend-target-architecture.md#migration-phases)
   before marking Phase 4 complete.
@@ -55,9 +61,63 @@ For each PR run the focused tests below, `test_context_dependency_guards.py`,
 and coverage thresholds aligned with any moves. Run
 `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
-#### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
+#### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
 
 **Status** — Implemented (pending shipment gate).
+
+**Outcome (2026-12-24):** `_arm_tp_limit_order` now passes the rejected
+intent as `audit_only_operation_ids` through `handle_partial_sell_status`
+and `handle_unsellable_remainder` to `persist_unsellable_remainder`, which
+validates it as a terminal `REJECTED` intent for the same symbol inside the
+archive transaction and leaves it untouched; only executed-order ids are
+marked `PERSISTED`. The archive also refuses to run without an open
+trade, so a restart cannot re-archive the same remainder. Proof:
+real-finalization arming in `test_orders_tp_limit_prearm.py`,
+restart-is-noop archival in `test_orders_unsellable_archive.py`,
+pre-commit failure + fresh-lifecycle retry in `test_order_persistence.py`,
+and audit forwarding in `test_dca_finalization.py`. Behavior documented
+in [docs/reference-placement-recovery.md](docs/reference-placement-recovery.md).
+The separate TP arming and cancellation restart check remains open.
+
+**Failure** — In `dca/order_lifecycle.py`, `_arm_tp_limit_order` records a
+`minimum_notional` fallback as `REJECTED`, then passes that operation ID
+to `handle_partial_sell_status`. Finalization forwards it through
+`dca/dust.py` to `persist_unsellable_remainder`. The archive transaction
+tries to mark the rejected placement `PERSISTED`, raises `ValueError` and
+rolls back. The open trade remains eligible for repeated attempts.
+
+**Scope** — Separate the rejected placement's audit record from the IDs
+representing executed orders in the archive transaction. Keep the original
+intent terminal with its rejection reason. Preserve the state checks in
+`orders/placement/intents.py` and the existing handling of accepted, filled
+and quarantined placements. Leave other fallback reasons unchanged.
+
+**Invariant** — Archive the remainder once for the original deal. Commit
+the archive, any real partial-fill accounting and removal of the open trade
+together. A zero-fill rejection must never create a sell execution, book
+proceeds or trigger a replacement sell.
+
+**Acceptance tests**
+
+- In `test_orders_tp_limit_prearm.py`, reproduce the failure through
+  `DcaOrderLifecycle.arm_tp_limit_order` with temporary SQLite and an
+  exchange stub. The existing test replaces `handle_partial_sell_status`.
+  Exercise real finalization, dust handling and persistence in the new test.
+- In `test_orders_unsellable_archive.py`, assert arming returns false,
+  the intent remains `REJECTED`, one `UnsellableTrades` record retains
+  the deal ID, amount and reason, and the deal's `Trades` and `OpenTrades`
+  rows are gone. Verify a restart cannot archive or sell it again.
+- In `test_order_persistence.py`, inject a failure before archive commit.
+  Assert the open trade survives with no partial writes. Restart with a
+  fresh lifecycle on the same database and prove retry completes archival
+  exactly once without resubmitting the sell. Retain the successful
+  accepted/filled placement and invalid-transition checks.
+- Run `test_dca_finalization.py` and the shared checks above. Keep the
+  separate TP arming and cancellation restart check open until proven.
+
+#### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
+
+**Status** — Merged in PR #245.
 
 **Outcome (2026-12-24):** `tp_limit_sell_guard_evidence` in
 `orders/placement/intents.py` distinguishes TP from ordinary limit sells
@@ -79,38 +139,6 @@ retry-once proof in `test_placement_repair.py`, and the predicate unit
 test. Behavior documented in
 [docs/reference-placement-recovery.md](docs/reference-placement-recovery.md).
 
-**Failure** — In `orders/placement/reconciliation.py`, a typed `NOT_FOUND`
-lookup can turn an `ACCEPTED` proactive TP sell with an exchange order ID
-into terminal `REJECTED` (`exchange_identity_not_found`). The order may still
-be live. The current `manual_limit_guard_evidence` in `intents.py` identifies
-marked manual limit buys only.
-
-**Scope** — Quarantine the acknowledged TP sell on startup. Keep its
-operation and exchange IDs, block readiness and prevent duplicate placement.
-Check the recorded request and intent fields from both sell paths in
-`dca/order_lifecycle.py`. Both proactive TP and ordinary limit sells use
-`PlacementAction.LIMIT_SELL`, so document how the guard distinguishes them
-and handles ambiguous evidence. Preserve the existing manual-buy rules.
-
-**Repair** — Cover the second lookup in `orders/placement/repair.py`.
-A repeat miss must keep this quarantine in place instead of releasing it
-as `operator_repair_identity_not_found`. Preserve resolution through verified
-exchange evidence or explicit operator dismissal.
-
-**Acceptance tests**
-
-- In `test_placement_reconciliation.py`, persist an acknowledged TP sell
-  in temporary SQLite. Restart with a fresh `DcaOrderLifecycle` and real
-  `PlacementRecoveryEntry.reconcile_placement_intents`. Stub the exchange
-  lookup to return `NOT_FOUND`. Assert durable quarantine, inclusion in
-  `action_required`, `ready=False` and no new sell on a second restart.
-- In `test_placement_repair.py`, exercise another miss, then verified
-  resolution. Check that the gate clears only after resolution and that
-  retries cannot duplicate a placement or book a fill twice.
-- Retain coverage for acknowledged manual limits, never-acknowledged
-  submissions, ordinary market and limit sells, and unavailable lookups.
-  Run `test_placement_recovery_entry.py` and the shared checks above.
-
 #### Enforce the contracts → admission layering in the dependency guards
 
 **Status** — Open (P3). The current graph passes, but
@@ -129,7 +157,11 @@ synthetic imports fail. Keep the existing lazy and facade import checks.
 
 #### #7 follow-up — TP failure-path accounting (both take-profit paths)
 
-**Status** — Merged in PR #244. The cancellation restart test uses
+**Status** — Merged in [PR #244](https://github.com/TBMoonwalker/moonwalker/pull/244) at `7211b338`.
+[CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51526408441) and
+[CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51526407597) passed.
+
+The cancellation restart test uses
 `PlacementRecoveryEntry.build_placement_repair()`. It does not exercise
 automatic startup reconciliation of both arming and cancellation.
 
@@ -147,38 +179,6 @@ Regression proof: retryable-write-failure rollback and replay in
 handling in `test_orders_tp_limit_prearm.py`, and the fresh-lifecycle
 repair restart proof `test_failed_tp_cancel_replays_once_through_repair_after_restart`
 in `test_placement_repair.py`.
-
-#### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
-
-**Status:** Open.
-
-**What:** Fix the minimum-notional fallback path in
-`backend/service/dca/order_lifecycle.py` so unsellable-remainder
-persistence does not call `mark_placements_persisted_in_transaction` on an
-intent already transitioned to `REJECTED`.
-
-**Why:** Verified inherited defect (2026-12-21 structured review, files
-untouched by #7). The lifecycle transitions the placement to `REJECTED`,
-then `handle_partial_sell_status` archives the remainder with the same
-operation id; marking persisted is only allowed from `ACCEPTED`/`FILLED`
-(`backend/service/orders/placement/intents.py:993-1014`), so the
-`ValueError` rolls back archival and the trade stays eligible for repeated
-attempts. Deferred from the #7 slice 2026-12-21; needs its own slice with
-regression proof.
-
-**Invariant** — Keep the rejected placement terminal and archive the
-unsellable remainder once. Preserve normal accepted and filled transitions.
-
-**Verify** — Extend `test_orders_tp_limit_prearm.py` beyond the mocked
-partial-status handler. Drive a minimum-notional rejection through real
-finalization and SQLite. In `test_orders_unsellable_archive.py` and
-`test_order_persistence.py`, check rollback on archival failure and retry
-after restart. Assert one archive, no new sell and no attempt to mark the
-rejected intent persisted.
-
-**Effort:** M
-**Priority:** P1
-**Depends on:** None
 
 #### #7 follow-up — order_persistence.log visibility in the monitoring viewer
 

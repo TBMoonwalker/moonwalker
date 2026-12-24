@@ -842,12 +842,32 @@ class DcaOrderLifecycle:
                         )
                         partial_status["unsellable"] = True
                         partial_status["unsellable_reason"] = "minimum_notional"
-                        await handle_partial_sell_status(
-                            partial_status,
-                            config,
-                            placement_operation_id=placement.operation_id,
-                            dependencies=self.finalization,
-                        )
+                        # The intent is already terminal REJECTED: no order
+                        # executed, so its id is audit-only. Passing it as
+                        # an executed placement would make the archive try
+                        # to mark it PERSISTED and roll the whole write
+                        # back. The archive still commits any real partial
+                        # accounting and removes the open trade atomically.
+                        try:
+                            await handle_partial_sell_status(
+                                partial_status,
+                                config,
+                                audit_only_operation_ids=(
+                                    [placement.operation_id]
+                                    if placement.operation_id
+                                    else None
+                                ),
+                                dependencies=self.finalization,
+                            )
+                        except (BaseORMException, ValueError) as exc:
+                            logging.error(
+                                "Unsellable remainder for %s could not be "
+                                "archived after a minimum-notional TP "
+                                "rejection. Keeping the open trade for "
+                                "retry. Cause: %s",
+                                symbol,
+                                exc,
+                            )
                     logging.info(
                         "Proactive TP limit order for %s was not armed: %s",
                         symbol,

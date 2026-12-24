@@ -104,7 +104,18 @@ def build_unsellable_remainder_context(
     total_amount = float(open_trade.get("amount") or 0.0) if open_trade else 0.0
     total_cost = float(open_trade.get("cost") or 0.0) if open_trade else 0.0
     avg_buy_price = (total_cost / total_amount) if total_amount > 0 else 0.0
-    sold_cost = avg_buy_price * snapshot.partial_amount
+    # Prior partial sells stay booked on the open trade (amount/cost
+    # unchanged, sold_* accumulated); they must reduce the remainder's
+    # cost and be summarized, not re-costed into the dust.
+    prior_sold_amount = (
+        float(open_trade.get("sold_amount") or 0.0) if open_trade else 0.0
+    )
+    prior_sold_proceeds = (
+        float(open_trade.get("sold_proceeds") or 0.0) if open_trade else 0.0
+    )
+    total_sold_amount = prior_sold_amount + snapshot.partial_amount
+    total_sold_proceeds = prior_sold_proceeds + snapshot.partial_proceeds
+    sold_cost = avg_buy_price * total_sold_amount
     remaining_cost = max(0.0, total_cost - sold_cost)
     current_price = float(open_trade.get("current_price") or 0.0) if open_trade else 0.0
     deal_id = str(open_trade.get("deal_id") or "") if open_trade else ""
@@ -120,7 +131,7 @@ def build_unsellable_remainder_context(
     open_date_value = open_trade.get("open_date") if open_trade else None
 
     closed_trade_payload: ClosedTradeSummaryRecord | None = None
-    if snapshot.partial_amount > 0 and open_timestamp_ms is not None:
+    if total_sold_amount > 0 and open_timestamp_ms is not None:
         close_date = (
             normalize_trade_datetime(closed_at)
             if closed_at is not None
@@ -129,10 +140,10 @@ def build_unsellable_remainder_context(
         close_timestamp = close_date.timestamp() * 1000
         open_date = trade_datetime_from_ms(open_timestamp_ms)
         duration_data = calculate_trade_duration(open_timestamp_ms, close_timestamp)
-        partial_avg_sell_price = snapshot.partial_proceeds / snapshot.partial_amount
-        partial_profit = snapshot.partial_proceeds - sold_cost
-        partial_profit_percent = (
-            ((partial_avg_sell_price - avg_buy_price) / avg_buy_price) * 100
+        sold_avg_sell_price = total_sold_proceeds / total_sold_amount
+        sold_profit = total_sold_proceeds - sold_cost
+        sold_profit_percent = (
+            ((sold_avg_sell_price - avg_buy_price) / avg_buy_price) * 100
             if avg_buy_price > 0
             else 0.0
         )
@@ -141,11 +152,11 @@ def build_unsellable_remainder_context(
             "deal_id": deal_id or None,
             "execution_history_complete": execution_history_complete,
             "so_count": so_count,
-            "profit": partial_profit,
-            "profit_percent": partial_profit_percent,
-            "amount": snapshot.partial_amount,
+            "profit": sold_profit,
+            "profit_percent": sold_profit_percent,
+            "amount": total_sold_amount,
             "cost": sold_cost,
-            "tp_price": partial_avg_sell_price,
+            "tp_price": sold_avg_sell_price,
             "avg_price": avg_buy_price,
             "open_date": format_trade_datetime(open_date),
             "close_date": format_trade_datetime(close_date),

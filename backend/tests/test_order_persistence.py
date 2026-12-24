@@ -1754,3 +1754,273 @@ async def test_committed_close_recomputes_analytics_overview_immediately(
         assert fresh["summary"]["total_trades"] == 1
     finally:
         await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_keeps_rejected_intent_audit_only(
+    tmp_path,
+) -> None:
+    """A rejected TP fallback archives without marking its intent persisted.
+
+    Executed-order ids still go through the state checks: passing the
+    rejected id as an executed placement, or an audit id that is not a
+    rejection, rolls the whole archive back.
+    """
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-audit-only.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=10.0,
+            fee=0.0,
+            precision=8,
+            amount=1.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="LINK/USDC",
+            orderid="buy-unsellable-audit",
+            bot="audit_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-unsellable-audit",
+        )
+        await model.OpenTrades.create(
+            symbol="LINK/USDC",
+            deal_id="deal-unsellable-audit",
+            amount=1.0,
+            cost=10.0,
+            execution_history_complete=True,
+        )
+        rejected = await model.PlacementIntent.create(
+            operation_id="tp-min-notional-rejected",
+            client_order_id="mw-tp-min-notional-rejected",
+            exchange_name="binance",
+            symbol="LINK/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.REJECTED.value,
+            reason_code="minimum_notional",
+            deal_id="deal-unsellable-audit",
+        )
+        await model.PlacementIntent.create(
+            operation_id="tp-min-notional-accepted",
+            client_order_id="mw-tp-min-notional-accepted",
+            exchange_name="binance",
+            symbol="LINK/USDC",
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.ACCEPTED.value,
+            deal_id="deal-unsellable-audit",
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "LINK/USDC",
+                "amount": 1.0,
+                "cost": 10.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+
+        with pytest.raises(ValueError, match="Cannot mark placement"):
+            await persistence_module.persist_unsellable_remainder(
+                "LINK/USDC",
+                payload,
+                placement_operation_id="tp-min-notional-rejected",
+            )
+        with pytest.raises(ValueError, match="audit-only placement"):
+            await persistence_module.persist_unsellable_remainder(
+                "LINK/USDC",
+                payload,
+                audit_only_operation_ids=["tp-min-notional-accepted"],
+            )
+        with pytest.raises(ValueError, match="audit-only placement"):
+            await persistence_module.persist_unsellable_remainder(
+                "LINK/USDC",
+                payload,
+                audit_only_operation_ids=["missing-audit-id"],
+            )
+        with pytest.raises(ValueError, match="Audit-only placements cannot"):
+            await persistence_module.persist_unsellable_remainder(
+                "LINK/USDC",
+                payload,
+                placement_operation_id="tp-min-notional-rejected",
+                audit_only_operation_ids=["tp-min-notional-rejected"],
+            )
+        assert await model.OpenTrades.filter(symbol="LINK/USDC").count() == 1
+        assert await model.Trades.filter(symbol="LINK/USDC").count() == 1
+        assert await model.UnsellableTrades.all().count() == 0
+
+        await persistence_module.persist_unsellable_remainder(
+            "LINK/USDC",
+            payload,
+            partial_amount=0.0,
+            partial_proceeds=0.0,
+            audit_only_operation_ids=["tp-min-notional-rejected"],
+        )
+
+        assert await model.Trades.all().count() == 0
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.TradeExecutions.all().count() == 0
+        archived = await model.UnsellableTrades.all().first()
+        assert archived is not None
+        assert archived.deal_id == "deal-unsellable-audit"
+        assert archived.amount == pytest.approx(1.0)
+        assert archived.unsellable_reason == "minimum_notional"
+        await rejected.refresh_from_db()
+        assert rejected.state == PlacementIntentState.REJECTED.value
+        assert rejected.reason_code == "minimum_notional"
+
+        # Exactly once: with the open trade gone, a repeat archive is
+        # refused instead of inventing a new deal id.
+        with pytest.raises(ValueError, match="without an open trade"):
+            await persistence_module.persist_unsellable_remainder(
+                "LINK/USDC",
+                payload,
+                audit_only_operation_ids=["tp-min-notional-rejected"],
+            )
+        assert await model.UnsellableTrades.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_minimum_notional_archive_retries_once_after_precommit_failure(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed archive leaves the deal open; a fresh lifecycle retries once.
+
+    The retry only re-checks the minimum-notional fallback (the stub
+    never places an order), so no sell is resubmitted and no partial
+    accounting is booked.
+    """
+    import model
+    from service.dca.order_lifecycle import DcaOrderLifecycle
+    from tortoise.exceptions import OperationalError
+
+    db_path = tmp_path / "min-notional-retry.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    await model.Trades.create(
+        timestamp="1773580000000",
+        ordersize=3.185,
+        fee=0.001,
+        precision=3,
+        amount=490.0,
+        amount_fee=0.0,
+        price=0.0065,
+        symbol="RETRY/USDC",
+        orderid="oid-min-notional-retry",
+        bot="asap_RETRY/USDC",
+        ordertype="market",
+        baseorder=True,
+        safetyorder=False,
+        order_count=0,
+        so_percentage=None,
+        direction="long",
+        side="buy",
+        deal_id="deal-min-notional-retry",
+    )
+    await model.OpenTrades.create(
+        symbol="RETRY/USDC",
+        deal_id="deal-min-notional-retry",
+        so_count=0,
+        amount=490.0,
+        cost=3.185,
+        current_price=0.0065,
+        avg_price=0.0065,
+        open_date="1773580000000",
+    )
+
+    state: dict[str, bool] = {"fail_archive": True}
+    original_retry = persistence_module.run_sqlite_write_with_retry
+
+    async def fail_archive_when_enabled(operation: Any, description: str) -> Any:
+        if state["fail_archive"] and "unsellable remainder" in description:
+            raise OperationalError("injected archive failure")
+        return await original_retry(operation, description)
+
+    monkeypatch.setattr(
+        persistence_module, "run_sqlite_write_with_retry", fail_archive_when_enabled
+    )
+
+    submit_calls = 0
+
+    async def minimum_notional_limit_sell(order: dict[str, Any], _config: dict) -> dict:
+        nonlocal submit_calls
+        submit_calls += 1
+        return {
+            "requires_market_fallback": True,
+            "fallback_reason": "minimum_notional",
+            "symbol": order["symbol"],
+            "remaining_amount": order["total_amount"],
+            "partial_filled_amount": 0.0,
+            "partial_avg_price": 0.0,
+        }
+
+    async def fake_close() -> None:
+        return None
+
+    async def fake_notify(_event_type: str, _payload: dict, _config: dict) -> None:
+        return None
+
+    def wire(lifecycle: DcaOrderLifecycle) -> None:
+        monkeypatch.setattr(
+            lifecycle.exchange, "place_spot_limit_sell", minimum_notional_limit_sell
+        )
+        monkeypatch.setattr(lifecycle.exchange, "close", fake_close)
+        monkeypatch.setattr(lifecycle.monitoring, "notify_trade", fake_notify)
+
+    order = {
+        "symbol": "RETRY/USDC",
+        "total_amount": 490.0,
+        "limit_price": 0.0065,
+        "sell_reason": "take_profit_prearm",
+    }
+    config = {"exchange": "binance", "dry_run": True}
+    try:
+        lifecycle = DcaOrderLifecycle()
+        wire(lifecycle)
+        assert await lifecycle.arm_tp_limit_order(dict(order), config) is False
+        assert await model.OpenTrades.filter(symbol="RETRY/USDC").count() == 1
+        assert await model.Trades.filter(symbol="RETRY/USDC").count() == 1
+        assert await model.UnsellableTrades.all().count() == 0
+        assert await model.TradeExecutions.all().count() == 0
+        assert await model.ClosedTrades.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+    # Restart: fresh lifecycle on the same database, archive now allowed.
+    state["fail_archive"] = False
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    try:
+        lifecycle = DcaOrderLifecycle()
+        wire(lifecycle)
+        assert await lifecycle.arm_tp_limit_order(dict(order), config) is False
+        assert submit_calls == 2
+        assert await model.Trades.all().count() == 0
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.TradeExecutions.all().count() == 0
+        archived = await model.UnsellableTrades.all()
+        assert len(archived) == 1
+        assert archived[0].deal_id == "deal-min-notional-retry"
+        assert archived[0].amount == pytest.approx(490.0)
+        assert archived[0].unsellable_reason == "minimum_notional"
+        intents = await model.PlacementIntent.all()
+        assert len(intents) == 2
+        assert {intent.state for intent in intents} == {"rejected"}
+        assert {intent.reason_code for intent in intents} == {"minimum_notional"}
+    finally:
+        await Tortoise.close_connections()

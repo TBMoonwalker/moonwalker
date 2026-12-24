@@ -447,6 +447,7 @@ async def handle_partial_sell_status(
     dependencies: DcaFinalizationContext,
     placement_operation_id: str | None = None,
     placement_operation_ids: list[str] | None = None,
+    audit_only_operation_ids: list[str] | None = None,
     resolution: QuarantineResolution | None = None,
     tp_order_id_to_clear: str | None = None,
 ) -> None:
@@ -455,7 +456,9 @@ async def handle_partial_sell_status(
     When ``tp_order_id_to_clear`` names the TP order this fill consumes,
     its metadata clears in the same transaction as the booking. The
     unsellable branch deletes the open trade, so no separate clearing is
-    needed there.
+    needed there. ``audit_only_operation_ids`` may name only terminal
+    rejections for the unsellable branch; a sellable partial books an
+    executed order, so audit-only ids are invalid there.
     """
     if bool(order_status.get("unsellable", False)):
         await handle_unsellable_remainder(
@@ -474,9 +477,16 @@ async def handle_partial_sell_status(
             ),
             placement_operation_id=placement_operation_id,
             placement_operation_ids=placement_operation_ids,
+            **(
+                {"audit_only_operation_ids": audit_only_operation_ids}
+                if audit_only_operation_ids
+                else {}
+            ),
             **({"resolution": resolution} if resolution else {}),
         )
         return
+    if audit_only_operation_ids:
+        raise ValueError("Audit-only placements cannot book a sellable partial sell.")
 
     partial_amount = float(order_status.get("partial_filled_amount") or 0.0)
     partial_proceeds = float(order_status.get("partial_proceeds") or 0.0)

@@ -34,6 +34,7 @@ from service.orders.contracts.persistence_records import (
     UnsellableTradePersistenceRecord,
 )
 from service.orders.placement.intents import (
+    PlacementIntentState,
     QuarantineResolution,
     RecoveryTarget,
     is_verified_compensation_cancel,
@@ -118,6 +119,55 @@ def _placement_operation_ids(
         placement_operation_id,
         *(placement_operation_ids or ()),
     ]
+
+
+def _normalized_audit_only_operation_ids(
+    audit_only_operation_ids: Iterable[str] | None,
+) -> list[str]:
+    """Return deduplicated, non-empty audit-only placement ids."""
+    return list(
+        dict.fromkeys(
+            str(operation_id).strip()
+            for operation_id in (audit_only_operation_ids or ())
+            if str(operation_id or "").strip()
+        )
+    )
+
+
+async def _validate_audit_only_placements_in_transaction(
+    audit_only_operation_ids: Iterable[str] | None,
+    connection: Any,
+    *,
+    symbol: str,
+) -> list[str]:
+    """Verify audit-only ids name terminal rejections for this symbol.
+
+    Audit-only ids are the journal record of a definitively rejected
+    submission (for example a zero-fill minimum-notional fallback). The
+    archive must leave them untouched: only ids representing executed
+    orders go through ``mark_placements_persisted_in_transaction``.
+    """
+    normalized_ids = _normalized_audit_only_operation_ids(audit_only_operation_ids)
+    for operation_id in normalized_ids:
+        intent = (
+            await model.PlacementIntent.filter(operation_id=operation_id)
+            .using_db(connection)
+            .first()
+        )
+        if intent is None:
+            raise ValueError(
+                f"Cannot archive audit-only placement {operation_id}: missing."
+            )
+        if str(intent.state) != PlacementIntentState.REJECTED.value:
+            raise ValueError(
+                f"Cannot archive audit-only placement {operation_id} "
+                f"from state {intent.state}"
+            )
+        if str(intent.symbol) != symbol:
+            raise ValueError(
+                f"Audit-only placement {operation_id} belongs to a different symbol."
+            )
+    return normalized_ids
 
 
 def _create_deal_id() -> str:
@@ -1404,9 +1454,35 @@ async def persist_unsellable_remainder(
     closed_trade_payload: ClosedTradeSummaryRecord | None = None,
     placement_operation_id: str | None = None,
     placement_operation_ids: Iterable[str] | None = None,
+    audit_only_operation_ids: Iterable[str] | None = None,
     resolution: QuarantineResolution | None = None,
 ) -> None:
-    """Atomically persist a partial close, remainder, and placement state."""
+    """Atomically persist a partial close, remainder, and placement state.
+
+    ``placement_operation_id``/``placement_operation_ids`` name executed
+    orders whose intents are marked persisted in this transaction.
+    ``audit_only_operation_ids`` name terminal ``REJECTED`` intents that
+    must stay untouched (their rejection is the audit record); they are
+    validated in-transaction and never marked persisted.
+    """
+    # Materialize once: callers may pass one-shot iterables, and the
+    # overlap check, in-transaction validation, and PERSISTED marking
+    # (including SQLite retries) must all see the same ids.
+    materialized_placement_operation_ids = list(placement_operation_ids or ())
+    materialized_audit_only_operation_ids = list(audit_only_operation_ids or ())
+    if resolution is not None and materialized_audit_only_operation_ids:
+        raise ValueError("Repair resolution cannot combine with audit-only placements.")
+    executed_ids = {
+        str(operation_id).strip()
+        for operation_id in _placement_operation_ids(
+            placement_operation_id, materialized_placement_operation_ids
+        )
+        if str(operation_id or "").strip()
+    }
+    if executed_ids & set(
+        _normalized_audit_only_operation_ids(materialized_audit_only_operation_ids)
+    ):
+        raise ValueError("Audit-only placements cannot also be marked as executed.")
     execution_rows = [
         execution
         for execution in (sell_executions or [])
@@ -1416,12 +1492,41 @@ async def persist_unsellable_remainder(
     async def _persist_unsellable_remainder() -> None:
         async with in_transaction() as conn:
             await validate_repair_target_in_transaction(resolution, conn, symbol=symbol)
+            await _validate_audit_only_placements_in_transaction(
+                materialized_audit_only_operation_ids, conn, symbol=symbol
+            )
             deal_id, history_complete = await _resolve_open_deal_state(symbol, conn)
             open_trade = (
                 await model.OpenTrades.filter(symbol=symbol).using_db(conn).first()
             )
             if resolution is not None and open_trade is None:
                 raise ValueError("Cannot repair a sell without an open trade.")
+            if open_trade is None:
+                # A remainder is archived against its open deal; with no
+                # open trade the deal was already archived or closed, and
+                # inventing a new deal id would duplicate the archive.
+                raise ValueError(
+                    "Cannot archive an unsellable remainder without an open trade."
+                )
+            # The archive deletes every trade row for the symbol, so the
+            # payload remainder must account for the whole sellable
+            # inventory (open amount - prior sold - this partial). A
+            # free-balance-capped fallback reports only the available
+            # fraction; archiving it would drop the locked remainder.
+            expected_remaining = (
+                float(open_trade.amount or 0.0)
+                - float(open_trade.sold_amount or 0.0)
+                - float(partial_amount)
+            )
+            actual_remaining = float(payload.get("amount") or 0.0)
+            if expected_remaining - actual_remaining > max(
+                1e-9, abs(expected_remaining) * 1e-9
+            ):
+                raise ValueError(
+                    "Cannot archive an unsellable remainder that does not "
+                    "account for the whole sellable inventory: "
+                    f"expected {expected_remaining}, got {actual_remaining}."
+                )
             if partial_amount > 0:
                 history_complete = history_complete and bool(execution_rows)
                 ledger_rows = execution_rows or [
@@ -1478,7 +1583,7 @@ async def persist_unsellable_remainder(
             await mark_placements_persisted_in_transaction(
                 _placement_operation_ids(
                     placement_operation_id,
-                    placement_operation_ids,
+                    materialized_placement_operation_ids,
                 ),
                 conn,
                 **({"resolution": resolution} if resolution else {}),

@@ -40,6 +40,7 @@ async def handle_unsellable_remainder(
     dependencies: DcaDustContext,
     placement_operation_id: str | None = None,
     placement_operation_ids: list[str] | None = None,
+    audit_only_operation_ids: list[str] | None = None,
     resolution: QuarantineResolution | None = None,
 ) -> None:
     """Record the partial close and archive dust before notifying observers."""
@@ -49,7 +50,9 @@ async def handle_unsellable_remainder(
 
     closed_at = resolve_partial_sell_closed_at(order_status)
 
-    open_trade_rows = await dependencies.trades.get_open_trades_by_symbol(
+    # Strict read: the lenient accessor swallows ORM errors as [], which
+    # would build a zero-cost archive payload. Fail closed instead.
+    open_trade_rows = await dependencies.trades.get_open_trades_by_symbol_strict(
         snapshot.symbol
     )
     open_trade = open_trade_rows[0] if open_trade_rows else None
@@ -57,6 +60,7 @@ async def handle_unsellable_remainder(
     open_timestamp = (
         await dependencies.resolve_open_timestamp(snapshot.symbol)
         if snapshot.partial_amount > 0
+        or float((open_trade or {}).get("sold_amount") or 0.0) > 0
         else None
     )
     context = build_unsellable_remainder_context(
@@ -77,6 +81,11 @@ async def handle_unsellable_remainder(
         closed_trade_payload=context.closed_trade_payload,
         placement_operation_id=placement_operation_id,
         placement_operation_ids=placement_operation_ids,
+        **(
+            {"audit_only_operation_ids": audit_only_operation_ids}
+            if audit_only_operation_ids
+            else {}
+        ),
         **({"resolution": resolution} if resolution else {}),
     )
     await dependencies.trades.invalidate_trade_caches()

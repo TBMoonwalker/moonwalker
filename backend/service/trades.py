@@ -288,6 +288,12 @@ class Trades:
             [],
         )
 
+    async def get_open_trades_by_symbol_strict(
+        self, symbol: str
+    ) -> list[dict[str, Any]]:
+        """Return open trades, propagating ORM errors instead of returning []."""
+        return await model.OpenTrades.filter(symbol=symbol).values()
+
     async def get_trades_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
         """Return all trades for a symbol."""
         return await self._execute_db(
