@@ -913,6 +913,263 @@ async def test_startup_lookup_miss_rejects_never_acked_manual_limit_rows(
         await Tortoise.close_connections()
 
 
+async def _create_limit_sell_intent(
+    *,
+    operation_id: str,
+    state: str,
+    exchange_order_id: str | None,
+    request: dict[str, Any],
+    config: dict[str, Any],
+    reason_code: str | None = None,
+) -> Any:
+    """Stage one limit-sell intent with the given recorded request."""
+    return await model.PlacementIntent.create(
+        operation_id=operation_id,
+        client_order_id=f"mw-{operation_id}",
+        exchange_order_id=exchange_order_id,
+        exchange_name="binance",
+        symbol="BTC/USDC",
+        action="limit_sell",
+        side="sell",
+        order_type="limit",
+        state=state,
+        deal_id="deal-1",
+        reason_code=reason_code,
+        requested_amount=0.26,
+        request_json=json.dumps(
+            {
+                "symbol": "BTC/USDC",
+                **request,
+                "_execution_scope": exchange_execution_scope(config),
+            }
+        ),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sell_reason", "limit_price"),
+    [
+        ("take_profit_prearm", 95.0),
+        ("take_profit", 95.0),
+        ("trailing_take_profit", None),
+    ],
+)
+async def test_startup_lookup_miss_keeps_acknowledged_tp_limit_sell_quarantined(
+    tmp_path, sell_reason: str, limit_price: float | None
+) -> None:
+    """An acknowledged TP sell may still be live on a lookup miss.
+
+    Proactive pre-arm and engine take-profit limit sells both record TP
+    evidence in the durable request; a typed NOT_FOUND must quarantine
+    the row (keeping its exchange id) instead of retiring it as
+    REJECTED, which would let a fresh arm duplicate the protective sell.
+    """
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        request: dict[str, Any] = {
+            "type_sell": "order_sell",
+            "sell_reason": sell_reason,
+            "total_amount": 0.26,
+        }
+        if limit_price is not None:
+            request["limit_price"] = limit_price
+        await _create_limit_sell_intent(
+            operation_id="tp-limit-startup-miss",
+            state="accepted",
+            exchange_order_id="tp-7788",
+            request=request,
+            config=config,
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(operation_id="tp-limit-startup-miss")
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+        assert intent.reason_code == "tp_limit_sell_unconfirmed"
+        assert intent.exchange_order_id == "tp-7788"
+        assert summary.ready is False
+        assert summary.action_required == ("tp-limit-startup-miss",)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "recorded_request",
+    [
+        {"type_sell": "order_sell", "total_amount": 0.26},
+        {"type_sell": "order_sell", "sell_reason": "take_profit", "total_amount": 0.26},
+        {"type_sell": "order_sell", "sell_reason": "signal_exit", "total_amount": 0.26},
+    ],
+)
+async def test_startup_lookup_miss_keeps_ambiguous_acknowledged_limit_sell_quarantined(
+    tmp_path, recorded_request: dict[str, Any]
+) -> None:
+    """Acknowledged limit sells with unprovable evidence fail closed.
+
+    A missing or unknown sell_reason, or take_profit without a positive
+    limit_price, cannot prove the row is an ordinary sell, so a lookup
+    miss quarantines it rather than guessing.
+    """
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await _create_limit_sell_intent(
+            operation_id="ambiguous-limit-startup-miss",
+            state="accepted",
+            exchange_order_id="ambiguous-7788",
+            request=recorded_request,
+            config=config,
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(
+            operation_id="ambiguous-limit-startup-miss"
+        )
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+        assert intent.reason_code == "tp_limit_sell_unconfirmed"
+        assert summary.ready is False
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sell_reason", ["stop_loss", "manual_sell", "autopilot_timeout"]
+)
+async def test_startup_lookup_miss_still_rejects_ordinary_limit_sells(
+    tmp_path, sell_reason: str
+) -> None:
+    """Proven non-TP limit sells keep the definitive-miss release."""
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await _create_limit_sell_intent(
+            operation_id="ordinary-limit-startup-miss",
+            state="accepted",
+            exchange_order_id="ordinary-7788",
+            request={
+                "type_sell": "order_sell",
+                "sell_reason": sell_reason,
+                "total_amount": 0.26,
+            },
+            config=config,
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(
+            operation_id="ordinary-limit-startup-miss"
+        )
+        assert intent.state == PlacementIntentState.REJECTED.value
+        assert intent.reason_code == "exchange_identity_not_found"
+        assert summary.ready is True
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_rejects_never_acked_tp_limit_sell(tmp_path) -> None:
+    """A never-acknowledged TP submission keeps the definitive-miss release."""
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await _create_limit_sell_intent(
+            operation_id="tp-limit-never-acked",
+            state="submitting",
+            exchange_order_id=None,
+            request={
+                "type_sell": "order_sell",
+                "sell_reason": "take_profit_prearm",
+                "limit_price": 95.0,
+                "total_amount": 0.26,
+            },
+            config=config,
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(operation_id="tp-limit-never-acked")
+        assert intent.state == PlacementIntentState.REJECTED.value
+        assert intent.reason_code == "exchange_identity_not_found"
+        assert summary.ready is True
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_keeps_accepted_no_id_tp_limit_sell_quarantined(
+    tmp_path,
+) -> None:
+    """An ACCEPTED row recorded without an id is still acknowledgment evidence.
+
+    PlacementWorkflow records an exchange-accepted submission that returned
+    no order id as ACCEPTED with reason local_finalization_pending (and
+    keeps the client order id). A client-ID NOT_FOUND on restart must not
+    release such a TP sell as never-acknowledged; only a genuinely
+    unacknowledged (e.g. SUBMITTING) submission keeps the miss release.
+    """
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await _create_limit_sell_intent(
+            operation_id="tp-limit-accepted-no-id",
+            state="accepted",
+            exchange_order_id=None,
+            reason_code="local_finalization_pending",
+            request={
+                "type_sell": "order_sell",
+                "sell_reason": "take_profit_prearm",
+                "limit_price": 95.0,
+                "total_amount": 0.26,
+            },
+            config=config,
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(operation_id="tp-limit-accepted-no-id")
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+        assert intent.reason_code == "tp_limit_sell_unconfirmed"
+        assert intent.exchange_order_id is None
+        assert summary.ready is False
+    finally:
+        await Tortoise.close_connections()
+
+
 class _NotFoundCcxtStub:
     """CCXT boundary stub reporting every order as absent; never submits."""
 
@@ -993,5 +1250,95 @@ async def test_entry_reconcile_rejects_accepted_intent_when_venue_reports_not_fo
 
         assert stub.fetch_calls == [("missing-1", "BTC/USDC")]
         assert stub.close_calls == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_entry_reconcile_keeps_acknowledged_tp_sell_quarantined_across_restarts(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production wiring: an acknowledged TP sell survives a lookup miss.
+
+    Drives the real PlacementRecoveryEntry.reconcile_placement_intents over
+    fresh DcaOrderLifecycle instances with a CCXT-boundary stub reporting
+    NOT_FOUND. The TP sell must stay durably quarantined with its operation
+    and exchange ids, keep blocking readiness and placement, and a second
+    restart must not look it up or resubmit anything.
+    """
+    await _init_database(tmp_path)
+    try:
+        config: dict[str, Any] = {
+            "exchange": "binance",
+            "market": "spot",
+            "dry_run": False,
+        }
+        service = PlacementIntentService()
+        await _create_limit_sell_intent(
+            operation_id="tp-startup-miss",
+            state="accepted",
+            exchange_order_id="tp-7788",
+            request={
+                "type_sell": "order_sell",
+                "sell_reason": "take_profit_prearm",
+                "limit_price": 95.0,
+                "total_amount": 0.26,
+            },
+            config=config,
+        )
+
+        def _wired_lifecycle(stub: _NotFoundCcxtStub) -> DcaOrderLifecycle:
+            lifecycle = DcaOrderLifecycle()
+            lifecycle.exchange.exchange = stub  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
+            monkeypatch.setattr(lifecycle.exchange, "_ensure_exchange", AsyncMock())
+            monkeypatch.setattr(
+                lifecycle.exchange, "_ensure_markets_loaded", AsyncMock()
+            )
+            return lifecycle
+
+        first_stub = _NotFoundCcxtStub()
+        first = await PlacementRecoveryEntry(
+            lifecycle=_wired_lifecycle(first_stub)
+        ).reconcile_placement_intents(config)
+
+        assert first.ready is False
+        assert first.inspected == 1
+        assert first.rejected == 0
+        assert first.action_required == ("tp-startup-miss",)
+        intent = await service.get("tp-startup-miss")
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+        assert intent.reason_code == "tp_limit_sell_unconfirmed"
+        assert intent.exchange_order_id == "tp-7788"
+        assert intent.client_order_id == "mw-tp-startup-miss"
+        assert first_stub.fetch_calls == [("tp-7788", "BTC/USDC")]
+
+        # The quarantined TP sell blocks a fresh arm for the symbol.
+        fresh_arm = await service.prepare(
+            {
+                "operation_id": "fresh-tp-arm",
+                "symbol": "BTC/USDC",
+                "total_amount": 0.26,
+            },
+            config,
+            action=PlacementAction.LIMIT_SELL,
+            side="sell",
+            order_type="limit",
+            requested_amount=0.26,
+        )
+        assert fresh_arm.blocked_by_conflict is True
+        assert fresh_arm.operation_id == "tp-startup-miss"
+
+        second_stub = _NotFoundCcxtStub()
+        second = await PlacementRecoveryEntry(
+            lifecycle=_wired_lifecycle(second_stub)
+        ).reconcile_placement_intents(config)
+
+        assert second.ready is False
+        assert second.inspected == 0
+        assert second.action_required == ("tp-startup-miss",)
+        assert second_stub.fetch_calls == []
+        intent = await service.get("tp-startup-miss")
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+        assert intent.exchange_order_id == "tp-7788"
     finally:
         await Tortoise.close_connections()

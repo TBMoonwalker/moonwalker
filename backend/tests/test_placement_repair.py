@@ -172,7 +172,16 @@ async def _quarantined_limit_sell(
     exchange_order_id: str | None = "7788",
     client_order_id: str | None = "mw-test-identity",
     exchange_name: str = "binance",
+    sell_reason: str | None = None,
 ) -> Any:
+    request: dict[str, Any] = {
+        "limit_price": 0.2,
+        "total_amount": 0.6,
+        "_execution_scope": REPAIR_SCOPE,
+    }
+    if sell_reason is not None:
+        request["sell_reason"] = sell_reason
+        request["type_sell"] = "order_sell"
     return await model.PlacementIntent.create(
         operation_id=operation_id,
         client_order_id=client_order_id,
@@ -186,13 +195,7 @@ async def _quarantined_limit_sell(
         requested_quote=120.0,
         requested_amount=0.6,
         maximum_price=0.2,
-        request_json=json.dumps(
-            {
-                "limit_price": 0.2,
-                "total_amount": 0.6,
-                "_execution_scope": REPAIR_SCOPE,
-            }
-        ),
+        request_json=json.dumps(request),
         reason_code=reason_code,
         error_message=(
             "Order account/environment does not match verified server configuration."
@@ -1561,7 +1564,8 @@ async def test_repair_identity_not_found_is_rejected_and_clears_gate(
                 error_message="order does not exist",
             )
         )
-        await _quarantined_limit_sell()
+        # Proven ordinary (stop_loss) evidence keeps the pinned release.
+        await _quarantined_limit_sell(sell_reason="stop_loss")
 
         result = await _service(exchange).repair("limit_sell-test", REPAIR_CONFIG)
 
@@ -1616,6 +1620,133 @@ async def test_repair_not_found_keeps_an_acknowledged_manual_limit_quarantined(
         assert [str(row.operation_id) for row in action_required] == [
             "manual_limit_buy-test"
         ], "the guard stays action-required until evidence or dismissal"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sell_reason", ["take_profit_prearm", "take_profit"])
+async def test_repair_not_found_keeps_acknowledged_tp_limit_sell_quarantined(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, sell_reason: str
+) -> None:
+    """A repeat miss must not release a startup-quarantined TP sell.
+
+    The startup guard quarantined this acknowledged TP limit sell under
+    tp_limit_sell_unconfirmed; a second NOT_FOUND repair lookup keeps the
+    quarantine (and its durable reason) instead of releasing it as
+    operator_repair_identity_not_found, because the order may still be live.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+        await _quarantined_limit_sell(
+            sell_reason=sell_reason,
+            reason_code="tp_limit_sell_unconfirmed",
+            exchange_order_id="tp-7788",
+        )
+
+        result = await _service(exchange).repair("limit_sell-test", REPAIR_CONFIG)
+
+        assert result["status"] == "unchanged"
+        intent = await model.PlacementIntent.get(operation_id="limit_sell-test")
+        assert intent.state == "quarantined"
+        assert intent.reason_code == "tp_limit_sell_unconfirmed", (
+            "a lookup miss must not overwrite the durable quarantine reason"
+        )
+        assert [
+            str(row.operation_id)
+            for row in await PlacementIntentService.list_action_required()
+        ] == ["limit_sell-test"]
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_repair_not_found_keeps_ambiguous_limit_sell_quarantined(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ambiguous evidence fails closed in repair too.
+
+    Without a sell_reason the row cannot be proven ordinary, so a lookup
+    miss keeps the quarantine rather than releasing it.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+        await _quarantined_limit_sell(reason_code="tp_limit_sell_unconfirmed")
+
+        result = await _service(exchange).repair("limit_sell-test", REPAIR_CONFIG)
+
+        assert result["status"] == "unchanged"
+        intent = await model.PlacementIntent.get(operation_id="limit_sell-test")
+        assert intent.state == "quarantined"
+        assert await PlacementIntentService.list_action_required()
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_repair_tp_limit_sell_miss_then_verified_resolution_clears_gate_once(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate clears only on verified evidence, and only once.
+
+    A first repair miss keeps the TP quarantine; a second lookup finding
+    the still-open order re-attaches it and completes the intent. A
+    further repair retry is a conflict and cannot resume (book) again.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _quarantined_limit_sell(
+            sell_reason="take_profit_prearm",
+            reason_code="tp_limit_sell_unconfirmed",
+            exchange_order_id="tp-7788",
+        )
+        resume = _FakeResume(True)
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+        service = _service(exchange, resume=resume)
+
+        missed = await service.repair("limit_sell-test", REPAIR_CONFIG)
+        assert missed["status"] == "unchanged"
+        assert resume.calls == []
+        assert await PlacementIntentService.list_action_required()
+
+        exchange.lookup = ExchangeOrderLookupResult(
+            status=ExchangeOrderLookupStatus.FOUND,
+            order={
+                "id": "tp-7788",
+                "status": "open",
+                "filled": 0.0,
+                "amount": 0.6,
+                "price": 0.2,
+            },
+        )
+        resolved = await service.repair("limit_sell-test", REPAIR_CONFIG)
+        assert resolved["status"] == "completed"
+        assert len(resume.calls) == 1
+        assert await PlacementIntentService.list_action_required() == []
+
+        with pytest.raises(PlacementRepairConflict):
+            await service.repair("limit_sell-test", REPAIR_CONFIG)
+        assert len(resume.calls) == 1, "a retry must not book the fill twice"
     finally:
         await Tortoise.close_connections()
 
@@ -3715,6 +3846,86 @@ def test_acknowledged_order_guard_predicate_encodes_marking_and_acknowledgment()
     assert manual_limit_guard_evidence(row(order_type="market")).marked is False
 
 
+def test_tp_limit_sell_guard_predicate_encodes_tp_ordinary_and_ambiguous() -> None:
+    """Predicate unit: TP evidence, acknowledgment, and ambiguity.
+
+    Proactive pre-arm and engine take-profit limit sells prove TP;
+    proven non-TP reasons prove ordinary; anything else in the
+    limit-sell shape is ambiguous and fails closed when acknowledged.
+    """
+    from service.orders.placement.intents import tp_limit_sell_guard_evidence
+
+    def row(**overrides: Any) -> Any:
+        base: dict[str, Any] = {
+            "action": "limit_sell",
+            "side": "sell",
+            "order_type": "limit",
+            "exchange_order_id": "tp-7788",
+            "request_json": json.dumps(
+                {
+                    "sell_reason": "take_profit_prearm",
+                    "type_sell": "order_sell",
+                    "limit_price": 95.0,
+                }
+            ),
+        }
+        base.update(overrides)
+        return SimpleNamespace(**base)
+
+    prearm = tp_limit_sell_guard_evidence(row())
+    assert (prearm.is_tp, prearm.acknowledged, prearm.ambiguous) == (True, True, False)
+
+    never_acked = tp_limit_sell_guard_evidence(row(exchange_order_id=None))
+    assert (never_acked.is_tp, never_acked.acknowledged) == (True, False)
+
+    # ACCEPTED + local_finalization_pending is acknowledgment evidence
+    # even without an exchange order id (exchange accepted, no id back).
+    accepted_no_id = tp_limit_sell_guard_evidence(
+        row(
+            exchange_order_id=None,
+            state="accepted",
+            reason_code="local_finalization_pending",
+        )
+    )
+    assert (accepted_no_id.is_tp, accepted_no_id.acknowledged) == (True, True)
+
+    # A plain SUBMITTING row without an id is genuinely unacknowledged.
+    submitting_no_id = tp_limit_sell_guard_evidence(
+        row(exchange_order_id=None, state="submitting", reason_code=None)
+    )
+    assert (submitting_no_id.is_tp, submitting_no_id.acknowledged) == (True, False)
+
+    ordinary = tp_limit_sell_guard_evidence(
+        row(
+            request_json=json.dumps(
+                {"sell_reason": "stop_loss", "type_sell": "order_sell"}
+            )
+        )
+    )
+    assert (ordinary.is_tp, ordinary.ambiguous) == (False, False)
+
+    priceless_tp = tp_limit_sell_guard_evidence(
+        row(
+            request_json=json.dumps(
+                {"sell_reason": "take_profit", "type_sell": "order_sell"}
+            )
+        )
+    )
+    assert (priceless_tp.is_tp, priceless_tp.ambiguous) == (False, True)
+
+    missing_reason = tp_limit_sell_guard_evidence(
+        row(request_json=json.dumps({"type_sell": "order_sell"}))
+    )
+    assert (missing_reason.is_tp, missing_reason.ambiguous) == (False, True)
+
+    # Non limit-sell shapes are neither TP nor ambiguous.
+    assert (
+        tp_limit_sell_guard_evidence(row(action="sell", order_type="market")).ambiguous
+        is False
+    )
+    assert tp_limit_sell_guard_evidence(row(side="buy")).is_tp is False
+
+
 def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     """Completeness: the enumerated consumer set equals the predicate's
     importer set; the guard marking reads exist only in their documented
@@ -3892,6 +4103,7 @@ async def test_compensation_cancel_replays_once_through_repair(
         "verified_compensated_reason",
         "verified_metadata_compensated_reason",
         "verified_sell_fill_unconfirmed_reason",
+        "verified_tp_limit_sell_unconfirmed_reason",
         "verified_rejected_exchange_order_reason",
         "verified_cancel_uncertain_reason",
         "verified_cancel_pending_reason",
@@ -3991,6 +4203,8 @@ async def test_verified_compensation_cancel_requires_child_parent_and_deal_agree
             )
         elif case == "verified_sell_fill_unconfirmed_reason":
             parent_kwargs["reason_code"] = "sell_fill_unconfirmed"
+        elif case == "verified_tp_limit_sell_unconfirmed_reason":
+            parent_kwargs["reason_code"] = "tp_limit_sell_unconfirmed"
         elif case == "verified_rejected_exchange_order_reason":
             parent_kwargs["state"] = "rejected"
             parent_kwargs["reason_code"] = "exchange_order_canceled"
