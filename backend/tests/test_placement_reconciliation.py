@@ -1170,6 +1170,108 @@ async def test_startup_lookup_miss_keeps_accepted_no_id_tp_limit_sell_quarantine
         await Tortoise.close_connections()
 
 
+# Value: protects=the pre-mapped 'tp' alias proves TP without a price and
+#     the 'sl' alias proves an ordinary sell, on the startup miss path;
+#     fails_when=alias reasons are dropped from the TP/non-TP sets, making
+#     'tp' ambiguous-rejectable or 'sl' quarantined;
+# why_new=existing startup tests use only long-form reason strings;
+#     seam=none; no_claim=fake exchange lookup only; no real venue is hit.
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_tp_alias_quarantines_and_sl_alias_rejects(
+    tmp_path,
+) -> None:
+    """P2: 'tp' without a price stays quarantined; 'sl' keeps the release."""
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await _create_limit_sell_intent(
+            operation_id="tp-alias-startup-miss",
+            state="accepted",
+            exchange_order_id="tp-alias-7788",
+            request={
+                "type_sell": "order_sell",
+                "sell_reason": "tp",
+                "total_amount": 0.26,
+            },
+            config=config,
+        )
+        await _create_limit_sell_intent(
+            operation_id="sl-alias-startup-miss",
+            state="accepted",
+            exchange_order_id="sl-alias-7788",
+            request={
+                "type_sell": "order_sell",
+                "sell_reason": "sl",
+                "total_amount": 0.26,
+            },
+            config=config,
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        tp_intent = await model.PlacementIntent.get(
+            operation_id="tp-alias-startup-miss"
+        )
+        assert tp_intent.state == PlacementIntentState.QUARANTINED.value
+        assert tp_intent.reason_code == "tp_limit_sell_unconfirmed"
+        sl_intent = await model.PlacementIntent.get(
+            operation_id="sl-alias-startup-miss"
+        )
+        assert sl_intent.state == PlacementIntentState.REJECTED.value
+        assert sl_intent.reason_code == "exchange_identity_not_found"
+        assert summary.ready is False
+        assert summary.rejected == 1
+        assert summary.quarantined == 1
+        assert set(summary.action_required) == {"tp-alias-startup-miss"}
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=a never-acknowledged ambiguous limit sell (SUBMITTING, no
+#     exchange id, no sell_reason) still releases on a definitive miss;
+#     fails_when=unacknowledged rows are quarantined as if acknowledged,
+#     blocking startup for an order the exchange never received;
+# why_new=existing never-acked tests use TP evidence; ambiguous ones are
+#     acknowledged; seam=none; no_claim=fake exchange lookup only.
+@pytest.mark.asyncio
+async def test_startup_lookup_miss_rejects_never_acked_ambiguous_limit_sell(
+    tmp_path,
+) -> None:
+    """P5: unacknowledged ambiguity keeps the exchange_identity_not_found release."""
+    await _init_database(tmp_path)
+    try:
+        config = {"exchange": "binance", "market": "spot", "dry_run": False}
+        await _create_limit_sell_intent(
+            operation_id="ambiguous-never-acked",
+            state="submitting",
+            exchange_order_id=None,
+            request={"type_sell": "order_sell", "total_amount": 0.26},
+            config=config,
+        )
+        exchange = _FakeExchange(
+            ExchangeOrderLookupResult(
+                status=ExchangeOrderLookupStatus.NOT_FOUND,
+                error_message="order does not exist",
+            )
+        )
+
+        summary = await PlacementReconciler(exchange, _reject_resume).reconcile(config)
+
+        intent = await model.PlacementIntent.get(operation_id="ambiguous-never-acked")
+        assert intent.state == PlacementIntentState.REJECTED.value
+        assert intent.reason_code == "exchange_identity_not_found"
+        assert summary.ready is True
+        assert summary.rejected == 1
+    finally:
+        await Tortoise.close_connections()
+
+
 class _NotFoundCcxtStub:
     """CCXT boundary stub reporting every order as absent; never submits."""
 

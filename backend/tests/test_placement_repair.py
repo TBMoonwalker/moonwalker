@@ -3926,6 +3926,109 @@ def test_tp_limit_sell_guard_predicate_encodes_tp_ordinary_and_ambiguous() -> No
     assert tp_limit_sell_guard_evidence(row(side="buy")).is_tp is False
 
 
+# Value: protects=take_profit is TP only for a positive finite limit_price;
+#     fails_when=_positive_finite_number accepts bool, zero/negative,
+#     inf/nan, overflow, or non-numeric text as a usable price;
+# why_new=existing predicate tests use only 95.0 or a missing price;
+#     seam=none; no_claim=unit only; no exchange lookup is exercised.
+def test_tp_guard_take_profit_requires_positive_finite_limit_price() -> None:
+    """P1: int and numeric-string prices prove TP; other values are ambiguous."""
+    from service.orders.placement.intents import tp_limit_sell_guard_evidence
+
+    def row(limit_price: Any) -> Any:
+        return SimpleNamespace(
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            exchange_order_id="tp-price-7788",
+            request_json=json.dumps(
+                {"sell_reason": "take_profit", "limit_price": limit_price}
+            ),
+        )
+
+    for valid_price in (95, "95.0", 95.0):
+        evidence = tp_limit_sell_guard_evidence(row(valid_price))
+        assert (evidence.is_tp, evidence.ambiguous) == (True, False), valid_price
+
+    for invalid_price in (
+        True,
+        None,
+        "abc",
+        "",
+        0,
+        -1,
+        float("inf"),
+        float("nan"),
+        1e999,
+    ):
+        evidence = tp_limit_sell_guard_evidence(row(invalid_price))
+        assert (evidence.is_tp, evidence.ambiguous) == (False, True), repr(
+            invalid_price
+        )
+
+
+# Value: protects=empty, whitespace, or non-string sell_reason is ambiguous,
+#     and reason matching ignores surrounding whitespace and case;
+#     fails_when=the predicate treats blank/non-string reasons as ordinary
+#     or fails to normalize case/whitespace on recognized reasons;
+# why_new=existing tests cover only a missing reason and exact-case values;
+#     seam=none; no_claim=unit only; no exchange lookup is exercised.
+def test_tp_guard_reason_hygiene_and_normalization() -> None:
+    """P3: unusable reasons fail closed; padded/mixed-case reasons still match."""
+    from service.orders.placement.intents import tp_limit_sell_guard_evidence
+
+    def row(sell_reason: Any, **extra: Any) -> Any:
+        payload: dict[str, Any] = {"sell_reason": sell_reason, **extra}
+        return SimpleNamespace(
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            exchange_order_id="tp-reason-7788",
+            request_json=json.dumps(payload),
+        )
+
+    for unusable in ("", "   ", None, 123, ["take_profit"]):
+        evidence = tp_limit_sell_guard_evidence(row(unusable))
+        assert (evidence.is_tp, evidence.ambiguous) == (False, True), repr(unusable)
+
+    prearm = tp_limit_sell_guard_evidence(row(" TAKE_PROFIT_PREARM "))
+    assert (prearm.is_tp, prearm.ambiguous) == (True, False)
+
+    priced = tp_limit_sell_guard_evidence(row(" Take_Profit ", limit_price=95.0))
+    assert (priced.is_tp, priced.ambiguous) == (True, False)
+
+    ordinary = tp_limit_sell_guard_evidence(row(" STOP_LOSS "))
+    assert (ordinary.is_tp, ordinary.ambiguous) == (False, False)
+
+
+# Value: protects=a limit-sell row whose recorded request is malformed or
+#     not a JSON object has no provable reason, so it stays ambiguous;
+#     fails_when=deserialize failure or a non-dict payload is treated as
+#     ordinary (or as TP) instead of failing closed;
+# why_new=existing tests always pass well-formed JSON request objects;
+#     seam=none; no_claim=unit only; no exchange lookup is exercised.
+def test_tp_guard_malformed_request_json_is_ambiguous() -> None:
+    """P4: malformed, blank, non-string, and non-object payloads are ambiguous."""
+    from service.orders.placement.intents import tp_limit_sell_guard_evidence
+
+    def row(request_json: Any) -> Any:
+        return SimpleNamespace(
+            action="limit_sell",
+            side="sell",
+            order_type="limit",
+            exchange_order_id="tp-malformed-7788",
+            request_json=request_json,
+        )
+
+    for malformed in ("not-json{", "", None, '"take_profit"', "[1, 2]", "123"):
+        evidence = tp_limit_sell_guard_evidence(row(malformed))
+        assert (evidence.is_tp, evidence.acknowledged, evidence.ambiguous) == (
+            False,
+            True,
+            True,
+        ), repr(malformed)
+
+
 def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     """Completeness: the enumerated consumer set equals the predicate's
     importer set; the guard marking reads exist only in their documented
