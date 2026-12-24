@@ -446,3 +446,101 @@ async def test_finalize_buy_order_records_recovery_evidence_in_persisted_metadat
     assert [event for event, _payload, _config in recorder.notifications] == [
         "trade.buy"
     ]
+
+
+# Value: protects=handle_partial_sell_status forwards tp_order_id_to_clear to
+#     the atomic partial booking only for a positive, sellable partial;
+# fails_when=the forwarding is dropped (booking clears TP in a second
+#     transaction) or leaks into the zero/unsellable branches;
+# why_new=lifecycle tests only assert the kwarg reaches handle_partial_sell_status,
+#     never that finalization forwards it to persist_partial_sell_execution;
+# seam=none (recorder boundary; durable clearing is covered by
+#     test_order_persistence); no_claim=database atomicity.
+@pytest.mark.asyncio
+async def test_handle_partial_sell_status_forwards_tp_clear_only_for_positive_sellable_partial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    persisted: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    unsellable: list[dict[str, Any]] = []
+    invalidations = 0
+
+    class _Trades:
+        async def invalidate_trade_caches(self) -> None:
+            nonlocal invalidations
+            invalidations += 1
+
+    async def record_persist(*args: Any, **kwargs: Any) -> None:
+        persisted.append((args, kwargs))
+
+    async def record_unsellable(
+        order_status: Any, _config: Any, **_kwargs: Any
+    ) -> None:
+        unsellable.append(order_status)
+
+    monkeypatch.setattr(finalization, "persist_partial_sell_execution", record_persist)
+    monkeypatch.setattr(finalization, "handle_unsellable_remainder", record_unsellable)
+    dependencies = _dependencies(trades=_Trades())
+
+    await finalization.handle_partial_sell_status(
+        {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.4,
+            "partial_proceeds": 4.4,
+            "remaining_amount": 1.6,
+            "executions": [],
+        },
+        {},
+        dependencies=dependencies,
+        tp_order_id_to_clear="tp-1",
+    )
+    assert len(persisted) == 1
+    assert persisted[0][1]["tp_order_id_to_clear"] == "tp-1"
+    assert invalidations == 1
+
+    # A zero partial books nothing, so the clear must not leak through.
+    await finalization.handle_partial_sell_status(
+        {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.0,
+            "partial_proceeds": 0.0,
+            "remaining_amount": 2.0,
+            "executions": [],
+        },
+        {},
+        dependencies=dependencies,
+        tp_order_id_to_clear="tp-1",
+    )
+    assert len(persisted) == 1
+    assert invalidations == 1
+
+    # The unsellable branch archives the trade instead of booking a partial.
+    await finalization.handle_partial_sell_status(
+        {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.4,
+            "partial_proceeds": 4.4,
+            "remaining_amount": 1.6,
+            "unsellable": True,
+            "executions": [],
+        },
+        {},
+        dependencies=dependencies,
+        tp_order_id_to_clear="tp-1",
+    )
+    assert len(unsellable) == 1
+    assert len(persisted) == 1
+
+    # Without a TP clear requested, the booking carries no such option.
+    await finalization.handle_partial_sell_status(
+        {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.4,
+            "partial_proceeds": 4.4,
+            "remaining_amount": 1.6,
+            "executions": [],
+        },
+        {},
+        dependencies=dependencies,
+    )
+    assert len(persisted) == 2
+    assert "tp_order_id_to_clear" not in persisted[1][1]

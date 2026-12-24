@@ -789,16 +789,31 @@ def has_confirmed_sell_proceeds(order: dict[str, Any]) -> bool:
 
 
 def has_reliable_cancel_evidence(intent: Any, order: dict[str, Any]) -> bool:
-    """Require consistent cancellation quantities and real partial proceeds."""
+    """Require consistent cancellation quantities and real partial proceeds.
+
+    The exchange may round or cap the submitted quantity slightly below
+    the requested amount (precision / available balance), so the exchange
+    ``amount`` may trail ``requested_amount`` by at most a rounding
+    tolerance (1% or 0.01, whichever is larger). An amount above the
+    request, a fill above the request or above the submitted amount, or
+    a grossly smaller amount is still rejected.
+    """
     filled = validated_buy_filled_amount(order)
     requested = validated_buy_filled_amount({"filled": intent.requested_amount})
     amount = validated_buy_filled_amount({"filled": order.get("amount")})
+    amount_ok = order.get("amount") is None or (
+        filled is not None
+        and amount is not None
+        and requested is not None
+        and filled <= amount <= requested
+        and requested - amount <= max(0.01, 0.01 * requested)
+    )
     return bool(
         filled is not None
         and requested is not None
         and requested > 0
         and filled <= requested
-        and (order.get("amount") is None or amount == requested)
+        and amount_ok
         and (filled == 0 or has_confirmed_sell_proceeds(order))
     )
 

@@ -36,6 +36,7 @@ from service.orders.contracts.persistence_records import (
 from service.orders.placement.intents import (
     QuarantineResolution,
     RecoveryTarget,
+    is_verified_compensation_cancel,
     mark_placement_persisted_in_transaction,
     mark_placements_persisted_in_transaction,
     validate_repair_target_in_transaction,
@@ -833,8 +834,17 @@ async def persist_partial_sell_execution(
     resolution: QuarantineResolution | None = None,
     recovery_deal_id: str | None = None,
     recovery_tp_order_id: str | None = None,
+    tp_order_id_to_clear: str | None = None,
 ) -> None:
-    """Accumulate partial sell totals and append execution rows."""
+    """Accumulate partial sell totals and append execution rows.
+
+    When ``tp_order_id_to_clear`` names the armed TP order this fill
+    consumes, the TP metadata clears in the same transaction as the
+    booking, so a crash or failed write between the two steps cannot
+    re-book the same exchange fill. The named order must be the one
+    currently armed; clearing a different or already-cleared order raises
+    ``ValueError`` and rolls the booking back.
+    """
     execution_rows = [
         execution
         for execution in (sell_executions or [])
@@ -848,11 +858,23 @@ async def persist_partial_sell_execution(
                 await model.OpenTrades.filter(symbol=symbol).using_db(conn).first()
             )
             if open_trade is None:
-                if resolution is not None or recovery_deal_id is not None:
+                if (
+                    resolution is not None
+                    or recovery_deal_id is not None
+                    or tp_order_id_to_clear
+                ):
                     raise ValueError(
-                        "Cannot repair a partial sell without an open trade."
+                        "Cannot record a partial sell without an open trade."
                     )
                 return
+            if tp_order_id_to_clear:
+                if not str(tp_order_id_to_clear).strip():
+                    raise ValueError("Partial sell TP clearing requires an order id.")
+                if open_trade.tp_limit_order_id != tp_order_id_to_clear:
+                    raise ValueError(
+                        "Partial sell cannot clear a different or already-cleared "
+                        "TP order."
+                    )
 
             if recovery_deal_id is not None or recovery_tp_order_id is not None:
                 if not recovery_deal_id or open_trade.deal_id != recovery_deal_id:
@@ -897,8 +919,14 @@ async def persist_partial_sell_execution(
                             "tp_limit_order_amount": None,
                             "tp_limit_order_armed_at": None,
                         }
-                        if recovery_tp_order_id
-                        and open_trade.tp_limit_order_id == recovery_tp_order_id
+                        if (
+                            recovery_tp_order_id
+                            and open_trade.tp_limit_order_id == recovery_tp_order_id
+                        )
+                        or (
+                            tp_order_id_to_clear
+                            and open_trade.tp_limit_order_id == tp_order_id_to_clear
+                        )
                         else {}
                     ),
                 )
@@ -1021,6 +1049,99 @@ async def persist_tp_limit_arming(
     return True
 
 
+def _parse_tp_cancellation_evidence(
+    exchange_status: dict[str, Any] | None,
+) -> tuple[float, float, float]:
+    """Validate cancel evidence before any TP accounting is written.
+
+    Returns ``(filled_amount, average_price, proceeds)``. A ``None`` status
+    is a zero-fill clear. Present evidence must carry a finite, non-negative
+    ``filled`` amount; a positive fill must carry usable proceeds (a
+    positive ``cost`` or a positive ``average``). Missing,
+    negative, or otherwise unusable evidence raises ``ValueError`` so the
+    caller can keep the intent recoverable instead of clearing TP metadata
+    without recording a sale or booking a fill at zero proceeds.
+    """
+    if exchange_status is None:
+        return 0.0, 0.0, 0.0
+    if not isinstance(exchange_status, Mapping):
+        raise ValueError("TP cancellation evidence must be an order status mapping.")
+    if (
+        "filled" not in exchange_status
+        or exchange_status.get("filled") is None
+        or isinstance(exchange_status.get("filled"), bool)
+    ):
+        raise ValueError("TP cancellation evidence is missing a fill amount.")
+    try:
+        filled_amount = float(exchange_status["filled"])
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(
+            "TP cancellation evidence has an invalid fill amount."
+        ) from exc
+    if not math.isfinite(filled_amount) or filled_amount < 0:
+        raise ValueError("TP cancellation evidence has an invalid fill amount.")
+    if filled_amount == 0.0:
+        # A zero fill with a positive (or non-numeric) cost is contradictory
+        # evidence; reject it instead of clearing TP metadata on a fill
+        # claim the exchange did not make.
+        raw_zero_cost = exchange_status.get("cost")
+        if raw_zero_cost is not None:
+            if isinstance(raw_zero_cost, bool):
+                raise ValueError("TP cancellation evidence has an invalid cost.")
+            try:
+                zero_cost = float(raw_zero_cost)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(
+                    "TP cancellation evidence has an invalid cost."
+                ) from exc
+            if not math.isfinite(zero_cost) or zero_cost < 0:
+                raise ValueError("TP cancellation evidence has an invalid cost.")
+            if zero_cost > 0:
+                raise ValueError(
+                    "TP cancellation evidence reports a zero fill with positive cost."
+                )
+        return 0.0, 0.0, 0.0
+    raw_cost = exchange_status.get("cost")
+    if raw_cost is not None:
+        if isinstance(raw_cost, bool):
+            raise ValueError("TP cancellation evidence has an invalid cost.")
+        try:
+            cost = float(raw_cost)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("TP cancellation evidence has an invalid cost.") from exc
+        if not math.isfinite(cost) or cost < 0:
+            raise ValueError("TP cancellation evidence has an invalid cost.")
+        if cost > 0:
+            average_price = cost / filled_amount
+            if not math.isfinite(average_price) or average_price <= 0:
+                raise ValueError("TP cancellation evidence has unusable proceeds.")
+            return filled_amount, average_price, cost
+    # Recovery (has_reliable_cancel_evidence) requires confirmed
+    # proceeds from cost or average; the live path must agree, so the
+    # limit ``price`` alone is never used as execution evidence.
+    for key in ("average",):
+        raw_price = exchange_status.get(key)
+        if raw_price is None:
+            continue
+        if isinstance(raw_price, bool):
+            raise ValueError("TP cancellation evidence has an invalid execution price.")
+        try:
+            average_price = float(raw_price)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(
+                "TP cancellation evidence has an invalid execution price."
+            ) from exc
+        if not math.isfinite(average_price) or average_price <= 0:
+            raise ValueError("TP cancellation evidence has an invalid execution price.")
+        proceeds = filled_amount * average_price
+        if not math.isfinite(proceeds) or proceeds <= 0:
+            raise ValueError("TP cancellation evidence has unusable proceeds.")
+        return filled_amount, average_price, proceeds
+    raise ValueError(
+        "TP cancellation evidence reports a positive fill without usable proceeds."
+    )
+
+
 async def persist_tp_limit_cancellation(
     symbol: str,
     exchange_status: dict[str, Any] | None,
@@ -1036,17 +1157,16 @@ async def persist_tp_limit_cancellation(
 
     The orders-side twin of :func:`persist_tp_limit_arming` (design doc
     violation #7): cancellation accounting applies exactly once inside the
-    placement-intent state machine. ``ValueError`` from invalid recovery
-    totals propagates; database failures return ``False`` after one incident
-    log. ``trades`` is the optional ledger collaborator whose cached trade
-    reads are invalidated after a committed write.
+    placement-intent state machine. ``ValueError`` from invalid evidence or
+    invalid recovery totals propagates before any write; database failures
+    return ``False`` after one incident log. ``trades`` is the optional
+    ledger collaborator whose cached trade reads are invalidated after a
+    committed write.
     """
     status = exchange_status or {}
-    filled_amount = max(0.0, float(status.get("filled") or 0.0))
-    average_price = float(status.get("average") or status.get("price") or 0.0)
-    if filled_amount > 0 and float(status.get("cost") or 0.0) > 0:
-        average_price = float(status["cost"]) / filled_amount
-    proceeds = float(status.get("cost") or filled_amount * average_price)
+    filled_amount, average_price, proceeds = _parse_tp_cancellation_evidence(
+        exchange_status
+    )
 
     async def _persist_tp_limit_cancellation() -> bool:
         async with in_transaction() as conn:
@@ -1054,10 +1174,96 @@ async def persist_tp_limit_cancellation(
             open_trade = (
                 await model.OpenTrades.filter(symbol=symbol).using_db(conn).first()
             )
+            # Amount consistency, matching recovery's
+            # has_reliable_cancel_evidence: a fill cannot exceed the
+            # governing request (the owning intent, else the armed TP
+            # amount on the open trade), whether or not the evidence
+            # carries a submitted amount.
+            requested: float | None = None
+            intent: Any = None
+            if placement_operation_id:
+                intent = (
+                    await model.PlacementIntent.filter(
+                        operation_id=placement_operation_id
+                    )
+                    .using_db(conn)
+                    .first()
+                )
+                if intent is not None and intent.requested_amount:
+                    requested = float(intent.requested_amount)
+            if requested is None and open_trade is not None:
+                armed_amount = getattr(open_trade, "tp_limit_order_amount", None)
+                if armed_amount:
+                    requested = float(armed_amount)
+            if requested is not None and filled_amount > requested:
+                raise ValueError(
+                    "TP cancellation evidence fill exceeds the requested amount."
+                )
+            raw_amount = status.get("amount")
+            if raw_amount is not None:
+                if isinstance(raw_amount, bool):
+                    raise ValueError("TP cancellation evidence has an invalid amount.")
+                try:
+                    submitted_amount = float(raw_amount)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(
+                        "TP cancellation evidence has an invalid amount."
+                    ) from exc
+                if (
+                    not math.isfinite(submitted_amount)
+                    or submitted_amount <= 0
+                    or filled_amount > submitted_amount
+                ):
+                    raise ValueError(
+                        "TP cancellation evidence fill exceeds the submitted amount."
+                    )
+                if requested is not None and (
+                    submitted_amount > requested
+                    or requested - submitted_amount > max(0.01, 0.01 * requested)
+                ):
+                    raise ValueError(
+                        "TP cancellation evidence amount conflicts with "
+                        "the requested amount."
+                    )
+            # Identity: evidence for a different order must never book
+            # against or clear the armed TP order on this trade. The
+            # owning intent's exchange_order_id is the governing identity
+            # even when arming never persisted TP metadata (compensation),
+            # where tp_limit_order_id is None by definition.
+            governing_order_id = (
+                open_trade.tp_limit_order_id
+                if open_trade is not None and open_trade.tp_limit_order_id
+                else (intent.exchange_order_id if intent is not None else None)
+            )
+            evidence_symbol = str(status.get("symbol") or "").strip()
+            if evidence_symbol and evidence_symbol != symbol:
+                raise ValueError("TP cancellation evidence is for a different symbol.")
+            evidence_side = str(status.get("side") or "").strip().lower()
+            if evidence_side and evidence_side != "sell":
+                raise ValueError("TP cancellation evidence is not a sell order.")
+            if governing_order_id:
+                evidence_id = str(status.get("id") or "").strip()
+                if evidence_id and evidence_id != governing_order_id:
+                    raise ValueError(
+                        "TP cancellation evidence is for a different order."
+                    )
+                if (
+                    intent is not None
+                    and intent.exchange_order_id
+                    and intent.exchange_order_id != governing_order_id
+                ):
+                    raise ValueError("TP cancellation intent is for a different order.")
             if open_trade is None:
                 if resolution is not None or recovery:
                     raise ValueError(
                         "Cannot recover a cancellation without an open trade."
+                    )
+                if filled_amount > 0:
+                    # A confirmed partial fill with no owning trade cannot be
+                    # booked or cleared; keep the intent recoverable instead
+                    # of completing a cancellation that records no sale.
+                    raise ValueError(
+                        "Cannot record a TP cancellation fill without an open trade."
                     )
                 await mark_placement_persisted_in_transaction(
                     placement_operation_id,
@@ -1070,7 +1276,19 @@ async def persist_tp_limit_cancellation(
                     not recovery_deal_id
                     or open_trade.deal_id != recovery_deal_id
                     or not recovery_tp_order_id
-                    or open_trade.tp_limit_order_id != recovery_tp_order_id
+                    or open_trade.tp_limit_order_id not in (None, recovery_tp_order_id)
+                ):
+                    raise ValueError(
+                        "Cancellation recovery cannot verify its deal and TP order."
+                    )
+                if open_trade.tp_limit_order_id is None and not (
+                    await is_verified_compensation_cancel(
+                        conn,
+                        operation_id=str(placement_operation_id or ""),
+                        symbol=symbol,
+                        exchange_order_id=recovery_tp_order_id,
+                        deal_id=recovery_deal_id,
+                    )
                 ):
                     raise ValueError(
                         "Cancellation recovery cannot verify its deal and TP order."

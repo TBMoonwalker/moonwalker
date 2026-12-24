@@ -577,6 +577,638 @@ async def test_tp_cancel_partial_fill_and_intent_persist_atomically(tmp_path) ->
 
 
 @pytest.mark.asyncio
+# Value (extended): protects=bool / non-finite / unconvertible cost and
+#     price evidence is rejected before writing, as is a non-mapping
+#     status; fails_when=a bool or infinite cost/price slips through
+#     float() coercion and books proceeds from a flag value.
+@pytest.mark.parametrize(
+    "exchange_status",
+    [
+        {},
+        {"filled": None},
+        {"filled": True},
+        {"filled": -0.1},
+        {"filled": "bad"},
+        {"filled": float("inf")},
+        {"filled": 0.4},
+        {"filled": 0.4, "cost": 0.0},
+        {"filled": 0.4, "cost": -1.0},
+        {"filled": 0.4, "cost": True},
+        {"filled": 0.4, "cost": "bad"},
+        {"filled": 0.4, "cost": float("inf")},
+        {"filled": 0.4, "average": 0.0},
+        {"filled": 0.4, "average": True},
+        {"filled": 0.4, "average": float("inf")},
+        {"filled": 0.4, "average": "bad", "cost": 0.0},
+        {"filled": 0.4, "average": None, "price": "bad"},
+        {"filled": 0.4, "price": -11.0},
+        {"filled": 0.4, "price": True},
+        {"filled": 0.4, "price": 11.0},
+        {"filled": 0.0, "cost": 4.4},
+        {"filled": 0.0, "cost": True},
+        {"filled": 0.0, "cost": -1.0},
+        "not-a-mapping",  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[list-item]
+    ],
+)
+async def test_tp_cancellation_rejects_invalid_evidence_before_writing(
+    tmp_path, exchange_status
+) -> None:
+    """Missing, negative, or proceed-less fills must not clear TP metadata."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-cancel-invalid.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-cancel",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-limit-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        intent = await model.PlacementIntent.create(
+            operation_id="cancel-tp-limit",
+            client_order_id="mw-cancel-tp-limit",
+            exchange_order_id="tp-limit-1",
+            exchange_name="binance",
+            symbol="XPL/USDC",
+            action="cancel",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.ACCEPTED.value,
+        )
+
+        with pytest.raises(ValueError, match="TP cancellation evidence"):
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC",
+                exchange_status,
+                placement_operation_id="cancel-tp-limit",
+            )
+
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.sold_amount == pytest.approx(0.0)
+        assert open_trade.sold_proceeds == pytest.approx(0.0)
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert await model.TradeExecutions.all().count() == 0
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.ACCEPTED.value
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=a positive TP cancellation fill with no owning open
+#     trade raises instead of completing the intent without booking it;
+# fails_when=the missing-trade branch marks the placement persisted for
+#     any fill amount and a confirmed sale is silently dropped;
+# why_new=existing tests cover zero-fill clearing and recovery without
+#     an open trade, never a live positive fill without one;
+# seam=none (durable persistence); no_claim=exchange behavior.
+@pytest.mark.asyncio
+async def test_tp_cancellation_positive_fill_without_open_trade_raises(
+    tmp_path,
+) -> None:
+    """A confirmed fill cannot be completed without a trade to book it on."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-cancel-no-trade.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        intent = await model.PlacementIntent.create(
+            operation_id="cancel-tp-limit",
+            client_order_id="mw-cancel-tp-limit",
+            exchange_order_id="tp-limit-1",
+            exchange_name="binance",
+            symbol="XPL/USDC",
+            action="cancel",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.ACCEPTED.value,
+        )
+        with pytest.raises(ValueError, match="without an open trade"):
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC",
+                {"filled": 0.4, "cost": 4.4},
+                placement_operation_id="cancel-tp-limit",
+            )
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.ACCEPTED.value
+        assert await model.TradeExecutions.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+# Value: protects=a zero-fill cancel whose submitted amount diverges
+#     from the armed TP amount fails closed instead of clearing TP
+#     metadata on amount evidence recovery would quarantine;
+# fails_when=the amount check is gated on a positive fill only;
+# why_new=existing amount coverage is positive-fill only;
+# seam=none (durable persistence); no_claim=exchange behavior.
+@pytest.mark.asyncio
+async def test_tp_cancellation_zero_fill_amount_divergence_raises(tmp_path) -> None:
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-cancel-zero-divergence.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-cancel",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-limit-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        with pytest.raises(ValueError, match="conflicts with the requested amount"):
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC", {"filled": 0.0, "amount": 1.0}
+            )
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+# Value: protects=live persist rejects a fill above the armed TP amount
+#     and evidence for a different order id, matching recovery's
+#     identity/amount gates, before booking or clearing TP metadata;
+# fails_when=the checks depend on evidence carrying 'amount' or on the
+#     recovery path only, so live booking diverges from recovery;
+# why_new=existing tests cover matching amounts and ids only;
+# seam=none (durable persistence); no_claim=exchange behavior.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "exchange_status,match",
+    [
+        ({"filled": 3.0, "cost": 33.0}, "exceeds the requested amount"),
+        ({"filled": 0.4, "average": 11.0, "id": "other-tp"}, "different order"),
+        ({"filled": 0.4, "average": 11.0, "symbol": "ETH/USDC"}, "different symbol"),
+        ({"filled": 0.4, "average": 11.0, "side": "buy"}, "not a sell order"),
+        ({"filled": 1e-308, "cost": 1e308}, "unusable proceeds"),
+    ],
+)
+async def test_tp_cancellation_rejects_over_requested_and_foreign_evidence(
+    tmp_path, exchange_status, match
+) -> None:
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-cancel-identity.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-cancel",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-limit-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        with pytest.raises(ValueError, match=match):
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC", exchange_status
+            )
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert open_trade.sold_amount == pytest.approx(0.0)
+        assert await model.TradeExecutions.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+# Value: protects=compensation evidence for a different order id than the
+#     cancel intent's exchange_order_id raises even when arming never
+#     persisted TP metadata, so no fill books against the wrong order;
+# fails_when=the identity check is gated on tp_limit_order_id being
+#     truthy and compensation (None by definition) skips it;
+# why_new=existing identity coverage stages an armed TP order only;
+# seam=none (durable persistence); no_claim=exchange behavior.
+@pytest.mark.asyncio
+async def test_tp_cancellation_compensation_identity_uses_intent_order(
+    tmp_path,
+) -> None:
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-cancel-comp-identity.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-cancel",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+        )
+        await model.PlacementIntent.create(
+            operation_id="cancel-tp-limit",
+            client_order_id="mw-cancel-tp-limit",
+            exchange_order_id="tp-limit-1",
+            exchange_name="binance",
+            symbol="XPL/USDC",
+            action="cancel",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.ACCEPTED.value,
+            requested_amount=2.0,
+        )
+        with pytest.raises(ValueError, match="different order"):
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC",
+                {"id": "other-tp", "filled": 0.4, "average": 11.0},
+                placement_operation_id="cancel-tp-limit",
+            )
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.sold_amount == pytest.approx(0.0)
+        assert await model.TradeExecutions.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_tp_cancellation_accepts_zero_fill_and_average_derived_proceeds(
+    tmp_path,
+) -> None:
+    """A proven zero fill clears, and an average-derived positive fill books."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-cancel-valid.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-cancel",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-limit-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        assert (
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC", {"filled": 0.0}
+            )
+            is True
+        )
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.tp_limit_order_id is None
+        assert open_trade.sold_amount == pytest.approx(0.0)
+        assert await model.TradeExecutions.all().count() == 0
+
+        await model.OpenTrades.filter(symbol="XPL/USDC").update(
+            tp_limit_order_id="tp-limit-2",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        # Price-only evidence is not execution evidence; recovery
+        # rejects it, so the live path must too.
+        with pytest.raises(ValueError, match="without usable proceeds"):
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC", {"filled": 0.4, "price": 11.0}
+            )
+        assert await model.TradeExecutions.all().count() == 0
+        assert (
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC", {"filled": 0.4, "average": 11.0}
+            )
+            is True
+        )
+        await open_trade.refresh_from_db()
+        assert open_trade.tp_limit_order_id is None
+        assert open_trade.sold_amount == pytest.approx(0.4)
+        assert open_trade.sold_proceeds == pytest.approx(4.4)
+        assert await model.TradeExecutions.all().count() == 1
+
+        # A zero cost falls through to a usable average price.
+        await model.OpenTrades.filter(symbol="XPL/USDC").update(
+            tp_limit_order_id="tp-limit-3",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        assert (
+            await persistence_module.persist_tp_limit_cancellation(
+                "XPL/USDC", {"filled": 0.4, "cost": 0.0, "average": 11.0}
+            )
+            is True
+        )
+        await open_trade.refresh_from_db()
+        assert open_trade.tp_limit_order_id is None
+        assert open_trade.sold_amount == pytest.approx(0.8)
+        assert open_trade.sold_proceeds == pytest.approx(8.8)
+        assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_tp_cancellation_retryable_write_failure_rolls_back_and_replays_once(
+    tmp_path, monkeypatch
+) -> None:
+    """A retryable DB failure returns False; replay books exactly once."""
+    import model
+    from tortoise.exceptions import OperationalError
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-cancel-retry.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-cancel",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-limit-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        intent = await model.PlacementIntent.create(
+            operation_id="cancel-tp-limit",
+            client_order_id="mw-cancel-tp-limit",
+            exchange_order_id="tp-limit-1",
+            exchange_name="binance",
+            symbol="XPL/USDC",
+            action="cancel",
+            side="sell",
+            order_type="limit",
+            state=PlacementIntentState.ACCEPTED.value,
+        )
+        invalidations = 0
+
+        class _RecordingTrades:
+            async def invalidate_trade_caches(self) -> None:
+                nonlocal invalidations
+                invalidations += 1
+
+        original_retry = persistence_module.run_sqlite_write_with_retry
+        fail_state = {"enabled": True}
+
+        async def fail_once(operation: Any, description: str) -> Any:
+            if fail_state["enabled"]:
+                fail_state["enabled"] = False
+                raise OperationalError("injected retryable write failure")
+            return await original_retry(operation, description)
+
+        monkeypatch.setattr(
+            persistence_module, "run_sqlite_write_with_retry", fail_once
+        )
+        exchange_status = {
+            "id": "tp-limit-1",
+            "symbol": "XPL/USDC",
+            "status": "canceled",
+            "filled": 0.4,
+            "amount": 2.0,
+            "average": 11.0,
+            "cost": 4.4,
+            "timestamp": 1_742_000_000_123,
+        }
+
+        persisted = await persistence_module.persist_tp_limit_cancellation(
+            "XPL/USDC",
+            exchange_status,
+            placement_operation_id="cancel-tp-limit",
+            trades=_RecordingTrades(),
+        )
+        assert persisted is False
+        assert invalidations == 0
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.sold_amount == pytest.approx(0.0)
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert await model.TradeExecutions.all().count() == 0
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.ACCEPTED.value
+
+        # Replay after the transient failure: one booking, one invalidation.
+        persisted = await persistence_module.persist_tp_limit_cancellation(
+            "XPL/USDC",
+            exchange_status,
+            placement_operation_id="cancel-tp-limit",
+            trades=_RecordingTrades(),
+        )
+        assert persisted is True
+        assert invalidations == 1
+        await open_trade.refresh_from_db()
+        assert open_trade.sold_amount == pytest.approx(0.4)
+        assert open_trade.sold_proceeds == pytest.approx(4.4)
+        assert open_trade.tp_limit_order_id is None
+        assert await model.TradeExecutions.all().count() == 1
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.PERSISTED.value
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_partial_sell_execution_clears_tp_in_same_transaction(tmp_path) -> None:
+    """Booking and TP clearing commit or roll back together."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-partial-atomic.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-partial",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-limit-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        executions = [
+            {
+                "symbol": "XPL/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1742000000123",
+                "price": 11.0,
+                "amount": 0.4,
+                "ordersize": 4.4,
+                "fee": 0.0,
+                "order_id": "tp-limit-1",
+            }
+        ]
+
+        # Clearing a different order must not book the fill.
+        with pytest.raises(ValueError, match="different or already-cleared"):
+            await persistence_module.persist_partial_sell_execution(
+                "XPL/USDC",
+                0.4,
+                4.4,
+                executions,
+                tp_order_id_to_clear="other-tp",
+            )
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.sold_amount == pytest.approx(0.0)
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert await model.TradeExecutions.all().count() == 0
+
+        # Failure before commit (after booking and clearing) rolls both back.
+        async def fail_before_commit(*_args: Any, **_kwargs: Any) -> None:
+            raise ValueError("synthetic pre-commit failure")
+
+        marker = persistence_module.mark_placements_persisted_in_transaction
+        persistence_module.mark_placements_persisted_in_transaction = fail_before_commit
+        try:
+            with pytest.raises(ValueError, match="pre-commit"):
+                await persistence_module.persist_partial_sell_execution(
+                    "XPL/USDC",
+                    0.4,
+                    4.4,
+                    executions,
+                    tp_order_id_to_clear="tp-limit-1",
+                )
+        finally:
+            persistence_module.mark_placements_persisted_in_transaction = marker
+        await open_trade.refresh_from_db()
+        assert open_trade.sold_amount == pytest.approx(0.0)
+        assert open_trade.sold_proceeds == pytest.approx(0.0)
+        assert open_trade.tp_limit_order_id == "tp-limit-1"
+        assert await model.TradeExecutions.all().count() == 0
+
+        # Retry commits the booking and the clear exactly once.
+        await persistence_module.persist_partial_sell_execution(
+            "XPL/USDC",
+            0.4,
+            4.4,
+            executions,
+            tp_order_id_to_clear="tp-limit-1",
+        )
+        await open_trade.refresh_from_db()
+        assert open_trade.sold_amount == pytest.approx(0.4)
+        assert open_trade.sold_proceeds == pytest.approx(4.4)
+        assert open_trade.tp_limit_order_id is None
+        assert await model.TradeExecutions.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=a TP clear with no open trade, a blank order id, or an
+#     already-cleared order raises before any booking;
+# fails_when=the pre-write validation is dropped and a partial books
+#     against a closed deal or clears nothing while reporting success;
+# why_new=existing atomic test only stages a mismatch against an armed
+#     trade, never a missing trade, a blank id, or a second clear;
+# seam=none (durable persistence); no_claim=exchange behavior.
+@pytest.mark.asyncio
+async def test_partial_sell_tp_clear_validates_trade_and_id_before_booking(
+    tmp_path,
+) -> None:
+    """TP clearing requires an open trade naming that exact order id."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-partial-clear-validation.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    executions = [
+        {
+            "symbol": "XPL/USDC",
+            "side": "sell",
+            "role": "partial_sell",
+            "timestamp": "1742000000123",
+            "price": 11.0,
+            "amount": 0.4,
+            "ordersize": 4.4,
+            "fee": 0.0,
+            "order_id": "tp-limit-1",
+        }
+    ]
+    try:
+        # No open trade: a TP clear is a repair-shaped write and must fail
+        # instead of silently returning as the no-clear path does.
+        with pytest.raises(
+            ValueError, match="Cannot record a partial sell without an open trade"
+        ):
+            await persistence_module.persist_partial_sell_execution(
+                "XPL/USDC",
+                0.4,
+                4.4,
+                executions,
+                tp_order_id_to_clear="tp-limit-1",
+            )
+        assert await model.TradeExecutions.all().count() == 0
+
+        await model.OpenTrades.create(
+            symbol="XPL/USDC",
+            deal_id="deal-tp-partial",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+            tp_limit_order_id="tp-limit-1",
+            tp_limit_order_price=11.0,
+            tp_limit_order_amount=2.0,
+        )
+        with pytest.raises(
+            ValueError, match="Partial sell TP clearing requires an order id"
+        ):
+            await persistence_module.persist_partial_sell_execution(
+                "XPL/USDC",
+                0.4,
+                4.4,
+                executions,
+                tp_order_id_to_clear="   ",
+            )
+        assert await model.TradeExecutions.all().count() == 0
+
+        await persistence_module.persist_partial_sell_execution(
+            "XPL/USDC",
+            0.4,
+            4.4,
+            executions,
+            tp_order_id_to_clear="tp-limit-1",
+        )
+        # Already cleared: a replay must not book the same fill again.
+        with pytest.raises(ValueError, match="different or already-cleared"):
+            await persistence_module.persist_partial_sell_execution(
+                "XPL/USDC",
+                0.4,
+                4.4,
+                executions,
+                tp_order_id_to_clear="tp-limit-1",
+            )
+        open_trade = await model.OpenTrades.get(symbol="XPL/USDC")
+        assert open_trade.sold_amount == pytest.approx(0.4)
+        assert open_trade.tp_limit_order_id is None
+        assert await model.TradeExecutions.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_tp_limit_arming_rolls_back_before_intent_mark_and_retries_once(
     tmp_path,
 ) -> None:

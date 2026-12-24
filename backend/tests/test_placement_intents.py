@@ -654,6 +654,69 @@ async def test_quarantined_manual_limit_buy_keeps_blocking_competing_placements(
 
 
 @pytest.mark.asyncio
+# Value: protects=exposure placements while a TP limit_sell or its cancel
+#     is quarantined after failed compensation — the unbooked fill may
+#     still be pending, so arming again would use stale holdings;
+# fails_when=the pending query skips terminal quarantined sell/cancel rows;
+# why_new=existing quarantine coverage stages manual-limit buys only;
+# seam=none
+async def test_quarantined_tp_limit_sell_keeps_blocking_exposure_placements(
+    tmp_path,
+) -> None:
+    """Failed compensation keeps the journal guard until repair/dismiss."""
+    await _init_database(tmp_path)
+    try:
+        service = PlacementIntentService()
+        config = {"exchange": "binance", "dry_run": False}
+        parent = await service.prepare(
+            {
+                "operation_id": "quarantined-tp-limit",
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+            },
+            config,
+            action=PlacementAction.LIMIT_SELL,
+            side="sell",
+            order_type="limit",
+            requested_amount=25.0,
+        )
+        await service.transition(
+            parent.operation_id,
+            PlacementIntentState.QUARANTINED,
+            reason_code="limit_metadata_persistence_failed_compensated",
+        )
+
+        fresh_arm = await service.prepare(
+            {
+                "operation_id": "fresh-tp-arm",
+                "symbol": "BTC/USDC",
+                "ordersize": 25.0,
+            },
+            config,
+            action=PlacementAction.LIMIT_SELL,
+            side="sell",
+            order_type="limit",
+            requested_amount=25.0,
+        )
+        assert fresh_arm.blocked_by_conflict is True
+        assert fresh_arm.operation_id == "quarantined-tp-limit"
+
+        cancel = await service.prepare(
+            {"operation_id": "fresh-cancel", "symbol": "BTC/USDC"},
+            config,
+            action=PlacementAction.CANCEL,
+            side="sell",
+            order_type="limit",
+            requested_amount=25.0,
+        )
+        assert cancel.blocked_by_conflict is False, (
+            "compensation cancels must not be blocked by the guard"
+        )
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 # Value: protects=engine exits after an automated safety-buy quarantine stay
 # unblocked (the pre-existing quarantine no-block design);
 # fails_when=the conflict guard scopes on journal fields alone — the
