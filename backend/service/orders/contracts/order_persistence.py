@@ -1451,7 +1451,7 @@ async def persist_unsellable_remainder(
     *,
     partial_amount: float = 0.0,
     partial_proceeds: float = 0.0,
-    precision: int | None = None,
+    lot_step: float | None = None,
     sell_executions: Iterable[Mapping[str, Any]] | None = None,
     closed_trade_payload: ClosedTradeSummaryRecord | None = None,
     placement_operation_id: str | None = None,
@@ -1492,7 +1492,7 @@ async def persist_unsellable_remainder(
     ]
 
     async def _persist_unsellable_remainder() -> float | None:
-        nonlocal payload, closed_trade_payload, precision
+        nonlocal payload, closed_trade_payload, lot_step
         async with in_transaction() as conn:
             await validate_repair_target_in_transaction(resolution, conn, symbol=symbol)
             await _validate_audit_only_placements_in_transaction(
@@ -1536,19 +1536,21 @@ async def persist_unsellable_remainder(
                 .values_list("precision", flat=True)
             )
             known_precisions = [p for p in precisions if isinstance(p, int) and p >= 0]
-            # Prefer the exchange precision threaded from the sell
+            # Prefer the exact exchange lot step threaded from the sell
             # path; stored precision is decimal places of historical
             # amounts (CSV "2" is 0), so use the finest known only as
             # a fallback, and never above 12 (an unbounded value would
             # underflow the lot step to zero).
-            if isinstance(precision, int) and 0 <= precision <= 12:
-                pass
-            elif known_precisions:
-                precision = max(known_precisions)
-                if precision > 12:
-                    precision = None
+            if (
+                isinstance(lot_step, (int, float))
+                and math.isfinite(float(lot_step))
+                and 0 < float(lot_step) <= 1
+            ):
+                step_decimal = Decimal(str(lot_step))
+            elif known_precisions and max(known_precisions) <= 12:
+                step_decimal = Decimal(1).scaleb(-max(known_precisions))
             else:
-                precision = None
+                step_decimal = None
             bought_total = float(bought_row.get("bought_total") or 0.0)
             bought_cost = float(bought_row.get("bought_cost") or 0.0)
             if bought_total > 0:
@@ -1575,9 +1577,17 @@ async def persist_unsellable_remainder(
                     f"sold amount ({booked_sold})."
                 )
             prior_sold = max(booked_sold, execution_sold)
-            expected_remaining = base_total - prior_sold - float(partial_amount)
+            # Subtract in decimal arithmetic: float subtraction lands
+            # just below exact lot boundaries (0.7 - 0.2 is
+            # 0.49999999999999994) and would floor one step too low.
+            expected_decimal = (
+                Decimal(str(base_total))
+                - Decimal(str(prior_sold))
+                - Decimal(str(partial_amount))
+            )
+            expected_remaining = float(expected_decimal)
             actual_remaining = float(payload.get("amount") or 0.0)
-            if isinstance(precision, int) and precision >= 0:
+            if step_decimal is not None:
                 # Accept an exact remainder, or the expected remainder
                 # as the exchange would round it (floored or nearest
                 # lot step); a free-balance cap even one step below
@@ -1586,16 +1596,19 @@ async def persist_unsellable_remainder(
                 # Decimal arithmetic: binary float division can land
                 # just below an exact step boundary (1000.0 / 1e-5 is
                 # 99999999.99999999) and floor one step too low.
-                step = Decimal(1).scaleb(-precision)
-                expected_decimal = Decimal(str(expected_remaining))
                 rounded_candidates = (
                     float(
-                        (expected_decimal / step).to_integral_value(
+                        (expected_decimal / step_decimal).to_integral_value(
                             rounding=ROUND_FLOOR
                         )
-                        * step
+                        * step_decimal
                     ),
-                    float(expected_decimal.quantize(step, rounding=ROUND_HALF_EVEN)),
+                    float(
+                        (expected_decimal / step_decimal).quantize(
+                            Decimal(1), rounding=ROUND_HALF_EVEN
+                        )
+                        * step_decimal
+                    ),
                 )
                 within = abs(actual_remaining - expected_remaining) <= 1e-9 or any(
                     abs(actual_remaining - candidate) <= 1e-9

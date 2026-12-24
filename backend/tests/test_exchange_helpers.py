@@ -1,8 +1,9 @@
 """Tests for exchange helper utilities."""
 
+import pytest
 from service.orders.exchange.helpers import (
     aggregate_matched_trades,
-    exchange_amount_precision,
+    exchange_amount_lot_step,
     extract_free_amount,
     is_matching_order_id,
     precision_step_for_amount,
@@ -68,19 +69,29 @@ class _FakeExchange:
         return {"precision": {"amount": self._raw}}
 
 
-def test_exchange_amount_precision_accepts_decimal_places_and_steps() -> None:
-    assert exchange_amount_precision(_FakeExchange(4), "BTC/USDT") == 4
-    assert exchange_amount_precision(_FakeExchange(0), "BTC/USDT") == 0
-    assert exchange_amount_precision(_FakeExchange(0.001), "BTC/USDT") == 3
-    assert exchange_amount_precision(_FakeExchange(1.0), "BTC/USDT") == 0
+def test_exchange_amount_lot_step_accepts_decimal_places_and_steps() -> None:
+    assert exchange_amount_lot_step(_FakeExchange(4), "BTC/USDT") == pytest.approx(
+        0.0001
+    )
+    assert exchange_amount_lot_step(_FakeExchange(0), "BTC/USDT") == pytest.approx(1.0)
+    assert exchange_amount_lot_step(_FakeExchange(0.001), "BTC/USDT") == pytest.approx(
+        0.001
+    )
+    assert exchange_amount_lot_step(_FakeExchange(1.0), "BTC/USDT") == pytest.approx(
+        1.0
+    )
+    assert exchange_amount_lot_step(_FakeExchange(0.05), "BTC/USDT") == pytest.approx(
+        0.05
+    )
 
 
-def test_exchange_amount_precision_rejects_unusable_values() -> None:
-    assert exchange_amount_precision(_FakeExchange(-1), "BTC/USDT") is None
-    assert exchange_amount_precision(_FakeExchange(0.0), "BTC/USDT") is None
-    assert exchange_amount_precision(_FakeExchange(2.0), "BTC/USDT") is None
-    assert exchange_amount_precision(_FakeExchange(1e-13), "BTC/USDT") is None
-    assert exchange_amount_precision(_FakeExchange("x"), "BTC/USDT") is None
+def test_exchange_amount_lot_step_rejects_unusable_values() -> None:
+    assert exchange_amount_lot_step(_FakeExchange(-1), "BTC/USDT") is None
+    assert exchange_amount_lot_step(_FakeExchange(0.0), "BTC/USDT") is None
+    assert exchange_amount_lot_step(_FakeExchange(2.0), "BTC/USDT") is None
+    assert exchange_amount_lot_step(_FakeExchange(13), "BTC/USDT") is None
+    assert exchange_amount_lot_step(_FakeExchange("x"), "BTC/USDT") is None
+    assert exchange_amount_lot_step(_FakeExchange(True), "BTC/USDT") is None
 
 
 def test_safe_float_returns_none_for_invalid_values() -> None:

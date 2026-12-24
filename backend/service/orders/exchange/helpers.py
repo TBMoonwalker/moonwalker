@@ -111,24 +111,31 @@ def precision_step_for_amount(amount_str: str) -> float:
     return 10 ** (-len(decimals))
 
 
-def exchange_amount_precision(exchange: Any, symbol: str) -> int | None:
-    """Return the exchange amount precision (decimal places) for a symbol."""
+def exchange_amount_lot_step(exchange: Any, symbol: str) -> float | None:
+    """Return the exact exchange amount lot step for a symbol.
+
+    ccxt reports the amount precision either as decimal places (int)
+    or as a step value (float); non-power-of-ten steps such as 0.05
+    cannot be represented as decimal places, so the step itself is
+    returned in both cases.
+    """
     import math
 
     try:
         raw = exchange.market(symbol)["precision"]["amount"]
     except (ccxt.BaseError, TypeError, ValueError, KeyError, AttributeError):
         return None
+    if isinstance(raw, bool):
+        return None
     if isinstance(raw, int) and raw >= 0:
-        return raw
+        return 10.0**-raw if raw <= 12 else None
     try:
         step = float(raw)
     except (TypeError, ValueError):
         return None
-    if step <= 0 or step > 1:
+    if not math.isfinite(step) or step <= 0 or step > 1:
         return None
-    places = round(-math.log10(step))
-    return places if 0 <= places <= 12 else None
+    return step
 
 
 def safe_float(value: Any) -> float | None:

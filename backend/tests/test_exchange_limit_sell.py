@@ -121,7 +121,7 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
         remaining_amount=1.0,
         unsellable=True,
         unsellable_reason="minimum_notional",
-        precision=1,
+        lot_step=0.1,
     )
     combined = combine_partial_sell_statuses(
         symbol="BTC/USDT",
@@ -130,7 +130,7 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
         second_status=second,
     )
 
-    assert combined["precision"] == 1
+    assert combined["lot_step"] == pytest.approx(0.1)
     assert combined["partial_filled_amount"] == pytest.approx(1.0)
     assert combined["remaining_amount"] == pytest.approx(1.0)
     assert combined["unsellable"] is True

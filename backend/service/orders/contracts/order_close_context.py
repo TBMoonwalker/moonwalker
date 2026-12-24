@@ -33,7 +33,7 @@ class UnsellableStatusSnapshot:
     reason: str
     min_notional: float | None
     estimated_notional: float | None
-    precision: int | None = None
+    lot_step: float | None = None
     partial_executions: tuple[TradeExecutionPayload, ...] = ()
 
 
@@ -83,10 +83,10 @@ def build_unsellable_status_snapshot(
             if estimated_notional_raw is not None
             else None
         ),
-        precision=(
-            int(order_status["precision"])
-            if isinstance(order_status.get("precision"), int)
-            and order_status["precision"] >= 0
+        lot_step=(
+            float(order_status["lot_step"])
+            if isinstance(order_status.get("lot_step"), (int, float))
+            and float(order_status["lot_step"]) > 0
             else None
         ),
         partial_executions=tuple(

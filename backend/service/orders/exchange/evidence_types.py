@@ -137,7 +137,7 @@ class PartialSellStatus(TypedDict, total=False):
     unsellable_reason: str | None
     unsellable_min_notional: float | None
     unsellable_estimated_notional: float | None
-    precision: int | None
+    lot_step: float | None
     executions: list[TradeExecutionPayload]
     recovery_deal_id: str
     recovery_tp_order_id: str | None
@@ -158,7 +158,7 @@ class MarketFallbackStatus(TypedDict, total=False):
     partial_avg_price: float
     unsellable_min_notional: float | None
     unsellable_estimated_notional: float | None
-    precision: int | None
+    lot_step: float | None
     executions: list[TradeExecutionPayload]
 
 

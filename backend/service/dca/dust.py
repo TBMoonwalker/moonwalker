@@ -106,7 +106,7 @@ async def handle_unsellable_remainder(
         context.unsellable_payload,
         partial_amount=context.partial_amount,
         partial_proceeds=context.partial_proceeds,
-        precision=snapshot.precision,
+        lot_step=snapshot.lot_step,
         sell_executions=snapshot.partial_executions,
         closed_trade_payload=context.closed_trade_payload,
         placement_operation_id=placement_operation_id,

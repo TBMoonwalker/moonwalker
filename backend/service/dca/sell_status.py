@@ -68,7 +68,7 @@ def build_partial_sell_status(
     unsellable_reason: str | None = None,
     unsellable_min_notional: float | None = None,
     unsellable_estimated_notional: float | None = None,
-    precision: int | None = None,
+    lot_step: float | None = None,
 ) -> PartialSellStatus:
     """Build a partial execution status for deferred close accounting."""
     return {
@@ -82,7 +82,7 @@ def build_partial_sell_status(
         "unsellable_reason": unsellable_reason,
         "unsellable_min_notional": _optional_float(unsellable_min_notional),
         "unsellable_estimated_notional": _optional_float(unsellable_estimated_notional),
-        **({"precision": int(precision)} if precision is not None else {}),
+        **({"lot_step": float(lot_step)} if lot_step is not None else {}),
         **({"executions": list(executions)} if executions else {}),
     }
 
@@ -164,7 +164,7 @@ def combine_partial_sell_statuses(
         unsellable_estimated_notional=_optional_float(
             second_status.get("unsellable_estimated_notional")
         ),
-        precision=second_status.get("precision"),
+        lot_step=second_status.get("lot_step"),
     )
 
 
