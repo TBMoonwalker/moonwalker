@@ -2764,7 +2764,9 @@ async def test_persist_unsellable_remainder_sums_executions_in_decimal(
 
     await _seed_buy_and_open_trade(tmp_path, bought=1.0, open_amount=1.0)
     open_trade = await model.OpenTrades.get(symbol="GUARD/USDC")
-    open_trade.sold_amount = 0.3
+    # Booked totals accumulate in float in production, so the booked
+    # total carries binary drift the execution ledger does not.
+    open_trade.sold_amount = 0.30000000000000004
     open_trade.sold_proceeds = 3.0
     await open_trade.save()
     for index, amount in enumerate((0.1, 0.2)):

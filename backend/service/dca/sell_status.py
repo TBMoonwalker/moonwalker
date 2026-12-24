@@ -168,11 +168,17 @@ def combine_partial_sell_statuses(
     )
     # The market fallback workflow attaches the child and parent
     # placement identities to the second status; rebuilding the status
-    # without them would orphan the child intent in SUBMITTING.
-    for key in ("_placement_operation_id", "_placement_source_operation_id"):
-        value = second_status.get(key)
-        if isinstance(value, str) and value:
-            combined[key] = value
+    # without them would orphan the child intent in SUBMITTING. The
+    # child is only the active placement when it actually filled:
+    # forwarding its id for a zero-fill market leg would record an
+    # unsubmitted order as executed.
+    source_id = second_status.get("_placement_source_operation_id")
+    if isinstance(source_id, str) and source_id:
+        combined["_placement_source_operation_id"] = source_id
+    if second_partial_amount > 0:
+        child_id = second_status.get("_placement_operation_id")
+        if isinstance(child_id, str) and child_id:
+            combined["_placement_operation_id"] = child_id
     return combined
 
 

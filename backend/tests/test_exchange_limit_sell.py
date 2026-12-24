@@ -135,6 +135,28 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
     assert combined["lot_step"] == pytest.approx(0.1)
     assert combined["_placement_operation_id"] == "child-op"
     assert combined["_placement_source_operation_id"] == "parent-op"
+
+    # A zero-fill market leg keeps only the parent identity: the
+    # unsubmitted child must not be recorded as executed.
+    zero_fill = build_partial_sell_status(
+        symbol="BTC/USDT",
+        partial_amount=0.0,
+        partial_avg_price=0.0,
+        remaining_amount=0.1,
+        unsellable=True,
+        unsellable_reason="minimum_notional",
+        lot_step=0.1,
+    )
+    zero_fill["_placement_operation_id"] = "child-op"  # type: ignore[typeddict-unknown-key]
+    zero_fill["_placement_source_operation_id"] = "parent-op"  # type: ignore[typeddict-unknown-key]
+    combined_zero = combine_partial_sell_statuses(
+        symbol="BTC/USDT",
+        first_partial_amount=0.9,
+        first_partial_price=100.0,
+        second_status=zero_fill,
+    )
+    assert "_placement_operation_id" not in combined_zero
+    assert combined_zero["_placement_source_operation_id"] == "parent-op"
     assert combined["partial_filled_amount"] == pytest.approx(1.0)
     assert combined["remaining_amount"] == pytest.approx(1.0)
     assert combined["unsellable"] is True

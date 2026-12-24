@@ -1572,15 +1572,11 @@ async def persist_unsellable_remainder(
                 .using_db(conn)
                 .values_list("amount", "ordersize")
             )
-            execution_sold = float(
-                sum(
-                    (
-                        Decimal(str(amount or 0.0))
-                        for amount, _ in execution_totals_rows
-                    ),
-                    Decimal(0),
-                )
+            execution_sold_decimal = sum(
+                (Decimal(str(amount or 0.0)) for amount, _ in execution_totals_rows),
+                Decimal(0),
             )
+            execution_sold = float(execution_sold_decimal)
             execution_proceeds = float(
                 sum(
                     (
@@ -1600,7 +1596,15 @@ async def persist_unsellable_remainder(
                     f"executions ({execution_sold}) exceed the open trade's "
                     f"sold amount ({booked_sold})."
                 )
-            prior_sold = max(booked_sold, execution_sold)
+            prior_sold = float(max(Decimal(str(booked_sold)), execution_sold_decimal))
+            if execution_totals_rows and abs(booked_sold - execution_sold) <= max(
+                1e-9, abs(execution_sold) * 1e-9
+            ):
+                # Booked totals accumulate in float and drift by
+                # ~1e-16 relative (0.1 + 0.2 is
+                # 0.30000000000000004); snap insignificant drift to
+                # the exact decimal execution total.
+                prior_sold = execution_sold
             # Subtract in decimal arithmetic: float subtraction lands
             # just below exact lot boundaries (0.7 - 0.2 is
             # 0.49999999999999994) and would floor one step too low.
