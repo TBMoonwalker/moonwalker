@@ -143,7 +143,7 @@ def combine_partial_sell_statuses(
         if combined_partial_amount > 0
         else 0.0
     )
-    return build_partial_sell_status(
+    combined = build_partial_sell_status(
         symbol=symbol,
         partial_amount=combined_partial_amount,
         partial_avg_price=combined_partial_price,
@@ -166,6 +166,14 @@ def combine_partial_sell_statuses(
         ),
         lot_step=second_status.get("lot_step"),
     )
+    # The market fallback workflow attaches the child and parent
+    # placement identities to the second status; rebuilding the status
+    # without them would orphan the child intent in SUBMITTING.
+    for key in ("_placement_operation_id", "_placement_source_operation_id"):
+        value = second_status.get(key)
+        if isinstance(value, str) and value:
+            combined[key] = value
+    return combined
 
 
 def merge_partial_fill_with_market_sell(

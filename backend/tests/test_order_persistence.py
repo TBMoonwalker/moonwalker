@@ -2751,6 +2751,53 @@ async def test_persist_unsellable_remainder_rejects_cap_after_float_subtraction(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_sums_executions_in_decimal(
+    tmp_path,
+) -> None:
+    # Value: protects=prior sold is accumulated per execution row in
+    # Decimal, so 0.1 + 0.2 expects exactly 0.70 and a 0.69 free-balance
+    # cap is rejected; fails_when=a database float SUM yields
+    # 0.30000000000000004 and the floor candidate becomes 0.69;
+    # why_new=multi-fill float aggregation untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1.0, open_amount=1.0)
+    open_trade = await model.OpenTrades.get(symbol="GUARD/USDC")
+    open_trade.sold_amount = 0.3
+    open_trade.sold_proceeds = 3.0
+    await open_trade.save()
+    for index, amount in enumerate((0.1, 0.2)):
+        await model.TradeExecutions.create(
+            deal_id="deal-guard",
+            symbol="GUARD/USDC",
+            side="sell",
+            role="tp_sell",
+            timestamp=f"1773580001{index}00",
+            price=10.0,
+            amount=amount,
+            ordersize=amount * 10.0,
+        )
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.69,
+                "cost": 6.9,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, lot_step=0.01
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_accepts_non_power_of_ten_lot_step(
     tmp_path,
 ) -> None:

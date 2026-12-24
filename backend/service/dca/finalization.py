@@ -461,30 +461,47 @@ async def handle_partial_sell_status(
     executed order, so audit-only ids are invalid there.
     """
     if bool(order_status.get("unsellable", False)):
-        await handle_unsellable_remainder(
-            order_status,
-            config,
-            dependencies=DcaDustContext(
-                trades=dependencies.trades,
-                monitoring=dependencies.monitoring,
-                logger=logging,
-                resolve_so_count=lambda symbol: resolve_so_count(
-                    symbol, dependencies=dependencies
+        try:
+            await handle_unsellable_remainder(
+                order_status,
+                config,
+                dependencies=DcaDustContext(
+                    trades=dependencies.trades,
+                    monitoring=dependencies.monitoring,
+                    logger=logging,
+                    resolve_so_count=lambda symbol: resolve_so_count(
+                        symbol, dependencies=dependencies
+                    ),
+                    resolve_open_timestamp=lambda symbol: resolve_open_timestamp(
+                        symbol, dependencies=dependencies
+                    ),
                 ),
-                resolve_open_timestamp=lambda symbol: resolve_open_timestamp(
-                    symbol, dependencies=dependencies
+                placement_operation_id=placement_operation_id,
+                placement_operation_ids=placement_operation_ids,
+                **(
+                    {"audit_only_operation_ids": audit_only_operation_ids}
+                    if audit_only_operation_ids
+                    else {}
                 ),
-            ),
-            placement_operation_id=placement_operation_id,
-            placement_operation_ids=placement_operation_ids,
-            **(
-                {"audit_only_operation_ids": audit_only_operation_ids}
-                if audit_only_operation_ids
-                else {}
-            ),
-            **({"resolution": resolution} if resolution else {}),
-        )
-        return
+                **({"resolution": resolution} if resolution else {}),
+            )
+            return
+        except ValueError:
+            # The inventory guard refused the archival (for example a
+            # balance-capped remainder): the fill itself is confirmed,
+            # so book the partial sell and keep the remainder open for
+            # a later retry instead of stranding the confirmed sale.
+            if (
+                float(order_status.get("partial_filled_amount") or 0.0) <= 0
+                or audit_only_operation_ids
+            ):
+                raise
+            logging.warning(
+                "Unsellable remainder for %s could not be archived; "
+                "booking the confirmed partial sell and keeping the "
+                "remainder open for retry.",
+                order_status.get("symbol"),
+            )
     if audit_only_operation_ids:
         raise ValueError("Audit-only placements cannot book a sellable partial sell.")
 

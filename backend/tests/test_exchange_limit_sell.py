@@ -123,6 +123,8 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
         unsellable_reason="minimum_notional",
         lot_step=0.1,
     )
+    second["_placement_operation_id"] = "child-op"  # type: ignore[typeddict-unknown-key]
+    second["_placement_source_operation_id"] = "parent-op"  # type: ignore[typeddict-unknown-key]
     combined = combine_partial_sell_statuses(
         symbol="BTC/USDT",
         first_partial_amount=0.4,
@@ -131,6 +133,8 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
     )
 
     assert combined["lot_step"] == pytest.approx(0.1)
+    assert combined["_placement_operation_id"] == "child-op"
+    assert combined["_placement_source_operation_id"] == "parent-op"
     assert combined["partial_filled_amount"] == pytest.approx(1.0)
     assert combined["remaining_amount"] == pytest.approx(1.0)
     assert combined["unsellable"] is True

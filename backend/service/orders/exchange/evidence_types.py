@@ -138,6 +138,8 @@ class PartialSellStatus(TypedDict, total=False):
     unsellable_min_notional: float | None
     unsellable_estimated_notional: float | None
     lot_step: float | None
+    _placement_operation_id: NotRequired[str]
+    _placement_source_operation_id: NotRequired[str]
     executions: list[TradeExecutionPayload]
     recovery_deal_id: str
     recovery_tp_order_id: str | None

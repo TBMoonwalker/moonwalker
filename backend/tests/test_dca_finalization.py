@@ -606,3 +606,60 @@ async def test_handle_partial_sell_status_forwards_audit_only_ids_to_dust_only(
             audit_only_operation_ids=["tp-min-notional"],
         )
     assert persisted == []
+
+
+@pytest.mark.asyncio
+async def test_handle_partial_sell_status_books_partial_when_archival_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Value: protects=a guard refusal of the unsellable archival still
+    # books the confirmed partial fill and keeps the remainder open;
+    # fails_when=the ValueError propagates and the confirmed fill is
+    # never booked, stranding the intent; why_new=refusal fallback
+    # untested; seam=none (recorder boundary)
+    persisted: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    class _Trades:
+        async def invalidate_trade_caches(self) -> None:
+            return None
+
+    async def record_persist(*args: Any, **kwargs: Any) -> None:
+        persisted.append((args, kwargs))
+
+    async def refuse_archival(*_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("Cannot archive an unsellable remainder")
+
+    monkeypatch.setattr(finalization, "persist_partial_sell_execution", record_persist)
+    monkeypatch.setattr(finalization, "handle_unsellable_remainder", refuse_archival)
+    dependencies = _dependencies(trades=_Trades())
+
+    await finalization.handle_partial_sell_status(
+        {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.4,
+            "partial_proceeds": 4.4,
+            "remaining_amount": 1.6,
+            "unsellable": True,
+            "executions": [],
+        },
+        {},
+        dependencies=dependencies,
+    )
+    assert len(persisted) == 1
+    assert persisted[0][0][:3] == ("XPL/USDC", 0.4, 4.4)
+
+    # A zero partial has no confirmed fill to book; the refusal propagates.
+    with pytest.raises(ValueError, match="Cannot archive"):
+        await finalization.handle_partial_sell_status(
+            {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+                "symbol": "XPL/USDC",
+                "partial_filled_amount": 0.0,
+                "partial_proceeds": 0.0,
+                "remaining_amount": 2.0,
+                "unsellable": True,
+                "executions": [],
+            },
+            {},
+            dependencies=dependencies,
+        )
+    assert len(persisted) == 1

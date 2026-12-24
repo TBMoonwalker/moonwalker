@@ -1523,13 +1523,23 @@ async def persist_unsellable_remainder(
             # positions fall back to the open-trade amount.
             # Two-sided: a capped fallback under-reports, a stale
             # snapshot over-reports.
-            totals = await (
+            # Sum per row in Decimal arithmetic: a database float SUM
+            # accumulates binary rounding (0.1 + 0.2 is
+            # 0.30000000000000004), which would floor the expected
+            # remainder one lot step low.
+            bought_rows = await (
                 model.Trades.filter(symbol=symbol)
                 .using_db(conn)
-                .annotate(bought_total=Sum("amount"), bought_cost=Sum("ordersize"))
-                .values("bought_total", "bought_cost")
+                .values_list("amount", "ordersize")
             )
-            bought_row = totals[0] if totals else {}
+            bought_total_decimal = sum(
+                (Decimal(str(amount or 0.0)) for amount, _ in bought_rows),
+                Decimal(0),
+            )
+            bought_cost_decimal = sum(
+                (Decimal(str(ordersize or 0.0)) for _, ordersize in bought_rows),
+                Decimal(0),
+            )
             precisions = await (
                 model.Trades.filter(symbol=symbol)
                 .using_db(conn)
@@ -1551,21 +1561,35 @@ async def persist_unsellable_remainder(
                 step_decimal = Decimal(1).scaleb(-max(known_precisions))
             else:
                 step_decimal = None
-            bought_total = float(bought_row.get("bought_total") or 0.0)
-            bought_cost = float(bought_row.get("bought_cost") or 0.0)
-            if bought_total > 0:
-                base_total = bought_total
+            bought_total = float(bought_total_decimal)
+            bought_cost = float(bought_cost_decimal)
+            if bought_total_decimal > 0:
+                base_total_decimal = bought_total_decimal
             else:
-                base_total = float(open_trade.amount or 0.0)
-            execution_totals = await (
+                base_total_decimal = Decimal(str(open_trade.amount or 0.0))
+            execution_totals_rows = await (
                 model.TradeExecutions.filter(deal_id=deal_id, side="sell")
                 .using_db(conn)
-                .annotate(sold_total=Sum("amount"), proceeds_total=Sum("ordersize"))
-                .values("sold_total", "proceeds_total")
+                .values_list("amount", "ordersize")
             )
-            execution_row = execution_totals[0] if execution_totals else {}
-            execution_sold = float(execution_row.get("sold_total") or 0.0)
-            execution_proceeds = float(execution_row.get("proceeds_total") or 0.0)
+            execution_sold = float(
+                sum(
+                    (
+                        Decimal(str(amount or 0.0))
+                        for amount, _ in execution_totals_rows
+                    ),
+                    Decimal(0),
+                )
+            )
+            execution_proceeds = float(
+                sum(
+                    (
+                        Decimal(str(ordersize or 0.0))
+                        for _, ordersize in execution_totals_rows
+                    ),
+                    Decimal(0),
+                )
+            )
             booked_sold = float(open_trade.sold_amount or 0.0)
             # Booked executions and open-trade bookkeeping must agree;
             # archiving on a stale sold total would drop realized sales
@@ -1581,7 +1605,7 @@ async def persist_unsellable_remainder(
             # just below exact lot boundaries (0.7 - 0.2 is
             # 0.49999999999999994) and would floor one step too low.
             expected_decimal = (
-                Decimal(str(base_total))
+                base_total_decimal
                 - Decimal(str(prior_sold))
                 - Decimal(str(partial_amount))
             )
