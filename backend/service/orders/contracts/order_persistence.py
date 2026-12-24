@@ -1624,6 +1624,17 @@ async def persist_unsellable_remainder(
                 # Decimal arithmetic: binary float division can land
                 # just below an exact step boundary (1000.0 / 1e-5 is
                 # 99999999.99999999) and floor one step too low.
+                # Stored amounts also carry float drift from fee
+                # subtraction (0.3 - 0.0003 is 0.29969999999999997);
+                # snap a remainder that sits within float-drift scale
+                # of a lot boundary onto that boundary first.
+                units = expected_decimal / step_decimal
+                nearest_unit = units.quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
+                if abs(units - nearest_unit) <= max(
+                    Decimal("1e-9"), abs(units) * Decimal("1e-12")
+                ):
+                    expected_decimal = nearest_unit * step_decimal
+                    expected_remaining = float(expected_decimal)
                 rounded_candidates = (
                     float(
                         (expected_decimal / step_decimal).to_integral_value(

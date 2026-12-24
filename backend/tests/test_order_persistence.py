@@ -2800,6 +2800,89 @@ async def test_persist_unsellable_remainder_sums_executions_in_decimal(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_snaps_fee_drift_at_lot_boundary(
+    tmp_path,
+) -> None:
+    # Value: protects=a stored amount carrying float drift from fee
+    # subtraction (0.3 - 0.0003 is 0.29969999999999997) still expects
+    # exactly 0.0007 after a 0.299 sale, so a 0.0006 balance cap is
+    # rejected at a 0.0001 lot step; fails_when=the floor candidate
+    # inherits the drift and accepts the cap; why_new=fee-drift
+    # boundary untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-fee-drift.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=2.9969999999999998,
+            fee=0.0,
+            precision=4,
+            amount=0.29969999999999997,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="GUARD/USDC",
+            orderid="buy-fee-drift",
+            bot="guard_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-guard",
+        )
+        await model.OpenTrades.create(
+            symbol="GUARD/USDC",
+            deal_id="deal-guard",
+            amount=0.29969999999999997,
+            cost=2.9969999999999998,
+            sold_amount=0.299,
+            sold_proceeds=2.99,
+            execution_history_complete=True,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal-guard",
+            symbol="GUARD/USDC",
+            side="sell",
+            role="tp_sell",
+            timestamp="1773580001000",
+            price=10.0,
+            amount=0.299,
+            ordersize=2.99,
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.0006,
+                "cost": 0.006,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, lot_step=0.0001
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+
+        payload["amount"] = 0.0007
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, lot_step=0.0001
+        )
+        archived = await model.UnsellableTrades.all()
+        assert len(archived) == 1
+        assert archived[0].amount == pytest.approx(0.0007)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_accepts_non_power_of_ten_lot_step(
     tmp_path,
 ) -> None:
