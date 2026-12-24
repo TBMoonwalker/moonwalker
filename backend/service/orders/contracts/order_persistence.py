@@ -1490,6 +1490,7 @@ async def persist_unsellable_remainder(
     ]
 
     async def _persist_unsellable_remainder() -> None:
+        nonlocal payload, closed_trade_payload
         async with in_transaction() as conn:
             await validate_repair_target_in_transaction(resolution, conn, symbol=symbol)
             await _validate_audit_only_placements_in_transaction(
@@ -1508,22 +1509,38 @@ async def persist_unsellable_remainder(
                 raise ValueError(
                     "Cannot archive an unsellable remainder without an open trade."
                 )
+
             # The archive deletes every trade row, so the remainder must
             # account for the whole sellable inventory. Derive bought
             # from the Trades ledger (written with each buy; OpenTrades
-            # lags safety buys until statistics refresh) and prior sold
-            # as the larger of bookkeeping and booked sell executions;
-            # no-ledger positions fall back to the open-trade amount.
+            # lags safety buys until statistics refresh), deal-scoped
+            # with a symbol fallback for unscoped rows; prior sold is
+            # the larger of bookkeeping and booked sell executions.
+            # No-ledger positions fall back to the open-trade amount.
             # Two-sided: a capped fallback under-reports, a stale
-            # snapshot over-reports. The 2% tolerance absorbs exchange
-            # precision rounding, not balance capping.
-            ledger_totals = await (
-                model.Trades.filter(symbol=symbol)
-                .using_db(conn)
-                .annotate(bought_total=Sum("amount"))
-                .values_list("bought_total", flat=True)
+            # snapshot over-reports. Tolerance is two lot steps when
+            # precision is known (precision rounding only), else 2%.
+            async def _ledger_bought(query):
+                totals = await (
+                    query.using_db(conn)
+                    .annotate(bought_total=Sum("amount"), bought_cost=Sum("ordersize"))
+                    .values("bought_total", "bought_cost")
+                )
+                precisions = await query.using_db(conn).values_list(
+                    "precision", flat=True
+                )
+                known = [p for p in precisions if isinstance(p, int) and p >= 0]
+                return (totals[0] if totals else {}), (min(known) if known else None)
+
+            bought_row, precision = await _ledger_bought(
+                model.Trades.filter(deal_id=deal_id, symbol=symbol)
             )
-            bought_total = float(ledger_totals[0] or 0.0) if ledger_totals else 0.0
+            if not float(bought_row.get("bought_total") or 0.0) > 0:
+                bought_row, precision = await _ledger_bought(
+                    model.Trades.filter(symbol=symbol)
+                )
+            bought_total = float(bought_row.get("bought_total") or 0.0)
+            bought_cost = float(bought_row.get("bought_cost") or 0.0)
             if bought_total > 0:
                 base_total = bought_total
             else:
@@ -1540,19 +1557,59 @@ async def persist_unsellable_remainder(
             prior_sold = max(float(open_trade.sold_amount or 0.0), execution_sold)
             expected_remaining = base_total - prior_sold - float(partial_amount)
             actual_remaining = float(payload.get("amount") or 0.0)
+            if isinstance(precision, int) and precision >= 0:
+                tolerance = max(1e-9, 2.0 * 10.0**-precision)
+            else:
+                tolerance = max(1e-9, abs(expected_remaining) * 0.02)
             if (
                 not math.isfinite(expected_remaining)
                 or not math.isfinite(actual_remaining)
                 or expected_remaining < 0
                 or actual_remaining < 0
-                or abs(expected_remaining - actual_remaining)
-                > max(1e-9, abs(expected_remaining) * 0.02)
+                or abs(expected_remaining - actual_remaining) > tolerance
             ):
                 raise ValueError(
                     "Cannot archive an unsellable remainder that does not "
                     "account for the whole sellable inventory: "
                     f"expected {expected_remaining}, got {actual_remaining}."
                 )
+            # Restore the complete remainder and ledger-proportional
+            # costs when the ledger is authoritative, so precision
+            # rounding or a stale snapshot is not archived permanently.
+            if bought_total > 0 and bought_cost > 0:
+                summary_payload_cost = bought_cost * expected_remaining / bought_total
+                payload = dict(payload)
+                payload["amount"] = expected_remaining
+                payload["cost"] = summary_payload_cost
+                payload["avg_price"] = (
+                    summary_payload_cost / expected_remaining
+                    if expected_remaining > 0
+                    else 0.0
+                )
+                current_price = float(payload.get("current_price") or 0.0)
+                payload["profit"] = (
+                    current_price * expected_remaining - summary_payload_cost
+                )
+                payload["profit_percent"] = (
+                    ((current_price - payload["avg_price"]) / payload["avg_price"])
+                    * 100
+                    if payload["avg_price"]
+                    else 0.0
+                )
+                if closed_trade_payload is not None:
+                    closed_trade_payload = dict(closed_trade_payload)
+                    sold_cost = bought_cost - summary_payload_cost
+                    closed_trade_payload["cost"] = sold_cost
+                    closed_trade_payload["avg_price"] = (
+                        bought_cost / bought_total if bought_total > 0 else 0.0
+                    )
+                    proceeds = float(
+                        closed_trade_payload.get("tp_price") or 0.0
+                    ) * float(closed_trade_payload.get("amount") or 0.0)
+                    closed_trade_payload["profit"] = proceeds - sold_cost
+                    closed_trade_payload["profit_percent"] = (
+                        ((proceeds - sold_cost) / sold_cost) * 100 if sold_cost else 0.0
+                    )
             if partial_amount > 0:
                 history_complete = history_complete and bool(execution_rows)
                 ledger_rows = execution_rows or [

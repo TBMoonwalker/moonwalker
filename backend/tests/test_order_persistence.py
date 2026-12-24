@@ -2306,6 +2306,95 @@ async def test_persist_unsellable_remainder_accepts_precision_rounded_inventory(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_stale_amount_beyond_lot_step(
+    tmp_path,
+) -> None:
+    # Value: protects=a stale OpenTrades amount beyond two lot steps is
+    # rejected against the ledger, not archived at the stale value;
+    # fails_when=the guard trusts the snapshot; why_new=stale-amount
+    # case untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1.0, open_amount=0.995)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.995,
+                "cost": 9.95,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.UnsellableTrades.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rewrites_cost_from_ledger(
+    tmp_path,
+) -> None:
+    # Value: protects=accepted archives carry ledger-proportional costs,
+    # not a stale OpenTrades cost; fails_when=payload cost 12.0 is
+    # archived for a 12.345 ledger cost; why_new=stale-cost rewrite
+    # untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1.2345, open_amount=1.2345)
+    open_trade = await model.OpenTrades.get(symbol="GUARD/USDC")
+    open_trade.cost = 12.0
+    await open_trade.save()
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 1.234,
+                "cost": 12.34,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        archived = await model.UnsellableTrades.all()
+        assert len(archived) == 1
+        assert archived[0].amount == pytest.approx(1.2345)
+        assert archived[0].cost == pytest.approx(12.345)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_cap_within_two_percent(
+    tmp_path,
+) -> None:
+    # Value: protects=precision tolerance is lot-step aware, so a
+    # free-balance cap (99 of 100, precision 3) is rejected; fails_when
+    # =a relative tolerance accepts the cap; why_new=cap-within-2% case
+    # untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=100.0, open_amount=100.0)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 99.0,
+                "cost": 990.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_uses_ledger_when_open_amount_stale(
     tmp_path,
 ) -> None:

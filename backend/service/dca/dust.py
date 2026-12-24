@@ -62,12 +62,22 @@ async def handle_unsellable_remainder(
         so_count = int(open_trade.get("so_count") or 0)
     else:
         so_count = await dependencies.resolve_so_count(snapshot.symbol)
-    open_timestamp = (
-        await dependencies.resolve_open_timestamp(snapshot.symbol)
-        if snapshot.partial_amount > 0
+    # Prefer the strict-loaded row's open_date: the resolver re-reads
+    # leniently and fabricates now() on transient failures.
+    open_date_raw = (open_trade or {}).get("open_date")
+    try:
+        strict_open_timestamp = float(open_date_raw) if open_date_raw else None
+    except (TypeError, ValueError):
+        strict_open_timestamp = None
+    if strict_open_timestamp is not None:
+        open_timestamp = strict_open_timestamp
+    elif (
+        snapshot.partial_amount > 0
         or float((open_trade or {}).get("sold_amount") or 0.0) > 0
-        else None
-    )
+    ):
+        open_timestamp = await dependencies.resolve_open_timestamp(snapshot.symbol)
+    else:
+        open_timestamp = None
     context = build_unsellable_remainder_context(
         snapshot,
         open_trade=open_trade,
