@@ -1628,13 +1628,20 @@ async def persist_unsellable_remainder(
                         bought_cost / bought_total if bought_total > 0 else 0.0
                     )
                     # Recompute profit only from authoritative proceeds:
-                    # booked executions plus this partial. Without a
-                    # price source, keep the upstream profit intact.
+                    # booked executions plus this partial, or the open
+                    # trade's booked proceeds when executions do not
+                    # cover booked sold. Without a price source, keep
+                    # the upstream profit intact.
                     if (
                         execution_proceeds > 0
                         or float(closed_trade_payload.get("tp_price") or 0.0) > 0
                     ):
-                        proceeds = execution_proceeds + float(partial_proceeds or 0.0)
+                        prior_proceeds = (
+                            execution_proceeds
+                            if execution_sold >= booked_sold
+                            else float(open_trade.sold_proceeds or 0.0)
+                        )
+                        proceeds = prior_proceeds + float(partial_proceeds or 0.0)
                         if proceeds <= 0:
                             proceeds = float(
                                 closed_trade_payload.get("tp_price") or 0.0
