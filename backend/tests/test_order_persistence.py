@@ -2475,6 +2475,87 @@ async def test_persist_unsellable_remainder_counts_csv_rows_without_deal_id(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_uses_finest_stored_precision(
+    tmp_path,
+) -> None:
+    # Value: protects=the lot step comes from the finest stored
+    # precision, so a precision-0 row does not impose a whole-unit
+    # step on a fractional remainder; fails_when=min precision is
+    # used and 2.5 matches neither floor nor round candidate at
+    # step 1; why_new=mixed-precision CSV case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-precision.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=20.0,
+            fee=0.0,
+            precision=0,
+            amount=2.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="PREC/USDC",
+            orderid="csv-precision-0",
+            bot="csv_signal",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id=None,
+        )
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=5.0,
+            fee=0.0,
+            precision=1,
+            amount=0.5,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="PREC/USDC",
+            orderid="csv-precision-1",
+            bot="csv_signal",
+            ordertype="market",
+            baseorder=False,
+            safetyorder=True,
+            order_count=1,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id=None,
+        )
+        await model.OpenTrades.create(
+            symbol="PREC/USDC",
+            deal_id=None,
+            amount=2.5,
+            cost=25.0,
+            execution_history_complete=True,
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "PREC/USDC",
+                "amount": 2.5,
+                "cost": 25.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder("PREC/USDC", payload)
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.UnsellableTrades.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_rejects_cap_within_two_percent(
     tmp_path,
 ) -> None:

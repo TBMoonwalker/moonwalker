@@ -1534,7 +1534,10 @@ async def persist_unsellable_remainder(
                 .values_list("precision", flat=True)
             )
             known_precisions = [p for p in precisions if isinstance(p, int) and p >= 0]
-            precision = min(known_precisions) if known_precisions else None
+            # Finest precision, not coarsest: stored precision is decimal
+            # places of historical amounts (CSV "2" is 0), so the min
+            # would impose a whole-unit lot step on fractional remainders.
+            precision = max(known_precisions) if known_precisions else None
             bought_total = float(bought_row.get("bought_total") or 0.0)
             bought_cost = float(bought_row.get("bought_cost") or 0.0)
             if bought_total > 0:

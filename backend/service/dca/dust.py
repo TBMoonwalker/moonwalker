@@ -62,10 +62,12 @@ async def handle_unsellable_remainder(
         so_count = int(open_trade.get("so_count") or 0)
     else:
         so_count = await dependencies.resolve_so_count(snapshot.symbol)
-    # Prefer the strict-loaded row's open_date (ISO text or epoch ms);
-    # when it is missing or unparseable, fall back to the strict
-    # base-order lookup (the resolver now propagates ORM errors and
-    # only substitutes now() when no base-order row exists).
+    # Prefer the strict-loaded row's open_date (ISO text or epoch ms).
+    # When it is missing or unparseable and a positive sale needs a
+    # closed-trade summary, recover it from the strict base-order
+    # lookup; if neither source yields a timestamp, abort instead of
+    # fabricating now() (the callers' ValueError handling keeps the
+    # open trade for retry).
     open_date_raw = (open_trade or {}).get("open_date")
     sold_amount = float((open_trade or {}).get("sold_amount") or 0.0)
     strict_open_timestamp = (
@@ -74,7 +76,20 @@ async def handle_unsellable_remainder(
     if strict_open_timestamp is not None:
         open_timestamp = float(strict_open_timestamp)
     elif snapshot.partial_amount > 0 or sold_amount > 0:
-        open_timestamp = await dependencies.resolve_open_timestamp(snapshot.symbol)
+        base_orders = await dependencies.trades.get_trade_by_ordertype_strict(
+            snapshot.symbol, baseorder=True
+        )
+        recovered = (
+            parse_date_to_ms(str(base_orders[0]["timestamp"]))
+            if base_orders and base_orders[0].get("timestamp") is not None
+            else None
+        )
+        if recovered is None:
+            raise ValueError(
+                "Cannot archive an unsellable remainder without a reliable "
+                "open timestamp for the closed-trade summary."
+            )
+        open_timestamp = float(recovered)
     else:
         open_timestamp = None
     context = build_unsellable_remainder_context(
