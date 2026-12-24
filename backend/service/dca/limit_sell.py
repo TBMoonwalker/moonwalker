@@ -38,6 +38,7 @@ def build_market_fallback_status(
     exchange_order_id: str | None = None,
     minimum_notional: float | None = None,
     estimated_notional: float | None = None,
+    precision: int | None = None,
 ) -> MarketFallbackStatus:
     """Build a status payload that signals market fallback handling."""
     return {
@@ -49,6 +50,7 @@ def build_market_fallback_status(
         "remaining_amount": float(remaining_amount),
         "partial_filled_amount": float(partial_filled_amount),
         "partial_avg_price": float(partial_avg_price),
+        **({"precision": int(precision)} if precision is not None else {}),
         **(
             {"unsellable_min_notional": float(minimum_notional)}
             if minimum_notional is not None
@@ -85,6 +87,7 @@ def build_partial_status_from_fallback(
             if fallback_status.get("unsellable_estimated_notional") is not None
             else None
         ),
+        precision=fallback_status.get("precision"),
     )
 
     order_id = fallback_status.get("exchange_order_id")

@@ -1450,6 +1450,7 @@ async def persist_unsellable_remainder(
     *,
     partial_amount: float = 0.0,
     partial_proceeds: float = 0.0,
+    precision: int | None = None,
     sell_executions: Iterable[Mapping[str, Any]] | None = None,
     closed_trade_payload: ClosedTradeSummaryRecord | None = None,
     placement_operation_id: str | None = None,
@@ -1490,7 +1491,7 @@ async def persist_unsellable_remainder(
     ]
 
     async def _persist_unsellable_remainder() -> None:
-        nonlocal payload, closed_trade_payload
+        nonlocal payload, closed_trade_payload, precision
         async with in_transaction() as conn:
             await validate_repair_target_in_transaction(resolution, conn, symbol=symbol)
             await _validate_audit_only_placements_in_transaction(
@@ -1534,10 +1535,19 @@ async def persist_unsellable_remainder(
                 .values_list("precision", flat=True)
             )
             known_precisions = [p for p in precisions if isinstance(p, int) and p >= 0]
-            # Finest precision, not coarsest: stored precision is decimal
-            # places of historical amounts (CSV "2" is 0), so the min
-            # would impose a whole-unit lot step on fractional remainders.
-            precision = max(known_precisions) if known_precisions else None
+            # Prefer the exchange precision threaded from the sell
+            # path; stored precision is decimal places of historical
+            # amounts (CSV "2" is 0), so use the finest known only as
+            # a fallback, and never above 12 (an unbounded value would
+            # underflow the lot step to zero).
+            if isinstance(precision, int) and 0 <= precision <= 12:
+                pass
+            elif known_precisions:
+                precision = max(known_precisions)
+                if precision > 12:
+                    precision = None
+            else:
+                precision = None
             bought_total = float(bought_row.get("bought_total") or 0.0)
             bought_cost = float(bought_row.get("bought_cost") or 0.0)
             if bought_total > 0:
