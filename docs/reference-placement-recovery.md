@@ -124,7 +124,10 @@ free-balance-capped attempt reports only the available fraction, and
 archiving that fraction must not drop the locked remainder. Prior
 partial sells stay in the cost accounting and produce a closed-trade
 summary, and the dust read fails closed on a transient open-trade
-lookup error instead of archiving a zero-cost payload.
+lookup error instead of archiving a zero-cost payload. When the guard
+refuses an archival that follows a confirmed partial fill, the partial
+is booked separately and the remainder stays open for a later retry
+instead of stranding the confirmed sale.
 
 ## Recovery paths
 
