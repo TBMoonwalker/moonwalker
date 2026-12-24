@@ -278,6 +278,11 @@ async def test_orders_sell_triggers_monitoring_notification(monkeypatch) -> None
         )
         monkeypatch.setattr(
             lifecycle.trades,
+            "get_trade_by_ordertype_strict",
+            fake_get_trade_by_ordertype,
+        )
+        monkeypatch.setattr(
+            lifecycle.trades,
             "get_open_trades_by_symbol",
             fake_get_open_trades_by_symbol,
         )
