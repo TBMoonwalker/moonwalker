@@ -185,6 +185,11 @@ class _StatsTradeReader:
     async def get_trade_by_ordertype(self, _symbol: str, **_kwargs: Any) -> Any:
         return [{"timestamp": 1700000000000.0}]
 
+    async def get_trade_by_ordertype_strict(
+        self, _symbol: str, **_kwargs: Any
+    ) -> Any:
+        return [{"timestamp": 1700000000000.0}]
+
     async def get_open_trades_by_symbol(self, _symbol: str) -> Any:
         return [{"so_count": 2}]
 

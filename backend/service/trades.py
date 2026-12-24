@@ -280,6 +280,21 @@ class Trades:
 
         return trade
 
+    async def get_trade_by_ordertype_strict(
+        self, symbol: str, baseorder: bool = False
+    ) -> list[dict[str, Any]]:
+        """Return trade entries, propagating ORM errors instead of []."""
+        if baseorder:
+            return await model.Trades.filter(
+                Q(baseorder=True), Q(symbol=symbol), join_type="AND"
+            ).values()
+        return await model.Trades.filter(
+            Q(safetyorder=True),
+            Q(baseorder=False),
+            Q(symbol=symbol),
+            join_type="AND",
+        ).values()
+
     async def get_open_trades_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
         """Return open trades for a symbol."""
         return await self._execute_db(

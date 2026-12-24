@@ -559,8 +559,12 @@ async def resolve_open_timestamp(
     *,
     dependencies: DcaFinalizationContext,
 ) -> float:
-    """Resolve base-order timestamp for trade duration calculation."""
-    base_order = await dependencies.trades.get_trade_by_ordertype(
+    """Resolve base-order timestamp for trade duration calculation.
+
+    The strict lookup propagates ORM errors instead of returning [];
+    only a missing or malformed base-order row falls back to now().
+    """
+    base_order = await dependencies.trades.get_trade_by_ordertype_strict(
         symbol, baseorder=True
     )
     try:

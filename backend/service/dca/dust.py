@@ -19,7 +19,7 @@ from service.orders.exchange.evidence_types import PartialSellStatus
 from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import QuarantineResolution
 from service.trades import Trades
-from service.trading import trade_datetime_from_ms
+from service.trading import parse_date_to_ms, trade_datetime_from_ms
 
 
 @dataclass(frozen=True)
@@ -62,19 +62,20 @@ async def handle_unsellable_remainder(
         so_count = int(open_trade.get("so_count") or 0)
     else:
         so_count = await dependencies.resolve_so_count(snapshot.symbol)
-    # Prefer the strict-loaded row's open_date: the resolver re-reads
-    # leniently and fabricates now() on transient failures.
+    # Prefer the strict-loaded row's open_date (ISO text or epoch ms):
+    # the resolver re-reads and fabricates now() on failures. An
+    # unparseable date on a loaded row fails closed (no closed-trade
+    # summary) instead of falling back to a fabricated timestamp.
     open_date_raw = (open_trade or {}).get("open_date")
-    try:
-        strict_open_timestamp = float(open_date_raw) if open_date_raw else None
-    except (TypeError, ValueError):
-        strict_open_timestamp = None
+    sold_amount = float((open_trade or {}).get("sold_amount") or 0.0)
+    strict_open_timestamp = (
+        parse_date_to_ms(str(open_date_raw)) if open_date_raw else None
+    )
     if strict_open_timestamp is not None:
-        open_timestamp = strict_open_timestamp
-    elif (
-        snapshot.partial_amount > 0
-        or float((open_trade or {}).get("sold_amount") or 0.0) > 0
-    ):
+        open_timestamp = float(strict_open_timestamp)
+    elif open_trade is not None:
+        open_timestamp = None
+    elif snapshot.partial_amount > 0 or sold_amount > 0:
         open_timestamp = await dependencies.resolve_open_timestamp(snapshot.symbol)
     else:
         open_timestamp = None
