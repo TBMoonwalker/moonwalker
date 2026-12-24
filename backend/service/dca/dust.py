@@ -56,7 +56,12 @@ async def handle_unsellable_remainder(
         snapshot.symbol
     )
     open_trade = open_trade_rows[0] if open_trade_rows else None
-    so_count = await dependencies.resolve_so_count(snapshot.symbol)
+    # Prefer the strictly loaded row: the resolver re-reads leniently and
+    # would silently report 0 on a transient ORM error.
+    if open_trade is not None:
+        so_count = int(open_trade.get("so_count") or 0)
+    else:
+        so_count = await dependencies.resolve_so_count(snapshot.symbol)
     open_timestamp = (
         await dependencies.resolve_open_timestamp(snapshot.symbol)
         if snapshot.partial_amount > 0

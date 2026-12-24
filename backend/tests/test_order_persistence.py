@@ -2208,3 +2208,128 @@ async def test_persist_unsellable_remainder_materializes_and_normalizes_ids(
         assert accepted.state == PlacementIntentState.PERSISTED.value
     finally:
         await Tortoise.close_connections()
+
+
+async def _seed_buy_and_open_trade(tmp_path, *, bought: float, open_amount: float):
+    """Seed one buy ledger row and an open trade (amount may be stale)."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-guard.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    await model.Trades.create(
+        timestamp="1773580000000",
+        ordersize=bought * 10.0,
+        fee=0.0,
+        precision=3,
+        amount=bought,
+        amount_fee=0.0,
+        price=10.0,
+        symbol="GUARD/USDC",
+        orderid="buy-guard",
+        bot="guard_test",
+        ordertype="market",
+        baseorder=True,
+        safetyorder=False,
+        order_count=0,
+        so_percentage=None,
+        direction="long",
+        side="buy",
+        deal_id="deal-guard",
+    )
+    await model.OpenTrades.create(
+        symbol="GUARD/USDC",
+        deal_id="deal-guard",
+        amount=open_amount,
+        cost=open_amount * 10.0,
+        execution_history_complete=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_over_reported_inventory(
+    tmp_path,
+) -> None:
+    # Value: protects=the inventory guard is two-sided; fails_when=an
+    # over-reported remainder (actual > expected) archives and deletes the
+    # trade rows; why_new=only under-reporting was tested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1.0, open_amount=1.0)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 1.5,
+                "cost": 15.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+        assert await model.UnsellableTrades.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_accepts_precision_rounded_inventory(
+    tmp_path,
+) -> None:
+    # Value: protects=exchange precision rounding (1.2345 -> 1.234) does
+    # not block a legitimate dust archive; fails_when=the tolerance is
+    # tighter than one lot step; why_new=rounding case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1.2345, open_amount=1.2345)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 1.234,
+                "cost": 12.34,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.UnsellableTrades.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_uses_ledger_when_open_amount_stale(
+    tmp_path,
+) -> None:
+    # Value: protects=the guard derives bought inventory from the Trades
+    # ledger, not a stale OpenTrades.amount (safety buys lag statistics
+    # refresh); fails_when=stale amount 2.0 lets a 2-unit remainder archive
+    # a 100-unit ledger position; why_new=safety-buy-before-refresh case
+    # untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=100.0, open_amount=2.0)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 2.0,
+                "cost": 20.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+        assert await model.Trades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()

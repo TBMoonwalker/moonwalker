@@ -1510,17 +1510,49 @@ async def persist_unsellable_remainder(
                 )
             # The archive deletes every trade row for the symbol, so the
             # payload remainder must account for the whole sellable
-            # inventory (open amount - prior sold - this partial). A
-            # free-balance-capped fallback reports only the available
-            # fraction; archiving it would drop the locked remainder.
-            expected_remaining = (
-                float(open_trade.amount or 0.0)
-                - float(open_trade.sold_amount or 0.0)
-                - float(partial_amount)
+            # inventory (bought - prior sold - this partial). Derive the
+            # bought total from the Trades ledger, which is written in the
+            # same transaction as each buy: OpenTrades.amount lags behind
+            # safety buys until statistics refresh. Prior sold takes the
+            # larger of the open-trade bookkeeping and the booked sell
+            # executions, so neither source can understate what was sold.
+            # Positions with no ledger rows (legacy/imported) fall back to
+            # the open-trade amount. A free-balance-capped fallback reports
+            # only the available fraction; archiving it would drop the
+            # locked remainder. The comparison is two-sided: an
+            # over-reported remainder would archive inventory that was
+            # never bought. The 2% tolerance absorbs exchange precision
+            # rounding of the reported remainder, not balance capping.
+            ledger_totals = await (
+                model.Trades.filter(symbol=symbol)
+                .using_db(conn)
+                .annotate(bought_total=Sum("amount"))
+                .values_list("bought_total", flat=True)
             )
+            bought_total = float(ledger_totals[0] or 0.0) if ledger_totals else 0.0
+            if bought_total > 0:
+                base_total = bought_total
+            else:
+                base_total = float(open_trade.amount or 0.0)
+            execution_sold_totals = await (
+                model.TradeExecutions.filter(deal_id=deal_id, side="sell")
+                .using_db(conn)
+                .annotate(sold_total=Sum("amount"))
+                .values_list("sold_total", flat=True)
+            )
+            execution_sold = (
+                float(execution_sold_totals[0] or 0.0) if execution_sold_totals else 0.0
+            )
+            prior_sold = max(float(open_trade.sold_amount or 0.0), execution_sold)
+            expected_remaining = base_total - prior_sold - float(partial_amount)
             actual_remaining = float(payload.get("amount") or 0.0)
-            if expected_remaining - actual_remaining > max(
-                1e-9, abs(expected_remaining) * 1e-9
+            if (
+                not math.isfinite(expected_remaining)
+                or not math.isfinite(actual_remaining)
+                or expected_remaining < 0
+                or actual_remaining < 0
+                or abs(expected_remaining - actual_remaining)
+                > max(1e-9, abs(expected_remaining) * 0.02)
             ):
                 raise ValueError(
                     "Cannot archive an unsellable remainder that does not "

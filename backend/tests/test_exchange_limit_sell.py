@@ -1,11 +1,14 @@
 """Tests for limit sell helper utilities."""
 
+from typing import cast
+
 import pytest
 from service.dca.limit_sell import (
     build_market_fallback_status,
     build_partial_status_from_fallback,
     get_limit_sell_timeout_seconds,
 )
+from service.orders.exchange.evidence_types import MarketFallbackStatus
 
 
 def test_get_limit_sell_timeout_seconds_validates_values() -> None:
@@ -55,15 +58,20 @@ def test_build_partial_status_from_fallback_uses_default_symbol() -> None:
 # None/missing is coerced to 0.0; why_new=previously untested propagation;
 # seam=none; no_claim=pure unit test, no DB
 def test_build_partial_status_from_fallback_propagates_min_notional() -> None:
+    # The numeric-string min notional is the deliberately malformed input
+    # under test; cast past the TypedDict so mypy accepts it.
     partial = build_partial_status_from_fallback(
-        {
-            "symbol": "XPL/USDC",
-            "remaining_amount": 1.0,
-            "partial_filled_amount": 0.0,
-            "partial_avg_price": 0.0,
-            "unsellable_min_notional": "5.0",
-            "unsellable_estimated_notional": 2.5,
-        },
+        cast(
+            "MarketFallbackStatus",
+            {
+                "symbol": "XPL/USDC",
+                "remaining_amount": 1.0,
+                "partial_filled_amount": 0.0,
+                "partial_avg_price": 0.0,
+                "unsellable_min_notional": "5.0",
+                "unsellable_estimated_notional": 2.5,
+            },
+        ),
         default_symbol="ETH/USDT",
     )
 
