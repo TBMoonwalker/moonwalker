@@ -1513,32 +1513,28 @@ async def persist_unsellable_remainder(
             # The archive deletes every trade row, so the remainder must
             # account for the whole sellable inventory. Derive bought
             # from the Trades ledger (written with each buy; OpenTrades
-            # lags safety buys until statistics refresh), deal-scoped
-            # with a symbol fallback for unscoped rows; prior sold is
-            # the larger of bookkeeping and booked sell executions.
-            # No-ledger positions fall back to the open-trade amount.
+            # lags safety buys until statistics refresh). The sum is
+            # symbol-wide: every close path deletes by symbol, and CSV
+            # imports write rows without a deal_id, so deal-scoping
+            # would miss imported inventory. Prior sold is the larger
+            # of bookkeeping and booked sell executions. No-ledger
+            # positions fall back to the open-trade amount.
             # Two-sided: a capped fallback under-reports, a stale
-            # snapshot over-reports. Tolerance is two lot steps when
-            # precision is known (precision rounding only), else 2%.
-            async def _ledger_bought(query):
-                totals = await (
-                    query.using_db(conn)
-                    .annotate(bought_total=Sum("amount"), bought_cost=Sum("ordersize"))
-                    .values("bought_total", "bought_cost")
-                )
-                precisions = await query.using_db(conn).values_list(
-                    "precision", flat=True
-                )
-                known = [p for p in precisions if isinstance(p, int) and p >= 0]
-                return (totals[0] if totals else {}), (min(known) if known else None)
-
-            bought_row, precision = await _ledger_bought(
-                model.Trades.filter(deal_id=deal_id, symbol=symbol)
+            # snapshot over-reports.
+            totals = await (
+                model.Trades.filter(symbol=symbol)
+                .using_db(conn)
+                .annotate(bought_total=Sum("amount"), bought_cost=Sum("ordersize"))
+                .values("bought_total", "bought_cost")
             )
-            if not float(bought_row.get("bought_total") or 0.0) > 0:
-                bought_row, precision = await _ledger_bought(
-                    model.Trades.filter(symbol=symbol)
-                )
+            bought_row = totals[0] if totals else {}
+            precisions = await (
+                model.Trades.filter(symbol=symbol)
+                .using_db(conn)
+                .values_list("precision", flat=True)
+            )
+            known_precisions = [p for p in precisions if isinstance(p, int) and p >= 0]
+            precision = min(known_precisions) if known_precisions else None
             bought_total = float(bought_row.get("bought_total") or 0.0)
             bought_cost = float(bought_row.get("bought_cost") or 0.0)
             if bought_total > 0:
@@ -1558,15 +1554,28 @@ async def persist_unsellable_remainder(
             expected_remaining = base_total - prior_sold - float(partial_amount)
             actual_remaining = float(payload.get("amount") or 0.0)
             if isinstance(precision, int) and precision >= 0:
-                tolerance = max(1e-9, 2.0 * 10.0**-precision)
+                # Accept only the expected remainder as the exchange
+                # would round it (floored or nearest lot step); a
+                # free-balance cap even one step below is not rounding.
+                step = 10.0**-precision
+                rounded_candidates = (
+                    math.floor(expected_remaining / step + 1e-9) * step,
+                    round(expected_remaining, precision),
+                )
+                within = any(
+                    abs(actual_remaining - candidate) <= 1e-9
+                    for candidate in rounded_candidates
+                )
             else:
-                tolerance = max(1e-9, abs(expected_remaining) * 0.02)
+                within = abs(expected_remaining - actual_remaining) <= max(
+                    1e-9, abs(expected_remaining) * 0.02
+                )
             if (
                 not math.isfinite(expected_remaining)
                 or not math.isfinite(actual_remaining)
                 or expected_remaining < 0
                 or actual_remaining < 0
-                or abs(expected_remaining - actual_remaining) > tolerance
+                or not within
             ):
                 raise ValueError(
                     "Cannot archive an unsellable remainder that does not "

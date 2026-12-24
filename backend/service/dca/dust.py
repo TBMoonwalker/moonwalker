@@ -62,10 +62,10 @@ async def handle_unsellable_remainder(
         so_count = int(open_trade.get("so_count") or 0)
     else:
         so_count = await dependencies.resolve_so_count(snapshot.symbol)
-    # Prefer the strict-loaded row's open_date (ISO text or epoch ms):
-    # the resolver re-reads and fabricates now() on failures. An
-    # unparseable date on a loaded row fails closed (no closed-trade
-    # summary) instead of falling back to a fabricated timestamp.
+    # Prefer the strict-loaded row's open_date (ISO text or epoch ms);
+    # when it is missing or unparseable, fall back to the strict
+    # base-order lookup (the resolver now propagates ORM errors and
+    # only substitutes now() when no base-order row exists).
     open_date_raw = (open_trade or {}).get("open_date")
     sold_amount = float((open_trade or {}).get("sold_amount") or 0.0)
     strict_open_timestamp = (
@@ -73,8 +73,6 @@ async def handle_unsellable_remainder(
     )
     if strict_open_timestamp is not None:
         open_timestamp = float(strict_open_timestamp)
-    elif open_trade is not None:
-        open_timestamp = None
     elif snapshot.partial_amount > 0 or sold_amount > 0:
         open_timestamp = await dependencies.resolve_open_timestamp(snapshot.symbol)
     else:

@@ -2367,6 +2367,114 @@ async def test_persist_unsellable_remainder_rewrites_cost_from_ledger(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_one_step_balance_cap(
+    tmp_path,
+) -> None:
+    # Value: protects=a free-balance cap one lot step below the expected
+    # remainder is not precision rounding; fails_when=a step tolerance
+    # accepts 0.499 for 0.500; why_new=one-step cap untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=0.5, open_amount=0.5)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.499,
+                "cost": 4.99,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_counts_csv_rows_without_deal_id(
+    tmp_path,
+) -> None:
+    # Value: protects=CSV-imported Trades rows (no deal_id) count toward
+    # bought inventory once a safety buy sets a deal; fails_when=a
+    # deal-scoped sum sees only the 2-unit safety buy and accepts a
+    # 2-unit remainder for a 100-unit position; why_new=CSV case
+    # untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-csv.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=980.0,
+            fee=0.0,
+            precision=3,
+            amount=98.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="CSV/USDC",
+            orderid="csv-signal-CSV-1773580000000-0",
+            bot="csv_signal",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id=None,
+        )
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=20.0,
+            fee=0.0,
+            precision=3,
+            amount=2.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="CSV/USDC",
+            orderid="so-1",
+            bot="asap_CSV/USDC",
+            ordertype="market",
+            baseorder=False,
+            safetyorder=True,
+            order_count=1,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-csv",
+        )
+        await model.OpenTrades.create(
+            symbol="CSV/USDC",
+            deal_id="deal-csv",
+            amount=2.0,
+            cost=20.0,
+            execution_history_complete=True,
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "CSV/USDC",
+                "amount": 2.0,
+                "cost": 20.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("CSV/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="CSV/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_rejects_cap_within_two_percent(
     tmp_path,
 ) -> None:
