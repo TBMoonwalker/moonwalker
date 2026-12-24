@@ -1544,28 +1544,40 @@ async def persist_unsellable_remainder(
                 base_total = bought_total
             else:
                 base_total = float(open_trade.amount or 0.0)
-            execution_sold_totals = await (
+            execution_totals = await (
                 model.TradeExecutions.filter(deal_id=deal_id, side="sell")
                 .using_db(conn)
-                .annotate(sold_total=Sum("amount"))
-                .values_list("sold_total", flat=True)
+                .annotate(sold_total=Sum("amount"), proceeds_total=Sum("ordersize"))
+                .values("sold_total", "proceeds_total")
             )
-            execution_sold = (
-                float(execution_sold_totals[0] or 0.0) if execution_sold_totals else 0.0
-            )
-            prior_sold = max(float(open_trade.sold_amount or 0.0), execution_sold)
+            execution_row = execution_totals[0] if execution_totals else {}
+            execution_sold = float(execution_row.get("sold_total") or 0.0)
+            execution_proceeds = float(execution_row.get("proceeds_total") or 0.0)
+            booked_sold = float(open_trade.sold_amount or 0.0)
+            # Booked executions and open-trade bookkeeping must agree;
+            # archiving on a stale sold total would drop realized sales
+            # from the closed-trade summary.
+            if execution_sold - booked_sold > max(1e-9, abs(booked_sold) * 0.02):
+                raise ValueError(
+                    "Cannot archive an unsellable remainder: booked sell "
+                    f"executions ({execution_sold}) exceed the open trade's "
+                    f"sold amount ({booked_sold})."
+                )
+            prior_sold = max(booked_sold, execution_sold)
             expected_remaining = base_total - prior_sold - float(partial_amount)
             actual_remaining = float(payload.get("amount") or 0.0)
             if isinstance(precision, int) and precision >= 0:
-                # Accept only the expected remainder as the exchange
-                # would round it (floored or nearest lot step); a
-                # free-balance cap even one step below is not rounding.
+                # Accept an exact remainder, or the expected remainder
+                # as the exchange would round it (floored or nearest
+                # lot step); a free-balance cap even one step below
+                # is not rounding. Stored precision is decimal places
+                # of historical amounts, so exact matches bypass it.
                 step = 10.0**-precision
                 rounded_candidates = (
                     math.floor(expected_remaining / step + 1e-9) * step,
                     round(expected_remaining, precision),
                 )
-                within = any(
+                within = abs(actual_remaining - expected_remaining) <= 1e-9 or any(
                     abs(actual_remaining - candidate) <= 1e-9
                     for candidate in rounded_candidates
                 )
@@ -1615,13 +1627,24 @@ async def persist_unsellable_remainder(
                     closed_trade_payload["avg_price"] = (
                         bought_cost / bought_total if bought_total > 0 else 0.0
                     )
-                    proceeds = float(
-                        closed_trade_payload.get("tp_price") or 0.0
-                    ) * float(closed_trade_payload.get("amount") or 0.0)
-                    closed_trade_payload["profit"] = proceeds - sold_cost
-                    closed_trade_payload["profit_percent"] = (
-                        ((proceeds - sold_cost) / sold_cost) * 100 if sold_cost else 0.0
-                    )
+                    # Recompute profit only from authoritative proceeds:
+                    # booked executions plus this partial. Without a
+                    # price source, keep the upstream profit intact.
+                    if (
+                        execution_proceeds > 0
+                        or float(closed_trade_payload.get("tp_price") or 0.0) > 0
+                    ):
+                        proceeds = execution_proceeds + float(partial_proceeds or 0.0)
+                        if proceeds <= 0:
+                            proceeds = float(
+                                closed_trade_payload.get("tp_price") or 0.0
+                            ) * float(closed_trade_payload.get("amount") or 0.0)
+                        closed_trade_payload["profit"] = proceeds - sold_cost
+                        closed_trade_payload["profit_percent"] = (
+                            ((proceeds - sold_cost) / sold_cost) * 100
+                            if sold_cost
+                            else 0.0
+                        )
             if partial_amount > 0:
                 history_complete = history_complete and bool(execution_rows)
                 ledger_rows = execution_rows or [
