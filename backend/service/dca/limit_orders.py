@@ -1,6 +1,5 @@
 """Limit sell order placement helpers."""
 
-import math
 from typing import Any
 
 import ccxt.async_support as ccxt
@@ -8,25 +7,8 @@ from service.dca.limit_sell import build_market_fallback_status
 from service.dca.sell_status import build_partial_sell_status
 from service.orders.exchange.contexts import LimitSellPlacementContext
 from service.orders.exchange.evidence_types import ExchangeOrderPayload
+from service.orders.exchange.helpers import exchange_amount_precision
 from service.orders.exchange.orders_limit import ExchangeLimitOrderManager
-
-
-def _exchange_amount_precision(exchange: Any, symbol: str) -> int | None:
-    """Return the exchange amount precision (decimal places) for a symbol."""
-    try:
-        raw = exchange.market(symbol)["precision"]["amount"]
-    except (ccxt.BaseError, TypeError, ValueError, KeyError, AttributeError):
-        return None
-    if isinstance(raw, int) and raw >= 0:
-        return raw
-    try:
-        step = float(raw)
-    except (TypeError, ValueError):
-        return None
-    if step <= 0 or step > 1:
-        return None
-    places = round(-math.log10(step))
-    return places if 0 <= places <= 12 else None
 
 
 class DcaLimitOrderManager(ExchangeLimitOrderManager):
@@ -95,7 +77,7 @@ class DcaLimitOrderManager(ExchangeLimitOrderManager):
                 unsellable=True,
                 unsellable_reason="amount_precision",
                 unsellable_estimated_notional=estimated_notional,
-                precision=_exchange_amount_precision(exchange, resolved_symbol),
+                precision=exchange_amount_precision(exchange, resolved_symbol),
             )
         limit_price = await self.resolve_limit_sell_price(
             order=order,
@@ -125,7 +107,7 @@ class DcaLimitOrderManager(ExchangeLimitOrderManager):
                 fallback_reason="minimum_notional",
                 minimum_notional=min_notional,
                 estimated_notional=estimated_notional,
-                precision=_exchange_amount_precision(exchange, resolved_symbol),
+                precision=exchange_amount_precision(exchange, resolved_symbol),
             )
 
         self._logger.info(
@@ -145,7 +127,7 @@ class DcaLimitOrderManager(ExchangeLimitOrderManager):
                 symbol=resolved_symbol,
                 remaining_amount=float(amount_value),
                 fallback_reason="limit_order_placement_failed",
-                precision=_exchange_amount_precision(exchange, resolved_symbol),
+                precision=exchange_amount_precision(exchange, resolved_symbol),
             )
 
         sell_order = dict(order)

@@ -19,7 +19,7 @@ from service.orders.exchange.contexts import (
     SellRoutingContext,
 )
 from service.orders.exchange.evidence_types import ExchangeOrderPayload
-from service.orders.exchange.helpers import safe_float
+from service.orders.exchange.helpers import exchange_amount_precision, safe_float
 from service.orders.exchange.orders_sell import ExchangeSellManager
 from tenacity import TryAgain
 
@@ -67,6 +67,7 @@ class DcaSellManager(ExchangeSellManager):
                     unsellable_estimated_notional=order_status.get(
                         "unsellable_estimated_notional"
                     ),
+                    precision=order_status.get("precision"),
                 )
 
             if not bool(order_status.get("limit_cancel_confirmed", False)):
@@ -348,6 +349,7 @@ class DcaSellManager(ExchangeSellManager):
                         unsellable_reason="minimum_notional",
                         unsellable_min_notional=float(min_notional or 0.0),
                         unsellable_estimated_notional=float(estimated_notional),
+                        precision=exchange_amount_precision(exchange, resolved_symbol),
                     )
 
             trade = await self.submit_market_sell_once(
@@ -394,6 +396,7 @@ class DcaSellManager(ExchangeSellManager):
                     remaining_amount=float(order.get("total_amount") or 0.0),
                     unsellable=True,
                     unsellable_reason="minimum_notional",
+                    precision=exchange_amount_precision(exchange, resolved_symbol),
                 )
 
             self._logger.error(

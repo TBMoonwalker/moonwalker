@@ -2,6 +2,7 @@
 
 from service.orders.exchange.helpers import (
     aggregate_matched_trades,
+    exchange_amount_precision,
     extract_free_amount,
     is_matching_order_id,
     precision_step_for_amount,
@@ -57,6 +58,29 @@ def test_precision_step_for_amount_ignores_trailing_zeroes() -> None:
     assert precision_step_for_amount("12") == 1.0
     assert precision_step_for_amount("12.3400") == 0.01
     assert precision_step_for_amount("12.0000") == 1.0
+
+
+class _FakeExchange:
+    def __init__(self, raw) -> None:
+        self._raw = raw
+
+    def market(self, symbol: str):
+        return {"precision": {"amount": self._raw}}
+
+
+def test_exchange_amount_precision_accepts_decimal_places_and_steps() -> None:
+    assert exchange_amount_precision(_FakeExchange(4), "BTC/USDT") == 4
+    assert exchange_amount_precision(_FakeExchange(0), "BTC/USDT") == 0
+    assert exchange_amount_precision(_FakeExchange(0.001), "BTC/USDT") == 3
+    assert exchange_amount_precision(_FakeExchange(1.0), "BTC/USDT") == 0
+
+
+def test_exchange_amount_precision_rejects_unusable_values() -> None:
+    assert exchange_amount_precision(_FakeExchange(-1), "BTC/USDT") is None
+    assert exchange_amount_precision(_FakeExchange(0.0), "BTC/USDT") is None
+    assert exchange_amount_precision(_FakeExchange(2.0), "BTC/USDT") is None
+    assert exchange_amount_precision(_FakeExchange(1e-13), "BTC/USDT") is None
+    assert exchange_amount_precision(_FakeExchange("x"), "BTC/USDT") is None
 
 
 def test_safe_float_returns_none_for_invalid_values() -> None:

@@ -1457,7 +1457,7 @@ async def persist_unsellable_remainder(
     placement_operation_ids: Iterable[str] | None = None,
     audit_only_operation_ids: Iterable[str] | None = None,
     resolution: QuarantineResolution | None = None,
-) -> None:
+) -> float | None:
     """Atomically persist a partial close, remainder, and placement state.
 
     ``placement_operation_id``/``placement_operation_ids`` name executed
@@ -1490,7 +1490,7 @@ async def persist_unsellable_remainder(
         if isinstance(execution, Mapping)
     ]
 
-    async def _persist_unsellable_remainder() -> None:
+    async def _persist_unsellable_remainder() -> float | None:
         nonlocal payload, closed_trade_payload, precision
         async with in_transaction() as conn:
             await validate_repair_target_in_transaction(resolution, conn, symbol=symbol)
@@ -1656,6 +1656,15 @@ async def persist_unsellable_remainder(
                             proceeds = float(
                                 closed_trade_payload.get("tp_price") or 0.0
                             ) * float(closed_trade_payload.get("amount") or 0.0)
+                        # Keep the closed summary on the same
+                        # authoritative totals as the cost/profit
+                        # rewrite, so a stale booked sold amount does
+                        # not leave the record understating what sold.
+                        sold_total = prior_sold + float(partial_amount or 0.0)
+                        closed_trade_payload["amount"] = sold_total
+                        closed_trade_payload["tp_price"] = (
+                            proceeds / sold_total if sold_total > 0 else 0.0
+                        )
                         closed_trade_payload["profit"] = proceeds - sold_cost
                         closed_trade_payload["profit_percent"] = (
                             ((proceeds - sold_cost) / sold_cost) * 100
@@ -1723,9 +1732,11 @@ async def persist_unsellable_remainder(
                 conn,
                 **({"resolution": resolution} if resolution else {}),
             )
+        return float(payload.get("amount") or 0.0)
 
-    await run_sqlite_write_with_retry(
+    committed_amount = await run_sqlite_write_with_retry(
         _persist_unsellable_remainder,
         f"persisting unsellable remainder for {symbol}",
     )
     await invalidate_analytics_overview_cache()
+    return committed_amount

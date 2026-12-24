@@ -2611,3 +2611,62 @@ async def test_persist_unsellable_remainder_uses_ledger_when_open_amount_stale(
         assert await model.Trades.filter(symbol="GUARD/USDC").count() == 1
     finally:
         await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_aligns_closed_amount_with_proceeds(
+    tmp_path,
+) -> None:
+    # Value: protects=when booked executions exceed booked sold_amount by
+    # up to the 2% tolerance, the closed record's amount and tp_price use
+    # the same authoritative totals as the recomputed cost/profit;
+    # fails_when=amount stays at the booked 90 while proceeds use 91
+    # executed units, leaving 99 of 100 units accounted for; why_new=
+    # within-tolerance stale-bookkeeping case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=100.0, open_amount=100.0)
+    open_trade = await model.OpenTrades.get(symbol="GUARD/USDC")
+    open_trade.sold_amount = 90.0
+    open_trade.sold_proceeds = 900.0
+    await open_trade.save()
+    await model.TradeExecutions.create(
+        deal_id="deal-guard",
+        symbol="GUARD/USDC",
+        side="sell",
+        role="tp_sell",
+        timestamp="1773580001000",
+        price=10.0,
+        amount=91.0,
+        ordersize=910.0,
+    )
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 8.0,
+                "cost": 80.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC",
+            payload,
+            partial_amount=1.0,
+            partial_proceeds=11.0,
+            closed_trade_payload={
+                "symbol": "GUARD/USDC",
+                "amount": 90.0,
+                "tp_price": 10.0,
+                "cost": 900.0,
+                "profit": 0.0,
+            },
+        )
+        closed = await model.ClosedTrades.get(symbol="GUARD/USDC")
+        assert closed.amount == pytest.approx(92.0)
+        assert closed.tp_price == pytest.approx(921.0 / 92.0)
+        assert closed.profit == pytest.approx(1.0)
+    finally:
+        await Tortoise.close_connections()

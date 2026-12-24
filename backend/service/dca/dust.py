@@ -101,7 +101,7 @@ async def handle_unsellable_remainder(
         unsellable_since=closed_at.isoformat(),
     )
 
-    await persist_unsellable_remainder(
+    committed_amount = await persist_unsellable_remainder(
         snapshot.symbol,
         context.unsellable_payload,
         partial_amount=context.partial_amount,
@@ -120,6 +120,14 @@ async def handle_unsellable_remainder(
     )
     await dependencies.trades.invalidate_trade_caches()
 
+    remaining_amount = (
+        committed_amount
+        if isinstance(committed_amount, (int, float))
+        else context.remaining_amount
+    )
+    if isinstance(committed_amount, (int, float)):
+        context.monitor_payload["remaining_amount"] = committed_amount
+
     if not context.already_notified:
         await dependencies.monitoring.notify_trade(
             "trade.unsellable_notional",
@@ -130,7 +138,7 @@ async def handle_unsellable_remainder(
         "Marked %s remainder as unsellable (reason=%s, remaining=%s, min_notional=%s, estimated_notional=%s).",
         context.symbol,
         context.reason,
-        context.remaining_amount,
+        remaining_amount,
         context.min_notional,
         context.estimated_notional,
     )
