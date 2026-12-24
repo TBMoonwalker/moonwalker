@@ -8,6 +8,10 @@ from service.dca.limit_sell import (
     build_partial_status_from_fallback,
     get_limit_sell_timeout_seconds,
 )
+from service.dca.sell_status import (
+    build_partial_sell_status,
+    combine_partial_sell_statuses,
+)
 from service.orders.exchange.evidence_types import MarketFallbackStatus
 
 
@@ -101,3 +105,32 @@ def test_build_partial_status_from_fallback_propagates_min_notional() -> None:
     )
     assert missing["unsellable_min_notional"] is None
     assert missing["unsellable_estimated_notional"] is None
+
+
+# Value: protects=combine_partial_sell_statuses forwards the market
+# fallback's exchange precision so the inventory guard uses the lot
+# step, not historical decimal places; fails_when=precision is dropped
+# and a capped remainder is accepted as whole-unit rounding;
+# why_new=combined limit+market fallback path untested; seam=none;
+# no_claim=pure unit test, no DB
+def test_combine_partial_sell_statuses_forwards_precision() -> None:
+    second = build_partial_sell_status(
+        symbol="BTC/USDT",
+        partial_amount=0.6,
+        partial_avg_price=100.0,
+        remaining_amount=1.0,
+        unsellable=True,
+        unsellable_reason="minimum_notional",
+        precision=1,
+    )
+    combined = combine_partial_sell_statuses(
+        symbol="BTC/USDT",
+        first_partial_amount=0.4,
+        first_partial_price=100.0,
+        second_status=second,
+    )
+
+    assert combined["precision"] == 1
+    assert combined["partial_filled_amount"] == pytest.approx(1.0)
+    assert combined["remaining_amount"] == pytest.approx(1.0)
+    assert combined["unsellable"] is True

@@ -2670,3 +2670,35 @@ async def test_persist_unsellable_remainder_aligns_closed_amount_with_proceeds(
         assert closed.profit == pytest.approx(1.0)
     finally:
         await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_cap_at_exact_step_boundary(
+    tmp_path,
+) -> None:
+    # Value: protects=the lot-step floor uses exact decimal
+    # arithmetic, so a remainder one step below an exact multiple
+    # of the step is a balance cap, not rounding; fails_when=binary
+    # float division lands just below 1000.0 / 1e-5 and the floor
+    # candidate becomes 999.99999, accepting the cap; why_new=float
+    # boundary untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1000.0, open_amount=1000.0)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 999.99999,
+                "cost": 9999.9999,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, precision=5
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()

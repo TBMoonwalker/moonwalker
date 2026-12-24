@@ -6,6 +6,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
+from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -1582,10 +1583,19 @@ async def persist_unsellable_remainder(
                 # lot step); a free-balance cap even one step below
                 # is not rounding. Stored precision is decimal places
                 # of historical amounts, so exact matches bypass it.
-                step = 10.0**-precision
+                # Decimal arithmetic: binary float division can land
+                # just below an exact step boundary (1000.0 / 1e-5 is
+                # 99999999.99999999) and floor one step too low.
+                step = Decimal(1).scaleb(-precision)
+                expected_decimal = Decimal(str(expected_remaining))
                 rounded_candidates = (
-                    math.floor(expected_remaining / step + 1e-9) * step,
-                    round(expected_remaining, precision),
+                    float(
+                        (expected_decimal / step).to_integral_value(
+                            rounding=ROUND_FLOOR
+                        )
+                        * step
+                    ),
+                    float(expected_decimal.quantize(step, rounding=ROUND_HALF_EVEN)),
                 )
                 within = abs(actual_remaining - expected_remaining) <= 1e-9 or any(
                     abs(actual_remaining - candidate) <= 1e-9

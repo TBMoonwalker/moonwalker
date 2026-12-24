@@ -164,6 +164,7 @@ def combine_partial_sell_statuses(
         unsellable_estimated_notional=_optional_float(
             second_status.get("unsellable_estimated_notional")
         ),
+        precision=second_status.get("precision"),
     )
 
 
