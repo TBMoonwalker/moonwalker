@@ -10,10 +10,15 @@ merged slice #6 at `35924cc9`. [CI](https://github.com/TBMoonwalker/moonwalker/a
 and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51387865118)
 passed on `main`.
 
-**Recommended order** — Address take-profit (TP) accounting first, then
-startup reconciliation and minimum-notional archival. Use a separate PR
-for each trading P1 and a separate test-only PR for the guard rules. The local
-Playwright Firefox P1 below stays in a dedicated dependency change.
+**Next P1** — Protect acknowledged take-profit (TP) sells during startup
+reconciliation. TP failure accounting merged in
+[PR #244](https://github.com/TBMoonwalker/moonwalker/pull/244) at `7211b338`.
+[CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51526408441)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51526407597)
+passed on `main`.
+
+Keep minimum-notional archival in the next trading PR, the internal orders
+guards in a test-only PR and the local Firefox P1 in a dependency change.
 
 #### Phase 4 completion checks
 
@@ -31,7 +36,16 @@ Playwright Firefox P1 below stays in a dedicated dependency change.
   exchange boundary stubbed, and retry the same operation. Verify durable
   trade and intent state and no duplicate exchange effect. A same-session
   retry or the crash worker alone cannot establish this.
-- [ ] Record passing regression tests for all three trading P1s and recheck the
+- [x] Verify TP accounting rollback and fresh-lifecycle operator repair
+  in `test_order_persistence.py`, `test_orders_tp_limit_prearm.py` and
+  `test_placement_repair.py`. The startup replay check above remains open.
+- [x] Verify acknowledged TP sells stay quarantined on lookup misses
+  (`tp_limit_sell_guard_evidence` in `intents.py`, wired into
+  `reconciliation.py` and `repair.py`; fresh-lifecycle proof in
+  `test_placement_reconciliation.py` and miss-then-resolution proof in
+  `test_placement_repair.py`).
+- [ ] Verify minimum-notional archival and retry after restart.
+- [ ] Recheck the
   [migration plan](docs/designs/backend-target-architecture.md#migration-phases)
   before marking Phase 4 complete.
 
@@ -40,6 +54,62 @@ For each PR run the focused tests below, `test_context_dependency_guards.py`,
 [module mapping](docs/designs/backend-target-architecture.md#module-mapping)
 and coverage thresholds aligned with any moves. Run
 `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
+
+#### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
+
+**Status** — Implemented (pending shipment gate).
+
+**Outcome (2026-12-24):** `tp_limit_sell_guard_evidence` in
+`orders/placement/intents.py` distinguishes TP from ordinary limit sells
+by the recorded `sell_reason`/`limit_price` from both `dca/order_lifecycle.py`
+sell paths (`take_profit_prearm`, `take_profit` with a positive limit
+price, and `trailing_take_profit` are TP; `stop_loss`, `autopilot_timeout`,
+and `manual_sell` are ordinary; missing/unknown reasons (signal exits
+persist `sell_reason=None`) and priceless `take_profit` are ambiguous and
+fail closed). Startup reconciliation quarantines acknowledged TP/ambiguous
+rows under `tp_limit_sell_unconfirmed` (acknowledged includes an
+`ACCEPTED` `local_finalization_pending` row without an exchange id;
+never-acknowledged rows keep the definitive miss release); operator repair
+holds TP/ambiguous rows on a repeat miss
+instead of `operator_repair_identity_not_found`, exiting only on verified
+exchange evidence or explicit dismissal. Regression proof: fresh
+`DcaOrderLifecycle` + `PlacementRecoveryEntry` double-restart in
+`test_placement_reconciliation.py`, miss-then-open-resolution and
+retry-once proof in `test_placement_repair.py`, and the predicate unit
+test. Behavior documented in
+[docs/reference-placement-recovery.md](docs/reference-placement-recovery.md).
+
+**Failure** — In `orders/placement/reconciliation.py`, a typed `NOT_FOUND`
+lookup can turn an `ACCEPTED` proactive TP sell with an exchange order ID
+into terminal `REJECTED` (`exchange_identity_not_found`). The order may still
+be live. The current `manual_limit_guard_evidence` in `intents.py` identifies
+marked manual limit buys only.
+
+**Scope** — Quarantine the acknowledged TP sell on startup. Keep its
+operation and exchange IDs, block readiness and prevent duplicate placement.
+Check the recorded request and intent fields from both sell paths in
+`dca/order_lifecycle.py`. Both proactive TP and ordinary limit sells use
+`PlacementAction.LIMIT_SELL`, so document how the guard distinguishes them
+and handles ambiguous evidence. Preserve the existing manual-buy rules.
+
+**Repair** — Cover the second lookup in `orders/placement/repair.py`.
+A repeat miss must keep this quarantine in place instead of releasing it
+as `operator_repair_identity_not_found`. Preserve resolution through verified
+exchange evidence or explicit operator dismissal.
+
+**Acceptance tests**
+
+- In `test_placement_reconciliation.py`, persist an acknowledged TP sell
+  in temporary SQLite. Restart with a fresh `DcaOrderLifecycle` and real
+  `PlacementRecoveryEntry.reconcile_placement_intents`. Stub the exchange
+  lookup to return `NOT_FOUND`. Assert durable quarantine, inclusion in
+  `action_required`, `ready=False` and no new sell on a second restart.
+- In `test_placement_repair.py`, exercise another miss, then verified
+  resolution. Check that the gate clears only after resolution and that
+  retries cannot duplicate a placement or book a fill twice.
+- Retain coverage for acknowledged manual limits, never-acknowledged
+  submissions, ordinary market and limit sells, and unavailable lookups.
+  Run `test_placement_recovery_entry.py` and the shared checks above.
 
 #### Enforce the contracts → admission layering in the dependency guards
 
@@ -59,51 +129,9 @@ synthetic imports fail. Keep the existing lazy and facade import checks.
 
 #### #7 follow-up — TP failure-path accounting (both take-profit paths)
 
-**Status:** Implemented (pending shipment gate).
-
-**What:** Result-check `persist_tp_limit_cancellation` at the cancel-confirm
-call sites, make partial-fill booking atomic with TP metadata clearing, and
-validate cancellation evidence before booking it.
-
-**Why:** Failure-path defects verified as inherited from `main` with
-identical semantics. (1) The cancel-confirm and pre-arm cancel sites
-(`backend/service/dca/order_lifecycle.py:577,2996`) discard the persistence
-result; on DB failure the intent stays `ACCEPTED` and the following
-`COMPLETED` transition raises `ValueError` (`intents.py:151-158,604-609`
-forbid `ACCEPTED -> COMPLETED`), masking the failure. (2) The reconcile
-partial-fill path (`order_lifecycle.py:388`) books the fill and clears
-metadata in two transactions with no placement intent; a crash between them
-(or a failed clear) re-books the same exchange fill, double-counting
-`sold_amount`/`sold_proceeds` (`order_persistence.py:891-892` accumulates
-unconditionally on the live path). The arming-failure compensation
-(`order_lifecycle.py:841–954`) also completes the cancel intent without booking
-an exchange-reported partial fill; repair then defers to manual
-reconciliation (`repair.py:416-423`). A related inherited gap (named by the
-2026-12-21 structured review): the reconcile cancel site
-(`order_lifecycle.py:422–424`) passes inactive-order evidence straight into
-persistence and discards its result, where a missing or negative `filled`
-becomes `max(0.0, ...)` (`order_persistence.py:1045` here; byte-identical on
-`main`) — a canceled order with an omitted fill field loses its TP metadata
-without recording any sale, and positive fills whose evidence lacks cost and
-price book at zero proceeds.
-
-**Invariant** — A failed write must leave the intent recoverable. Never
-complete it on a false persistence result. Reject missing or negative fill
-amounts and positive fills without usable proceeds before clearing metadata.
-Book a confirmed partial fill exactly once, including during compensation.
-
-**Verify** — Extend `test_order_persistence.py`, `test_orders_tp_limit_prearm.py`
-and `test_placement_repair.py` with the production restart proof above.
-Exercise both cancel-confirm and pre-arm cancellation. Inject a retryable
-write failure through `run_sqlite_write_with_retry` and a failure before
-commit. Assert rollback of trade and intent together, a single change to
-`sold_amount` and `sold_proceeds` after replay, and cache invalidation
-through the real `trades` collaborator after commit. Keep exchange
-compensation separate from database atomicity.
-
-**Effort:** M
-**Priority:** P1
-**Prerequisite met:** #7 merged in PR #236.
+**Status** — Merged in PR #244. The cancellation restart test uses
+`PlacementRecoveryEntry.build_placement_repair()`. It does not exercise
+automatic startup reconciliation of both arming and cancellation.
 
 **Outcome (2026-12-23):** `persist_tp_limit_cancellation` validates cancel
 evidence before any write (missing/negative `filled`, and positive fills
@@ -119,39 +147,6 @@ Regression proof: retryable-write-failure rollback and replay in
 handling in `test_orders_tp_limit_prearm.py`, and the fresh-lifecycle
 repair restart proof `test_failed_tp_cancel_replays_once_through_repair_after_restart`
 in `test_placement_repair.py`.
-
-#### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
-
-**Status:** Open.
-
-**What:** Extend the acknowledged-order guard in
-`backend/service/orders/placement/reconciliation.py` beyond manual limit
-buys: when a startup lookup reports `NOT_FOUND` for an `ACCEPTED` intent
-that carries an exchange order id (acknowledged proactive TP limit sell),
-quarantine it instead of transitioning to `REJECTED`.
-
-**Why:** Verified inherited defect (2026-12-21 structured review, files
-untouched by #7). `manual_limit_guard_evidence`
-(`backend/service/orders/placement/intents.py:353`) only marks manual
-buy/limit intents, so an acknowledged TP sell whose lookup misses is
-transitioned to terminal `REJECTED` (`exchange_identity_not_found`) even
-though the live sell order may still exist on the exchange — leaving it
-untracked and permitting another placement. Deferred from the #7 slice
-2026-12-21; needs its own slice with regression proof.
-
-**Invariant** — A lookup miss alone cannot release a potentially live
-acknowledged TP sell for another placement.
-
-**Verify** — In `test_placement_reconciliation.py`, restart with an
-`ACCEPTED` TP sell carrying an exchange order ID and return typed
-`NOT_FOUND`. Assert durable quarantine, blocked readiness and no second
-placement on another restart. Retain the acknowledged manual-limit,
-never-acknowledged and ordinary market-sell lookup cases. Exercise operator
-resolution in `test_placement_repair.py`.
-
-**Effort:** M
-**Priority:** P1
-**Depends on:** None
 
 #### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
 

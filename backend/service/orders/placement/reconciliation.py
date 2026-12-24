@@ -27,6 +27,7 @@ from service.orders.placement.intents import (
     is_exchange_placement_enabled,
     manual_limit_guard_evidence,
     placement_scope_matches,
+    tp_limit_sell_guard_evidence,
 )
 from service.orders.placement.repair import (
     has_complete_sell_fill,
@@ -320,6 +321,30 @@ class PlacementReconciler:
                         "limit on the exchange (the lookup found no "
                         "order); the order may still be live. It stays "
                         "quarantined until verified or dismissed."
+                    ),
+                )
+                return PlacementIntentState.QUARANTINED.value
+            # Acknowledged TP (or ambiguous) limit sells stay
+            # quarantined on a lookup miss: the order may still be
+            # live, and releasing it would let a fresh arm duplicate
+            # the protective sell. ``tp_limit_sell_guard_evidence``
+            # distinguishes TP from ordinary sells by recorded
+            # ``sell_reason``/``limit_price``. Never-acknowledged rows
+            # and proven ordinary sells keep the release below;
+            # quarantine blocks exposure placements until repair or
+            # dismissal.
+            tp_evidence = tp_limit_sell_guard_evidence(intent)
+            if tp_evidence.acknowledged and (
+                tp_evidence.is_tp or tp_evidence.ambiguous
+            ):
+                await self._quarantine(
+                    operation_id,
+                    reason_code="tp_limit_sell_unconfirmed",
+                    error_message=(
+                        "Startup could not verify an acknowledged TP "
+                        "limit sell on the exchange (the lookup found "
+                        "no order); the order may still be live. It "
+                        "stays quarantined until verified or dismissed."
                     ),
                 )
                 return PlacementIntentState.QUARANTINED.value

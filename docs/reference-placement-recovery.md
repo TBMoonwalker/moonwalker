@@ -117,6 +117,46 @@ execution:
 2. **Operator repair/dismiss** (`PlacementRepairService`) is lookup-only: it
    never submits, cancels, or otherwise changes exchange state beyond reading.
 
+### Acknowledged TP limit sells on a lookup miss
+
+A typed `NOT_FOUND` lookup does **not** retire every acknowledged row. An
+acknowledged manual-limit buy and an acknowledged take-profit (TP) limit
+sell may still be live on the exchange, so both stay quarantined until
+verified exchange evidence or an explicit operator dismissal — releasing
+them would let a fresh placement duplicate the still-live order.
+
+TP limit sells and ordinary limit sells share the `limit_sell`/sell/limit
+shape, so the guard (`tp_limit_sell_guard_evidence` in
+`orders/placement/intents.py`) distinguishes them from the recorded
+request:
+
+- **Proactive pre-arm** (`DcaOrderLifecycle._arm_tp_limit_order`) records
+  `sell_reason="take_profit_prearm"` with a positive `limit_price`.
+- **Engine limit sell** (`DcaOrderLifecycle._receive_sell_order`) records
+  the exit reason and sets `limit_price` only for `take_profit`. A
+  `take_profit` row with a positive finite `limit_price`, and
+  `trailing_take_profit` rows, are TP evidence; `stop_loss`,
+  `autopilot_timeout`, and `manual_sell` prove an ordinary sell, which
+  keeps the `NOT_FOUND` → `REJECTED` release.
+- **Ambiguous evidence** — a missing, non-string, empty, or unknown
+  `sell_reason`, or `take_profit` without a positive finite `limit_price`
+  — cannot prove a row is ordinary, so an acknowledged ambiguous row
+  fails closed and stays quarantined under `tp_limit_sell_unconfirmed`.
+
+Startup reconciliation requires durable acknowledgment before quarantining
+a TP or ambiguous row: an exchange order id, or an `ACCEPTED` or
+`RECONCILING` row recorded as `local_finalization_pending` (the exchange
+accepted the submission but returned no order id; `mark_reconciling`
+persists `RECONCILING` before the lookup so an interrupted startup does
+not lose the acknowledgment). A never-acknowledged submission (e.g. `SUBMITTING`
+with neither) keeps the definitive-miss release, because a client-ID lookup
+on a capability-verified exchange proves it never reached the exchange.
+Operator repair holds on
+TP or ambiguous evidence alone — the row is already quarantined and an
+acknowledgment may have been lost before the quarantine. A quarantined
+`limit_sell` also blocks new exposure placements for the symbol, so the
+protective order cannot be re-armed while it is unresolved.
+
 ### Endpoints
 
 | Method | Path | Behavior |
@@ -139,7 +179,9 @@ resolution from one that needs exchange-side investigation.
 | Code | Meaning |
 | --- | --- |
 | `startup_confirmed_never_submitted` | A `prepared` intent was proven never to have been submitted; rejected without lookup. |
-| `exchange_identity_not_found` | Lookup positively proved the order absent (`NOT_FOUND`). |
+| `exchange_identity_not_found` | Lookup positively proved the order absent (`NOT_FOUND`). Acknowledged TP limit sells and ambiguous acknowledged limit sells are quarantined instead (see above). |
+| `tp_limit_sell_unconfirmed` | Lookup found no order for an acknowledged TP limit sell (or an ambiguous acknowledged limit sell); the order may still be live, so the intent stays quarantined until verified or dismissed. |
+| `manual_limit_arming_unconfirmed` | Lookup found no order for an acknowledged manual-limit buy; the order may still be live, so the intent stays quarantined until verified or dismissed. |
 | `reconciliation_account_scope_unverified` | The stored execution scope cannot be verified against the current account; unresolved without inventing a binding. |
 | `reconciliation_exchange_unavailable` | The exchange could not be reached (`UNAVAILABLE`); quarantined. |
 | `reconciliation_capability_unavailable` | The configured exchange lacks the lookup guarantees needed to resolve this action. |
@@ -157,7 +199,7 @@ resolution from one that needs exchange-side investigation.
 | `operator_repair_fill_resumed` | Repair confirmed a fill and resumed finalization through the normal code path. |
 | `operator_repair_cancel_confirmed` | Repair confirmed the cancellation of an open order. |
 | `operator_repair_open_limit_reattached` | An open limit order was re-attached to the intent so its lifecycle can continue. |
-| `operator_repair_identity_not_found` | Lookup proved absence; the intent can be completed as never-submitted. |
+| `operator_repair_identity_not_found` | Lookup proved absence; the intent can be completed as never-submitted. TP and ambiguous limit sells keep their quarantine on a repeat miss instead. |
 | `operator_dismissed` | An operator explicitly dismissed the intent with a note. |
 
 ### Submission-time and restore codes

@@ -38,6 +38,7 @@ from service.orders.placement.intents import (
     is_exchange_placement_enabled,
     manual_limit_guard_evidence,
     placement_scope_matches,
+    tp_limit_sell_guard_evidence,
 )
 
 logging = helper.LoggerFactory.get_logger(
@@ -232,6 +233,38 @@ class PlacementRepairService:
                     "may have been lost. The lookup may be transient or "
                     "account-mismatched. Retry when the exchange is reachable, "
                     "or dismiss after manual review.",
+                )
+            # TP limit sells are the sell-side analogue: a repeat miss
+            # must keep the startup quarantine instead of releasing it
+            # as operator_repair_identity_not_found — the acknowledged
+            # order may still be live. The predicate distinguishes TP
+            # from ordinary limit sells by the recorded sell_reason /
+            # limit_price; ambiguous evidence fails closed. Unlike
+            # startup (which requires durable acknowledgment), repair
+            # holds on TP/ambiguous evidence alone because the row is
+            # already quarantined and an acknowledgment may have been
+            # lost before the quarantine. Verified exchange evidence
+            # below or an explicit dismissal is the only exit.
+            tp_evidence = tp_limit_sell_guard_evidence(intent)
+            if tp_evidence.is_tp or tp_evidence.ambiguous:
+                if tp_evidence.acknowledged:
+                    return self._unchanged(
+                        intent,
+                        "The exchange lookup found no order, but this TP "
+                        "limit sell was acknowledged by the exchange during "
+                        "its session; the lookup may be transient or "
+                        "account-mismatched. Retry when the exchange is "
+                        "reachable, or dismiss after manual review.",
+                    )
+                return self._unchanged(
+                    intent,
+                    "The exchange lookup found no order, and the journal "
+                    "holds no acknowledgment evidence for this TP limit "
+                    "sell — it may never have reached the exchange, or "
+                    "the acknowledgment may have been lost. The lookup "
+                    "may be transient or account-mismatched. Retry when "
+                    "the exchange is reachable, or dismiss after manual "
+                    "review.",
                 )
             released = await self.intents.release_quarantine(
                 str(intent.operation_id),

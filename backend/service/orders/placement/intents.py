@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -363,6 +364,117 @@ def manual_limit_guard_evidence(intent: Any) -> ManualLimitGuardEvidence:
     return ManualLimitGuardEvidence(
         marked=marked,
         acknowledged=bool(intent.exchange_order_id),
+    )
+
+
+# TP and ordinary limit sells share the ``limit_sell``/sell/limit
+# shape, so the recorded request distinguishes them. Pre-arm
+# (``dca/order_lifecycle.py::_arm_tp_limit_order``) records
+# ``sell_reason="take_profit_prearm"`` with a positive ``limit_price``;
+# the ordinary path records ``take_profit`` only when a limit price
+# was set, otherwise ``stop_loss``, ``trailing_take_profit``,
+# ``autopilot_timeout``, or ``manual_sell``. ``trailing_take_profit``
+# is TP by reason alone; signal exits persist ``sell_reason=None``
+# and are ambiguous. ``type_sell="order_sell"`` is not discriminating.
+# Unprovable ordinary evidence fails closed.
+_TP_SELL_REASONS_WITHOUT_PRICE = frozenset(
+    {"take_profit_prearm", "trailing_take_profit", "tp"}
+)
+_TP_SELL_REASONS_REQUIRING_PRICE = frozenset({"take_profit"})
+_NON_TP_SELL_REASONS = frozenset(
+    {"stop_loss", "autopilot_timeout", "manual_sell", "sl"}
+)
+
+
+@dataclass(frozen=True)
+class TpLimitSellGuardEvidence:
+    """The single evidence determination every TP limit-sell guard consults.
+
+    Startup reconciliation and operator repair both consult this predicate
+    on a typed ``NOT_FOUND`` lookup, so the TP/ordinary distinction and
+    the acknowledgment evidence can never diverge between paths (the
+    ``manual_limit_guard_evidence`` consolidation pattern).
+    """
+
+    is_tp: bool
+    """True when the recorded request proves a take-profit limit sell:
+    ``take_profit_prearm`` or ``trailing_take_profit`` (reason alone is
+    unique to a TP exit), ``take_profit`` with a positive finite
+    ``limit_price`` (the engine limit-sell shape), or the pre-mapped
+    ``tp`` alias."""
+
+    acknowledged: bool
+    """True when the journal holds durable acknowledgment evidence — the
+    exchange order id recorded at the acknowledgment transition, or a
+    row recorded as ``local_finalization_pending`` (the exchange
+    accepted the submission but returned no order id, so the client
+    order id is the durable acceptance evidence). The state check
+    covers ACCEPTED and RECONCILING: ``mark_reconciling`` persists
+    RECONCILING (preserving the reason code) before the lookup, so a
+    restart in between must still see the acknowledgment."""
+
+    ambiguous: bool
+    """True when the row has the limit-sell shape but its recorded
+    ``sell_reason`` evidence can neither prove a TP sell nor prove an
+    ordinary (non-TP) sell. Ambiguous acknowledged rows fail closed."""
+
+
+def _positive_finite_number(value: Any) -> bool:
+    """Return whether a recorded request value is a positive finite number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return False
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(parsed) and parsed > 0
+
+
+def tp_limit_sell_guard_evidence(intent: Any) -> TpLimitSellGuardEvidence:
+    """Determine one placement row's TP limit-sell guard evidence.
+
+    Only ``limit_sell``/sell/limit rows can be TP evidence; every other
+    shape is neither TP nor ambiguous. A never-acknowledged row reports
+    ``acknowledged=False`` so startup can still release it on a definitive
+    miss, while an acknowledged TP or ambiguous row must stay quarantined
+    because the order may still be live.
+    """
+    shape_matches = (
+        str(intent.action) == PlacementAction.LIMIT_SELL.value
+        and str(intent.side) == "sell"
+        and str(intent.order_type) == "limit"
+    )
+    # An exchange order id is acknowledgment evidence, and so is a
+    # row the workflow recorded as local_finalization_pending: the
+    # exchange accepted the submission but returned no id, and the
+    # client order id is the durable acceptance evidence. Both
+    # ACCEPTED and RECONCILING count: mark_reconciling persists
+    # RECONCILING (preserving the reason code) before the lookup, so
+    # an interrupted startup must not lose the acknowledgment.
+    # Genuinely unacknowledged rows (e.g. SUBMITTING) carry neither.
+    acknowledged = bool(str(intent.exchange_order_id or "").strip()) or (
+        str(getattr(intent, "state", "") or "")
+        in {
+            PlacementIntentState.ACCEPTED.value,
+            PlacementIntentState.RECONCILING.value,
+        }
+        and str(getattr(intent, "reason_code", "") or "")
+        == "local_finalization_pending"
+    )
+    if not shape_matches:
+        return TpLimitSellGuardEvidence(
+            is_tp=False, acknowledged=acknowledged, ambiguous=False
+        )
+    recorded_request = deserialize_placement_payload(intent.request_json)
+    raw_reason = recorded_request.get("sell_reason")
+    sell_reason = raw_reason.strip().lower() if isinstance(raw_reason, str) else ""
+    has_price = _positive_finite_number(recorded_request.get("limit_price"))
+    is_tp = sell_reason in _TP_SELL_REASONS_WITHOUT_PRICE or (
+        sell_reason in _TP_SELL_REASONS_REQUIRING_PRICE and has_price
+    )
+    ambiguous = not is_tp and sell_reason not in _NON_TP_SELL_REASONS
+    return TpLimitSellGuardEvidence(
+        is_tp=is_tp, acknowledged=acknowledged, ambiguous=ambiguous
     )
 
 
@@ -963,6 +1075,12 @@ async def is_verified_compensation_cancel(
                 # child's source linkage still proves compensation ownership.
                 "limit_persistence_and_cancel_uncertain",
                 "limit_persistence_and_cancel_pending",
+                # Startup reconciliation quarantines an acknowledged TP
+                # limit sell on a lookup miss (tp_limit_sell_guard_evidence)
+                # before the parent compensation transition lands; the
+                # child's source linkage still proves compensation
+                # ownership.
+                "tp_limit_sell_unconfirmed",
             }
         )
         or (
