@@ -1508,21 +1508,15 @@ async def persist_unsellable_remainder(
                 raise ValueError(
                     "Cannot archive an unsellable remainder without an open trade."
                 )
-            # The archive deletes every trade row for the symbol, so the
-            # payload remainder must account for the whole sellable
-            # inventory (bought - prior sold - this partial). Derive the
-            # bought total from the Trades ledger, which is written in the
-            # same transaction as each buy: OpenTrades.amount lags behind
-            # safety buys until statistics refresh. Prior sold takes the
-            # larger of the open-trade bookkeeping and the booked sell
-            # executions, so neither source can understate what was sold.
-            # Positions with no ledger rows (legacy/imported) fall back to
-            # the open-trade amount. A free-balance-capped fallback reports
-            # only the available fraction; archiving it would drop the
-            # locked remainder. The comparison is two-sided: an
-            # over-reported remainder would archive inventory that was
-            # never bought. The 2% tolerance absorbs exchange precision
-            # rounding of the reported remainder, not balance capping.
+            # The archive deletes every trade row, so the remainder must
+            # account for the whole sellable inventory. Derive bought
+            # from the Trades ledger (written with each buy; OpenTrades
+            # lags safety buys until statistics refresh) and prior sold
+            # as the larger of bookkeeping and booked sell executions;
+            # no-ledger positions fall back to the open-trade amount.
+            # Two-sided: a capped fallback under-reports, a stale
+            # snapshot over-reports. The 2% tolerance absorbs exchange
+            # precision rounding, not balance capping.
             ledger_totals = await (
                 model.Trades.filter(symbol=symbol)
                 .using_db(conn)
