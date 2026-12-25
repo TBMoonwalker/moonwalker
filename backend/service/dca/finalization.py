@@ -483,25 +483,26 @@ async def persist_reconciled_limit_fallback(
         if not identity:
             return False
         if source_operation_id:
-            # A combined partial's other leg must belong to the durable
-            # parent placement, and the combined fill plus remainder
-            # must account for the parent's original requested quantity.
+            # The executions must be exactly the parent and child
+            # identities, and the combined fill plus remainder must not
+            # exceed the parent's requested quantity (the lifecycle
+            # journals the pre-rounding amount, while the exchange caps
+            # and rounds the submission, so equality would reject valid
+            # rounded-down evidence).
             parent = await dependencies.placement_workflow.intents.get(
                 source_operation_id
             )
             parent_identity = (
                 str(parent.exchange_order_id or "").strip() if parent else ""
             )
+            parent_requested = float(parent.requested_amount or 0.0) if parent else 0.0
             if (
                 not parent_identity
-                or parent_identity
-                not in {str(e.get("order_id") or "").strip() for e in executions}
-                or not math.isclose(
-                    float(partial_status["partial_filled_amount"])
-                    + float(partial_status["remaining_amount"]),
-                    float(parent.requested_amount or 0.0),
-                    rel_tol=1e-9,
-                )
+                or {str(e.get("order_id") or "").strip() for e in executions}
+                != {parent_identity, identity}
+                or float(partial_status["partial_filled_amount"])
+                + float(partial_status["remaining_amount"])
+                > parent_requested + max(1e-9, abs(parent_requested) * 1e-9)
             ):
                 return False
         remaining: list[TradeExecutionPayload] = []

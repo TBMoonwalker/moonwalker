@@ -998,11 +998,12 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
         return False
     # Multi-leg evidence is only ever produced by a combined
     # limit-plus-market fallback, which records the parent placement
-    # it derives from; without that linkage the other legs cannot be
-    # bound to a durable parent and the evidence is not replayable.
-    if (
-        len(executions) > 1
-        and not str(order.get("_placement_source_operation_id") or "").strip()
+    # it derives from and carries exactly one execution per leg;
+    # without that linkage the other legs cannot be bound to a durable
+    # parent and the evidence is not replayable.
+    if len(executions) > 1 and (
+        len(executions) != 2
+        or not str(order.get("_placement_source_operation_id") or "").strip()
     ):
         return False
     # A single-leg partial accounts for its own intent: filled plus
