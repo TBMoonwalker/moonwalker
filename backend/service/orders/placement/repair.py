@@ -902,7 +902,12 @@ def has_valid_stored_full_sell(intent: Any, order: dict[str, Any]) -> bool:
 
 
 def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
-    """Validate one durable normalized partial before replaying its local effect."""
+    """Validate one durable normalized partial before replaying its local effect.
+
+    Accepts one execution per filled leg (a combined limit-plus-market
+    partial stores two); the legs must be distinct sells for this symbol
+    whose aggregates match the combined amount and proceeds.
+    """
     if order.get("type") != "partial_sell" and not (
         order.get("requires_market_fallback") is True
         and order.get("limit_cancel_confirmed") is True
@@ -914,16 +919,7 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
         return False
     identity = str(intent.exchange_order_id or "").strip()
     executions = order.get("executions")
-    if not identity or not isinstance(executions, list) or len(executions) != 1:
-        return False
-    execution = executions[0]
-    if not isinstance(execution, dict):
-        return False
-    if (
-        str(execution.get("order_id") or "").strip() != identity
-        or execution.get("symbol") != intent.symbol
-        or str(execution.get("side") or "").lower() != "sell"
-    ):
+    if not identity or not isinstance(executions, list) or not executions:
         return False
     if order.get("exchange_order_id") not in (None, identity):
         return False
@@ -931,47 +927,81 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     remaining = validated_buy_filled_amount({"filled": order.get("remaining_amount")})
     requested = validated_buy_filled_amount({"filled": intent.requested_amount})
     price = validated_buy_filled_amount({"filled": order.get("partial_avg_price")})
-    execution_amount = validated_buy_filled_amount({"filled": execution.get("amount")})
-    execution_price = validated_buy_filled_amount({"filled": execution.get("price")})
-    proceeds = validated_buy_filled_amount({"filled": execution.get("ordersize")})
-    fee = validated_buy_filled_amount({"filled": execution.get("fee", 0)})
-    if any(
-        value is None
-        for value in (
-            amount,
-            remaining,
-            requested,
-            price,
-            execution_amount,
-            execution_price,
-            proceeds,
-            fee,
-        )
-    ):
+    if any(value is None for value in (amount, remaining, requested, price)):
         return False
     assert amount is not None and remaining is not None and requested is not None
-    assert (
-        price is not None
-        and execution_amount is not None
-        and execution_price is not None
-        and proceeds is not None
-    )
-    if amount <= 0 or remaining <= 0 or requested <= 0 or price <= 0 or proceeds <= 0:
+    assert price is not None
+    if amount <= 0 or remaining <= 0 or requested <= 0 or price <= 0:
         return False
     if not math.isfinite(amount * price):
+        return False
+    # A combined limit-plus-market partial stores one execution per leg
+    # on the active (market) intent; the evidence is valid when every
+    # execution is a distinct sell for this symbol and their aggregates
+    # match the combined amount and proceeds.
+    execution_ids: set[str] = set()
+    total_execution_amount = 0.0
+    total_execution_proceeds = 0.0
+    for execution in executions:
+        if not isinstance(execution, dict):
+            return False
+        execution_id = str(execution.get("order_id") or "").strip()
+        if (
+            not execution_id
+            or execution_id in execution_ids
+            or execution.get("symbol") != intent.symbol
+            or str(execution.get("side") or "").lower() != "sell"
+        ):
+            return False
+        execution_ids.add(execution_id)
+        execution_amount = validated_buy_filled_amount(
+            {"filled": execution.get("amount")}
+        )
+        execution_price = validated_buy_filled_amount(
+            {"filled": execution.get("price")}
+        )
+        execution_proceeds = validated_buy_filled_amount(
+            {"filled": execution.get("ordersize")}
+        )
+        fee = validated_buy_filled_amount({"filled": execution.get("fee", 0)})
+        if any(
+            value is None
+            for value in (execution_amount, execution_price, execution_proceeds, fee)
+        ):
+            return False
+        assert (
+            execution_amount is not None
+            and execution_price is not None
+            and execution_proceeds is not None
+        )
+        if (
+            execution_amount <= 0
+            or execution_price <= 0
+            or execution_proceeds <= 0
+            or fee < 0
+            or not math.isfinite(execution_amount * execution_price)
+            or not math.isclose(
+                execution_proceeds, execution_amount * execution_price, rel_tol=1e-8
+            )
+        ):
+            return False
+        total_execution_amount += execution_amount
+        total_execution_proceeds += execution_proceeds
+    if identity not in execution_ids:
         return False
     if not all(
         (
             math.isclose(amount + remaining, requested, rel_tol=1e-9),
-            math.isclose(execution_amount, amount, rel_tol=1e-12),
-            math.isclose(execution_price, price, rel_tol=1e-8),
-            math.isclose(proceeds, amount * price, rel_tol=1e-8),
+            math.isclose(total_execution_amount, amount, rel_tol=1e-9),
+            math.isclose(total_execution_proceeds, amount * price, rel_tol=1e-8),
         )
     ):
         return False
     if order.get("partial_proceeds") is not None:
         recorded = validated_buy_filled_amount({"filled": order["partial_proceeds"]})
-        if recorded is None or not math.isclose(recorded, proceeds, rel_tol=1e-8):
+        if recorded is None or not math.isclose(
+            recorded, total_execution_proceeds, rel_tol=1e-8
+        ):
             return False
     return True
 

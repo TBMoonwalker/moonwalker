@@ -2583,6 +2583,102 @@ async def test_persist_unsellable_remainder_rejects_cap_within_two_percent(
         await Tortoise.close_connections()
 
 
+async def _seed_buy_without_precision(tmp_path, *, bought: float) -> None:
+    """Seed one buy ledger row with no usable stored precision."""
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-no-precision.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    await model.Trades.create(
+        timestamp="1773580000000",
+        ordersize=bought * 10.0,
+        fee=0.0,
+        precision=None,
+        amount=bought,
+        amount_fee=0.0,
+        price=10.0,
+        symbol="GUARD/USDC",
+        orderid="buy-guard",
+        bot="guard_test",
+        ordertype="market",
+        baseorder=True,
+        safetyorder=False,
+        order_count=0,
+        so_percentage=None,
+        direction="long",
+        side="buy",
+        deal_id="deal-guard",
+    )
+    await model.OpenTrades.create(
+        symbol="GUARD/USDC",
+        deal_id="deal-guard",
+        amount=bought,
+        cost=bought * 10.0,
+        execution_history_complete=True,
+    )
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_cap_without_step_evidence(
+    tmp_path,
+) -> None:
+    # Value: protects=with no threaded lot step and no usable stored
+    # precision, only an exact remainder is distinguishable from a
+    # free-balance cap (99 of 100); fails_when=a percentage tolerance
+    # archives the whole position on the capped report; why_new=
+    # no-step-evidence case untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_without_precision(tmp_path, bought=100.0)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 99.0,
+                "cost": 990.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_accepts_exact_without_step_evidence(
+    tmp_path,
+) -> None:
+    # Value: protects=an exact remainder still archives when no lot-step
+    # evidence exists; fails_when=failing closed on every no-step
+    # archive strands genuinely unsellable remainders; why_new=
+    # no-step-evidence positive case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_without_precision(tmp_path, bought=100.0)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 100.0,
+                "cost": 1000.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 0
+        assert await model.UnsellableTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
 @pytest.mark.asyncio
 async def test_persist_unsellable_remainder_uses_ledger_when_open_amount_stale(
     tmp_path,

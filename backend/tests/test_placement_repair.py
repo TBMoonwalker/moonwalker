@@ -3415,6 +3415,68 @@ def test_stored_partial_requires_complete_consistent_evidence(bad: str) -> None:
     assert not has_valid_stored_partial_sell(intent, order)
 
 
+def test_stored_partial_accepts_combined_limit_market_executions() -> None:
+    """A combined limit-plus-market partial is valid durable evidence.
+
+    The active (market) intent stores both legs' executions; the
+    aggregates must match the combined amount and proceeds, and the
+    intent's exchange order id must be one of the legs. Duplicate or
+    aggregate-mismatched legs stay invalid.
+    """
+    from service.orders.placement.repair import has_valid_stored_partial_sell
+
+    intent = SimpleNamespace(
+        symbol="BTC/USDC",
+        deal_id="deal",
+        exchange_order_id="sell-market",
+        requested_amount=2,
+    )
+    order = {
+        "type": "partial_sell",
+        "symbol": "BTC/USDC",
+        "partial_filled_amount": 0.5,
+        "partial_avg_price": 11.0,
+        "partial_proceeds": 5.5,
+        "remaining_amount": 1.5,
+        "executions": [
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 0.25,
+                "price": 10,
+                "ordersize": 2.5,
+                "fee": 0,
+                "order_id": "sell-limit",
+            },
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 0.25,
+                "price": 12,
+                "ordersize": 3.0,
+                "fee": 0,
+                "order_id": "sell-market",
+            },
+        ],
+    }
+    assert has_valid_stored_partial_sell(intent, order)
+
+    # The intent's exchange order id must be one of the legs.
+    intent.exchange_order_id = "sell-other"
+    assert not has_valid_stored_partial_sell(intent, order)
+    intent.exchange_order_id = "sell-market"
+
+    # Legs must not duplicate an order id.
+    order["executions"][1]["order_id"] = "sell-limit"
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["executions"][1]["order_id"] = "sell-market"
+
+    # Leg amounts must aggregate to the combined amount.
+    order["executions"][1]["amount"] = 0.5
+    order["executions"][1]["ordersize"] = 6.0
+    assert not has_valid_stored_partial_sell(intent, order)
+
+
 @pytest.mark.asyncio
 async def test_fallback_partial_producer_journals_identity_before_restart(
     tmp_path, monkeypatch: pytest.MonkeyPatch

@@ -1641,9 +1641,12 @@ async def persist_unsellable_remainder(
                     for candidate in rounded_candidates
                 )
             else:
-                within = abs(expected_remaining - actual_remaining) <= max(
-                    1e-9, abs(expected_remaining) * 0.02
-                )
+                # No lot-step evidence (no threaded step and no usable
+                # stored precision): only an exact remainder can be told
+                # apart from a balance-capped attempt, so fail closed
+                # instead of accepting a percentage discrepancy and
+                # archiving the whole position on a partial report.
+                within = abs(expected_remaining - actual_remaining) <= 1e-9
             if (
                 not math.isfinite(expected_remaining)
                 or not math.isfinite(actual_remaining)
