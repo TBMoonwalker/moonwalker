@@ -149,7 +149,7 @@ def exchange_amount_lot_step(exchange: Any, symbol: str) -> float | None:
             step = float(raw)
         except (TypeError, ValueError):
             return None
-        if not math.isfinite(step) or step <= 0 or step > 1:
+        if not math.isfinite(step) or step <= 0:
             return None
         return step
     if mode in (SIGNIFICANT_DIGITS, "SIGNIFICANT_DIGITS"):
@@ -162,7 +162,7 @@ def exchange_amount_lot_step(exchange: Any, symbol: str) -> float | None:
         step = float(raw)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(step) or step <= 0 or step > 1:
+    if not math.isfinite(step) or step <= 0:
         return None
     return step
 

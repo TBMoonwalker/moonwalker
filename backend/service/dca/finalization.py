@@ -559,16 +559,10 @@ async def persist_reconciled_limit_fallback(
                             )
                             parent_leg_mismatch = not (
                                 child_leg is not None
-                                and math.isclose(
-                                    parent_amount,
-                                    float(child_leg["amount"]),
-                                    rel_tol=1e-9,
-                                )
-                                and math.isclose(
-                                    parent_proceeds,
-                                    float(child_leg["ordersize"]),
-                                    rel_tol=1e-8,
-                                )
+                                and abs(parent_amount - float(child_leg["amount"]))
+                                <= max(1e-12, math.ulp(parent_amount) * 8)
+                                and abs(parent_proceeds - float(child_leg["ordersize"]))
+                                <= max(1e-12, math.ulp(parent_proceeds) * 8)
                             )
                         except (KeyError, TypeError, ValueError, OverflowError):
                             parent_leg_mismatch = True
@@ -665,19 +659,15 @@ async def persist_reconciled_limit_fallback(
             # both legs against one open-trade sold total.
             booked_amount = sum(float(row["amount"]) for row in recorded.values())
             booked_proceeds = sum(float(row["ordersize"]) for row in recorded.values())
+            # Aggregate reconciliation at float-representation error
+            # only: a relative band would pass a 0.5-unit bookkeeping
+            # gap at 1e9 scale and complete recovery with the sale
+            # unaccounted.
             if not (
-                math.isclose(
-                    float(open_trade.sold_amount or 0.0),
-                    booked_amount,
-                    rel_tol=1e-9,
-                    abs_tol=1e-9,
-                )
-                and math.isclose(
-                    float(open_trade.sold_proceeds or 0.0),
-                    booked_proceeds,
-                    rel_tol=1e-8,
-                    abs_tol=1e-9,
-                )
+                abs(float(open_trade.sold_amount or 0.0) - booked_amount)
+                <= max(1e-12, math.ulp(booked_amount) * 8)
+                and abs(float(open_trade.sold_proceeds or 0.0) - booked_proceeds)
+                <= max(1e-12, math.ulp(booked_proceeds) * 8)
             ):
                 return False
             # A recorded execution that consumed the armed TP must

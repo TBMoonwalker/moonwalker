@@ -89,6 +89,9 @@ def test_exchange_amount_lot_step_honours_precision_mode() -> None:
     tick = _FakeExchange(1)
     tick.precisionMode = 4  # CCXT TICK_SIZE
     assert exchange_amount_lot_step(tick, "BTC/USDT") == pytest.approx(1.0)
+    tick = _FakeExchange(10)
+    tick.precisionMode = 4
+    assert exchange_amount_lot_step(tick, "BTC/USDT") == pytest.approx(10.0)
     tick = _FakeExchange(0.05)
     tick.precisionMode = "TICK_SIZE"
     assert exchange_amount_lot_step(tick, "BTC/USDT") == pytest.approx(0.05)
@@ -97,10 +100,18 @@ def test_exchange_amount_lot_step_honours_precision_mode() -> None:
     assert exchange_amount_lot_step(significant, "BTC/USDT") is None
 
 
+def test_exchange_amount_lot_step_accepts_steps_above_one() -> None:
+    assert exchange_amount_lot_step(_FakeExchange(2.0), "BTC/USDT") == pytest.approx(
+        2.0
+    )
+    assert exchange_amount_lot_step(_FakeExchange(10.0), "BTC/USDT") == pytest.approx(
+        10.0
+    )
+
+
 def test_exchange_amount_lot_step_rejects_unusable_values() -> None:
     assert exchange_amount_lot_step(_FakeExchange(-1), "BTC/USDT") is None
     assert exchange_amount_lot_step(_FakeExchange(0.0), "BTC/USDT") is None
-    assert exchange_amount_lot_step(_FakeExchange(2.0), "BTC/USDT") is None
     assert exchange_amount_lot_step(_FakeExchange(13), "BTC/USDT") is None
     assert exchange_amount_lot_step(_FakeExchange("x"), "BTC/USDT") is None
     assert exchange_amount_lot_step(_FakeExchange(True), "BTC/USDT") is None

@@ -927,7 +927,7 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
             isinstance(lot_step, bool)
             or not isinstance(lot_step, (int, float))
             or not math.isfinite(float(lot_step))
-            or not 0 < float(lot_step) <= 1
+            or not float(lot_step) > 0
         ):
             return False
     if not str(intent.deal_id or "").strip():

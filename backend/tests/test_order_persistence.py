@@ -3164,6 +3164,37 @@ async def test_persist_unsellable_remainder_does_not_snap_material_sold_drift(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_accepts_lot_step_above_one(
+    tmp_path,
+) -> None:
+    # Value: protects=exchange-confirmed lot steps above one unit
+    # (e.g. a ten-unit increment) authorize rounded archival;
+    # fails_when=the guard caps steps at 1 and rejects a valid
+    # whole-increment truncation; why_new=step-above-one case
+    # untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=105.0, open_amount=105.0)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 100.0,
+                "cost": 1000.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, lot_step=10.0
+        )
+        archived = await model.UnsellableTrades.get(symbol="GUARD/USDC")
+        assert archived.amount == pytest.approx(105.0)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:

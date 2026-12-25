@@ -1615,7 +1615,7 @@ async def persist_unsellable_remainder(
                 isinstance(lot_step, (int, float))
                 and not isinstance(lot_step, bool)
                 and math.isfinite(float(lot_step))
-                and 0 < float(lot_step) <= 1
+                and 0 < float(lot_step)
             ):
                 step_decimal = Decimal(str(lot_step))
             else:
