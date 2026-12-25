@@ -7,6 +7,7 @@ from service.orders.exchange.evidence_types import (
     SoldCheckStatus,
     TradeExecutionPayload,
 )
+from service.trading import is_finite_number, positive_finite_number
 
 
 def _optional_float(value: Any) -> float | None:
@@ -84,11 +85,7 @@ def build_partial_sell_status(
         "unsellable_estimated_notional": _optional_float(unsellable_estimated_notional),
         # Only a real numeric step is evidence: JSON true would
         # otherwise coerce to a whole-unit step of 1.0.
-        **(
-            {"lot_step": float(lot_step)}
-            if isinstance(lot_step, (int, float)) and not isinstance(lot_step, bool)
-            else {}
-        ),
+        **({"lot_step": float(lot_step)} if is_finite_number(lot_step) else {}),
         **({"executions": list(executions)} if executions else {}),
     }
 
@@ -178,24 +175,15 @@ def combine_partial_sell_statuses(
     # that produced the classification.
     if second_status.get("unsellable") is True:
         market_price = second_status.get("partial_avg_price")
-        if not (
-            isinstance(market_price, (int, float))
-            and not isinstance(market_price, bool)
-            and float(market_price) > 0
-        ):
+        if not positive_finite_number(market_price):
             # Zero-fill preflight: the market leg never traded, so
             # its average price is zero; recover the classification
             # price from its estimated notional over the remainder.
             estimated = second_status.get("unsellable_estimated_notional")
             second_remaining = float(second_status.get("remaining_amount") or 0.0)
-            if (
-                isinstance(estimated, (int, float))
-                and not isinstance(estimated, bool)
-                and float(estimated) > 0
-                and second_remaining > 0
-            ):
+            if positive_finite_number(estimated) and second_remaining > 0:
                 market_price = float(estimated) / second_remaining
-        if isinstance(market_price, (int, float)) and float(market_price) > 0:
+        if positive_finite_number(market_price):
             combined["_unsellable_reference_price"] = float(market_price)
     # The market fallback workflow attaches the child and parent
     # placement identities to the second status; rebuilding the status

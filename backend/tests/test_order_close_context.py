@@ -34,6 +34,28 @@ def test_build_unsellable_status_snapshot_normalizes_values() -> None:
     assert snapshot.estimated_notional == pytest.approx(0.02274)
 
 
+def test_build_unsellable_status_snapshot_rejects_boolean_evidence() -> None:
+    """JSON ``true`` must never coerce to a lot step or minimum of 1.0."""
+    snapshot = build_unsellable_status_snapshot(
+        cast(
+            PartialSellStatus,
+            {
+                "symbol": "LPT/USDC",
+                "partial_filled_amount": 0.0,
+                "partial_proceeds": 0.0,
+                "remaining_amount": 0.01,
+                "unsellable_min_notional": True,
+                "unsellable_estimated_notional": True,
+                "lot_step": True,
+            },
+        )
+    )
+
+    assert snapshot.min_notional is None
+    assert snapshot.estimated_notional is None
+    assert snapshot.lot_step is None
+
+
 def test_reference_price_snaps_float_reconstruction_error() -> None:
     """Reconstructing price from a float estimated notional must
     not land one ULP below the classification price: 0.72 at 7.50

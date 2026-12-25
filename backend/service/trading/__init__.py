@@ -35,6 +35,14 @@ if TYPE_CHECKING:
     from service.trading.lifecycle_types import (
         resolve_mission_pause_fields as resolve_mission_pause_fields,
     )
+    from service.trading.numeric import coerce_finite_number as coerce_finite_number
+    from service.trading.numeric import (
+        decimal_error_tolerance as decimal_error_tolerance,
+    )
+    from service.trading.numeric import float_error_tolerance as float_error_tolerance
+    from service.trading.numeric import is_finite_number as is_finite_number
+    from service.trading.numeric import operand_ulp as operand_ulp
+    from service.trading.numeric import positive_finite_number as positive_finite_number
     from service.trading.recovery_sizing import (
         DEFAULT_EXECUTION_DRIFT_ATR_FRACTION as DEFAULT_EXECUTION_DRIFT_ATR_FRACTION,
     )
@@ -125,10 +133,16 @@ __all__ = [
     "calculate_order_size",
     "calculate_so_percentage",
     "canonical_decimal",
+    "coerce_finite_number",
     "count_decimal_places",
+    "decimal_error_tolerance",
+    "float_error_tolerance",
     "format_trade_datetime",
     "has_fee_inclusive_cost",
+    "is_finite_number",
     "normalize_close_reason",
+    "operand_ulp",
+    "positive_finite_number",
     "normalize_recovery_sizing_mode",
     "normalize_trade_datetime",
     "parse_date_to_ms",
@@ -165,7 +179,13 @@ _LAZY_EXPORTS = {
     "canonical_decimal": "service.trading.bounded_decimal",
     "count_decimal_places": "service.trading.trade_math",
     "format_trade_datetime": "service.trading.trade_math",
+    "coerce_finite_number": "service.trading.numeric",
+    "decimal_error_tolerance": "service.trading.numeric",
+    "float_error_tolerance": "service.trading.numeric",
     "has_fee_inclusive_cost": "service.trading.trade_math",
+    "is_finite_number": "service.trading.numeric",
+    "operand_ulp": "service.trading.numeric",
+    "positive_finite_number": "service.trading.numeric",
     "normalize_close_reason": "service.trading.lifecycle_types",
     "normalize_recovery_sizing_mode": "service.trading.recovery_sizing",
     "normalize_trade_datetime": "service.trading.trade_math",

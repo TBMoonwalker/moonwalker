@@ -1,6 +1,5 @@
 """Trade persistence and retrieval helpers."""
 
-import math
 import os
 from collections.abc import Awaitable
 from datetime import datetime, timezone
@@ -15,6 +14,7 @@ from service.trading import (
     TradeExposureState,
     format_trade_datetime,
     has_fee_inclusive_cost,
+    operand_ulp,
     parse_date_to_ms,
     resolve_mission_pause_fields,
     trade_datetime_from_ms,
@@ -136,14 +136,11 @@ class Trades:
             # (0.9999999999996 -> 1.0) would cross a lot boundary,
             # and snapping a positive residual to zero would make
             # callers resubmit the full amount.
-            operand_ulp = max(
-                math.ulp(float(total_amount)),
-                math.ulp(float(partial_sell["sold_amount"])),
+            operand_error = (
+                Decimal(str(operand_ulp(total_amount, partial_sell["sold_amount"]))) * 8
             )
             if quantized != 0 or difference <= 0:
-                if abs(difference - quantized) <= max(
-                    Decimal("1e-15"), Decimal(str(operand_ulp)) * 8
-                ):
+                if abs(difference - quantized) <= max(Decimal("1e-15"), operand_error):
                     difference = quantized
         return max(0.0, float(difference))
 

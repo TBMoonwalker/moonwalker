@@ -50,9 +50,12 @@ from service.trading import (
     RecoverySizingPolicy,
     TradeExposureState,
     TradeLifecycleMode,
+    decimal_error_tolerance,
     format_trade_datetime,
     normalize_recovery_sizing_mode,
+    operand_ulp,
     parse_date_to_ms,
+    positive_finite_number,
     trade_datetime_from_ms,
 )
 from tortoise.exceptions import BaseORMException
@@ -986,10 +989,9 @@ async def persist_partial_sell_execution(
             # The ceiling tolerance is bounded by floating-point
             # representation error: a 1e-9 relative band allows a
             # 1000-unit overshoot at 1e12 bought inventory.
-            if prior_sold + Decimal(str(sold_amount)) > bought_total + max(
-                Decimal("1e-12"),
-                Decimal(str(math.ulp(float(bought_total)))) * 8,
-            ):
+            if prior_sold + Decimal(
+                str(sold_amount)
+            ) > bought_total + decimal_error_tolerance(Decimal(str(bought_total))):
                 raise ValueError(
                     "Cannot record a partial sell exceeding the bought "
                     f"inventory for {symbol}."
@@ -1630,12 +1632,7 @@ async def persist_unsellable_remainder(
             # says nothing about the exchange's current lot size, so no
             # rounded discrepancy is accepted without a threaded step;
             # the guard then requires an exact remainder.
-            if (
-                isinstance(lot_step, (int, float))
-                and not isinstance(lot_step, bool)
-                and math.isfinite(float(lot_step))
-                and 0 < float(lot_step)
-            ):
+            if positive_finite_number(lot_step):
                 step_decimal = Decimal(str(lot_step))
             else:
                 step_decimal = None
@@ -1679,10 +1676,7 @@ async def persist_unsellable_remainder(
             # band discards 0.5 units of booked sales at 1e9 scale.
             if execution_totals_rows and abs(
                 Decimal(str(booked_sold)) - execution_sold_decimal
-            ) <= max(
-                Decimal("1e-12"),
-                Decimal(str(math.ulp(float(execution_sold)))) * 8,
-            ):
+            ) <= decimal_error_tolerance(execution_sold_decimal):
                 # Booked totals accumulate in float and drift by
                 # ~1e-16 relative (0.1 + 0.2 is
                 # 0.30000000000000004); snap insignificant drift to
@@ -1708,14 +1702,30 @@ async def persist_unsellable_remainder(
                 # (e.g. fee-subtraction drift) onto it first.
                 units = expected_decimal / step_decimal
                 nearest_unit = units.quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
-                # Snap only within floating-point representation error:
-                # a relative band reaches a whole lot at large lot
-                # counts (1e-12 of 1e12 lots) and would erase a real
-                # fractional lot from the restored remainder.
-                if abs(units - nearest_unit) <= max(
+                # Snap only within operand float error, scaled by
+                # 1/step: drift comes from the purchase/sold
+                # operands (~0.3), amplified by a fine lot step
+                # (1e-5) into ~3e-12 of a lot, while ulp(units)
+                # alone (~9e-16) would miss it and let the floor
+                # candidate accept a balance-capped report. A
+                # relative band would erase a real fractional lot
+                # at large lot counts.
+                snap_tolerance = max(
                     Decimal("1e-12"),
-                    Decimal(str(math.ulp(float(units)))) * 8,
-                ):
+                    decimal_error_tolerance(units),
+                    Decimal(
+                        str(
+                            operand_ulp(
+                                float(base_total_decimal),
+                                float(prior_sold),
+                                float(partial_amount),
+                            )
+                        )
+                    )
+                    * 8
+                    / step_decimal,
+                )
+                if abs(units - nearest_unit) <= snap_tolerance:
                     expected_decimal = nearest_unit * step_decimal
                     expected_remaining = float(expected_decimal)
                 rounded_candidates = (
@@ -1743,22 +1753,13 @@ async def persist_unsellable_remainder(
                     for candidate in rounded_candidates
                 )
             else:
-                # No lot-step evidence: only an exact remainder can be
-                # told apart from a balance-capped attempt, so fail
-                # closed instead of accepting a percentage discrepancy
-                # and archiving the whole position on a partial report.
-                # The tolerance is bounded by floating-point
-                # representation error: a fixed 1e-9 band would
-                # swallow a material fraction of sub-nanounit
-                # inventory (6e-10 of an expected 1.5e-9), and any
-                # fixed relative band allows a whole-unit cap at
-                # large scale (1e-12 relative is one token at 1e12).
-                # Eight ULPs of the expected value cover conversion
-                # drift without ever approaching one lot's worth.
-                exact_tolerance = max(
-                    Decimal("1e-12"),
-                    Decimal(str(math.ulp(float(expected_decimal)))) * 8,
-                )
+                # No lot-step evidence: only an exact remainder
+                # distinguishes archival from a balance-capped
+                # attempt, so fail closed on any discrepancy.
+                # Tolerance is eight ULPs of the expected value:
+                # a fixed or relative band would swallow real
+                # sub-nanounit inventory or a whole-unit cap.
+                exact_tolerance = decimal_error_tolerance(expected_decimal)
                 within = (
                     abs(expected_decimal - Decimal(str(actual_remaining)))
                     <= exact_tolerance
@@ -1784,12 +1785,7 @@ async def persist_unsellable_remainder(
             # upstream float truncation and must not be archived.
             payload = dict(payload)
             min_notional = payload.get("unsellable_min_notional")
-            if min_notional is not None and not (
-                isinstance(min_notional, (int, float))
-                and not isinstance(min_notional, bool)
-                and math.isfinite(float(min_notional))
-                and float(min_notional) > 0
-            ):
+            if min_notional is not None and not positive_finite_number(min_notional):
                 # A present-but-invalid minimum is malformed
                 # classification evidence, not an absent one.
                 raise ValueError(
@@ -1827,12 +1823,7 @@ async def persist_unsellable_remainder(
                 # verified, so fail closed and let the partial book
                 # and the remainder retry.
                 reference_price = payload.get("reference_price")
-                if not (
-                    isinstance(reference_price, (int, float))
-                    and not isinstance(reference_price, bool)
-                    and math.isfinite(float(reference_price))
-                    and float(reference_price) > 0
-                ):
+                if not positive_finite_number(reference_price):
                     raise ValueError(
                         "Cannot archive an unsellable remainder without a "
                         "sell-time reference price."

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -18,8 +17,11 @@ from service.orders.exchange.evidence_types import (
     TradeExecutionPayload,
 )
 from service.trading import (
+    coerce_finite_number,
+    float_error_tolerance,
     format_trade_datetime,
     normalize_trade_datetime,
+    positive_finite_number,
     trade_datetime_from_ms,
 )
 
@@ -81,18 +83,13 @@ def build_unsellable_status_snapshot(
             float(order_status.get("remaining_amount") or 0.0),
         ),
         reason=str(order_status.get("unsellable_reason") or "minimum_notional"),
-        min_notional=(
-            float(min_notional_raw) if min_notional_raw is not None else None
-        ),
-        estimated_notional=(
-            float(estimated_notional_raw)
-            if estimated_notional_raw is not None
-            else None
-        ),
+        min_notional=coerce_finite_number(min_notional_raw),
+        estimated_notional=coerce_finite_number(estimated_notional_raw),
         lot_step=(
-            float(order_status["lot_step"])
-            if isinstance(order_status.get("lot_step"), (int, float))
-            and float(order_status["lot_step"]) > 0
+            lot_step_value
+            if (lot_step_value := coerce_finite_number(order_status.get("lot_step")))
+            is not None
+            and lot_step_value > 0
             else None
         ),
         partial_executions=tuple(
@@ -115,26 +112,13 @@ def _sell_time_reference_price(order_status: PartialSellStatus) -> float | None:
     trusting the stale entry price.
     """
     avg_price = order_status.get("_unsellable_reference_price")
-    if not (
-        isinstance(avg_price, (int, float))
-        and not isinstance(avg_price, bool)
-        and float(avg_price) > 0
-    ):
+    if not positive_finite_number(avg_price):
         avg_price = order_status.get("partial_avg_price")
-    if (
-        isinstance(avg_price, (int, float))
-        and not isinstance(avg_price, bool)
-        and float(avg_price) > 0
-    ):
+    if positive_finite_number(avg_price):
         return float(avg_price)
     estimated = order_status.get("unsellable_estimated_notional")
     remaining = float(order_status.get("remaining_amount") or 0.0)
-    if (
-        isinstance(estimated, (int, float))
-        and not isinstance(estimated, bool)
-        and float(estimated) > 0
-        and remaining > 0
-    ):
+    if positive_finite_number(estimated) and remaining > 0:
         reconstructed = float(estimated) / remaining
         # The estimated notional was itself computed as
         # remaining * price in float, so reconstruction can land
@@ -142,7 +126,7 @@ def _sell_time_reference_price(order_status: PartialSellStatus) -> float | None:
         # for 7.50). Snap only within float-representation error
         # of a 12-decimal price, never a materially different one.
         snapped = float(Decimal(str(reconstructed)).quantize(Decimal("0.000000000001")))
-        if abs(reconstructed - snapped) <= max(1e-12, math.ulp(reconstructed) * 8):
+        if abs(reconstructed - snapped) <= float_error_tolerance(reconstructed):
             return snapped
         return reconstructed
     return None

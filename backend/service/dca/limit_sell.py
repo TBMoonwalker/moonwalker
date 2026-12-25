@@ -7,6 +7,7 @@ from service.orders.exchange.evidence_types import (
     MarketFallbackStatus,
     PartialSellStatus,
 )
+from service.trading import is_finite_number, positive_finite_number
 
 EXIT_TIMEOUT_FALLBACK_REASONS = frozenset(
     {
@@ -50,15 +51,15 @@ def build_market_fallback_status(
         "remaining_amount": float(remaining_amount),
         "partial_filled_amount": float(partial_filled_amount),
         "partial_avg_price": float(partial_avg_price),
-        **({"lot_step": float(lot_step)} if lot_step is not None else {}),
+        **({"lot_step": float(lot_step)} if positive_finite_number(lot_step) else {}),
         **(
             {"unsellable_min_notional": float(minimum_notional)}
-            if minimum_notional is not None
+            if is_finite_number(minimum_notional)
             else {}
         ),
         **(
             {"unsellable_estimated_notional": float(estimated_notional)}
-            if estimated_notional is not None
+            if is_finite_number(estimated_notional)
             else {}
         ),
         **({"executions": list(executions)} if executions else {}),

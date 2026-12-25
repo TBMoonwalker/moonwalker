@@ -2621,6 +2621,45 @@ async def test_persist_unsellable_remainder_rejects_one_step_balance_cap(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_snaps_fee_drift_to_lot_boundary(
+    tmp_path,
+) -> None:
+    # Value: protects=fee-subtraction drift in the operands (0.3 - 0.0003
+    # stored as 0.29969999999999997) does not let a 6-lot balance cap
+    # pass when the true remainder is 7 lots worth 5.25 at the reference
+    # price (minimum notional 5); fails_when=the snap is bounded only by
+    # ulp(units) and the floor candidate accepts the cap; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(
+        tmp_path, bought=0.29969999999999997, open_amount=0.29969999999999997
+    )
+    try:
+        await model.OpenTrades.filter(symbol="GUARD/USDC").update(
+            sold_amount=0.29963, sold_proceeds=2247.225
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.00006,
+                "cost": 0.0006,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 5.0,
+                "reference_price": 75000.0,
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, lot_step=0.00001
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_counts_csv_rows_without_deal_id(
     tmp_path,
 ) -> None:

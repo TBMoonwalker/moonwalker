@@ -50,7 +50,7 @@ from service.orders.placement.intents import (
 )
 from service.orders.placement.workflow import PlacementWorkflow
 from service.trades import Trades
-from service.trading import normalize_close_reason
+from service.trading import float_error_tolerance, normalize_close_reason, operand_ulp
 from tortoise.exceptions import BaseORMException, ConfigurationError
 from tortoise.transactions import in_transaction
 
@@ -575,9 +575,9 @@ async def persist_reconciled_limit_fallback(
                             parent_leg_mismatch = not (
                                 child_leg is not None
                                 and abs(parent_amount - float(child_leg["amount"]))
-                                <= max(1e-12, math.ulp(parent_amount) * 8)
+                                <= float_error_tolerance(parent_amount)
                                 and abs(parent_proceeds - float(child_leg["ordersize"]))
-                                <= max(1e-12, math.ulp(parent_proceeds) * 8)
+                                <= float_error_tolerance(parent_proceeds)
                             )
                         except (KeyError, TypeError, ValueError, OverflowError):
                             parent_leg_mismatch = True
@@ -632,9 +632,9 @@ async def persist_reconciled_limit_fallback(
             # increment at large scale (0.5 units on 1e9).
             if not (
                 abs(recorded_amount - float(execution["amount"]))
-                <= max(1e-12, math.ulp(recorded_amount) * 8)
+                <= float_error_tolerance(recorded_amount)
                 and abs(recorded_proceeds - float(execution["ordersize"]))
-                <= max(1e-12, math.ulp(recorded_proceeds) * 8)
+                <= float_error_tolerance(recorded_proceeds)
             ):
                 return False
         if not remaining:
@@ -680,9 +680,26 @@ async def persist_reconciled_limit_fallback(
             # unaccounted.
             if not (
                 abs(float(open_trade.sold_amount or 0.0) - booked_amount)
-                <= max(1e-12, math.ulp(booked_amount) * 8)
+                <= float_error_tolerance(booked_amount)
                 and abs(float(open_trade.sold_proceeds or 0.0) - booked_proceeds)
-                <= max(1e-12, math.ulp(booked_proceeds) * 8)
+                <= float_error_tolerance(booked_proceeds)
+            ):
+                return False
+            # A fully sold deal must not complete mark-only recovery
+            # while its open trade remains: callers fall back to the
+            # full amount when the sellable remainder is zero and
+            # would sell the same inventory again. Fail closed and
+            # let the normal close flow retire the exhausted deal.
+            remaining_amount = float(open_trade.amount or 0.0) - float(
+                open_trade.sold_amount or 0.0
+            )
+            if remaining_amount <= max(
+                float_error_tolerance(float(open_trade.amount or 0.0)),
+                operand_ulp(
+                    float(open_trade.amount or 0.0),
+                    float(open_trade.sold_amount or 0.0),
+                )
+                * 8,
             ):
                 return False
             # A recorded execution that consumed the armed TP must
@@ -783,35 +800,48 @@ async def _mark_recovered_placements(
             )
         )
 
-    try:
-        if resolution is not None:
-            async with in_transaction() as conn:
-                await _clear_tp_in_transaction(conn)
-                await mark_placements_persisted_in_transaction(
-                    [resolution.operation_id], conn, resolution=resolution
-                )
-            others = [pid for pid in placement_ids if pid != resolution.operation_id]
-            markable = await _markable_placement_ids(dependencies, others)
-            if markable:
-                async with in_transaction() as conn:
-                    await mark_placements_persisted_in_transaction(markable, conn)
-            return True
-        markable = await _markable_placement_ids(dependencies, placement_ids)
-        if markable:
-            async with in_transaction() as conn:
-                await _clear_tp_in_transaction(conn)
-                await mark_placements_persisted_in_transaction(markable, conn)
-            return True
-        # Nothing markable: succeed only when every leg is already
-        # in a terminal persisted state.
-        for placement_id in placement_ids:
-            intent = await dependencies.placement_workflow.intents.get(placement_id)
+    async def _all_terminal() -> bool:
+        # Marking only the markable subset must never report success
+        # while another leg stays non-terminal; the intents gate
+        # rejects re-marking a completed resolution, so a retry
+        # after a partial commit must verify, not re-mark.
+        if not placement_ids:
+            return False
+        for pid in placement_ids:
+            intent = await dependencies.placement_workflow.intents.get(pid)
             if intent is None or str(intent.state) not in (
                 PlacementIntentState.PERSISTED.value,
                 PlacementIntentState.COMPLETED.value,
             ):
                 return False
-        return bool(placement_ids)
+        return True
+
+    try:
+        if resolution is not None:
+            resolution_intent = await dependencies.placement_workflow.intents.get(
+                resolution.operation_id
+            )
+            if resolution_intent is None or str(resolution_intent.state) not in (
+                PlacementIntentState.PERSISTED.value,
+                PlacementIntentState.COMPLETED.value,
+            ):
+                async with in_transaction() as conn:
+                    await _clear_tp_in_transaction(conn)
+                    await mark_placements_persisted_in_transaction(
+                        [resolution.operation_id], conn, resolution=resolution
+                    )
+            others = [pid for pid in placement_ids if pid != resolution.operation_id]
+            markable = await _markable_placement_ids(dependencies, others)
+            if markable:
+                async with in_transaction() as conn:
+                    await mark_placements_persisted_in_transaction(markable, conn)
+            return await _all_terminal()
+        markable = await _markable_placement_ids(dependencies, placement_ids)
+        if markable:
+            async with in_transaction() as conn:
+                await _clear_tp_in_transaction(conn)
+                await mark_placements_persisted_in_transaction(markable, conn)
+        return await _all_terminal()
     except (ValueError, BaseORMException):
         return False
 

@@ -40,6 +40,7 @@ from service.orders.placement.intents import (
     placement_scope_matches,
     tp_limit_sell_guard_evidence,
 )
+from service.trading import float_error_tolerance, positive_finite_number
 
 logging = helper.LoggerFactory.get_logger(
     "logs/placement_repair.log",
@@ -929,34 +930,19 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
         order.get("unsellable_reason") == "amount_precision"
     ):
         precision_step = order.get("lot_step")
-        if (
-            isinstance(precision_step, bool)
-            or not isinstance(precision_step, (int, float))
-            or not math.isfinite(float(precision_step))
-            or float(precision_step) <= 0
-        ):
+        if not positive_finite_number(precision_step):
             return False
     if order.get("unsellable") is True and (
         order.get("unsellable_reason") != "amount_precision"
     ):
         min_notional = order.get("unsellable_min_notional")
-        if (
-            isinstance(min_notional, bool)
-            or not isinstance(min_notional, (int, float))
-            or not math.isfinite(float(min_notional))
-            or float(min_notional) <= 0
-        ):
+        if not positive_finite_number(min_notional):
             return False
     # A lot step authorizes rounded archival; only a real numeric
     # value is evidence (JSON true would coerce to a step of 1.0).
     if "lot_step" in order and order.get("lot_step") is not None:
         lot_step = order.get("lot_step")
-        if (
-            isinstance(lot_step, bool)
-            or not isinstance(lot_step, (int, float))
-            or not math.isfinite(float(lot_step))
-            or not float(lot_step) > 0
-        ):
+        if not positive_finite_number(lot_step):
             return False
     if not str(intent.deal_id or "").strip():
         return False
@@ -1047,7 +1033,7 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     # requested, whatever other legs the combined evidence carries.
     # The allowance is floating-point representation error only: a
     # 1e-9 relative band admits a whole unit at 1e9 requested.
-    if identity_amount > requested + max(1e-12, math.ulp(requested) * 8):
+    if identity_amount > requested + float_error_tolerance(requested):
         return False
     # Multi-leg evidence is only ever produced by a combined
     # limit-plus-market fallback, which records the parent placement
