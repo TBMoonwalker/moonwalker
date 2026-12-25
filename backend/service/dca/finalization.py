@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any, TypeGuard
 
 import helper
+import model
 from service.config_views import DcaRuntimeConfigView
 from service.dca.dust import DcaDustContext, handle_unsellable_remainder
 from service.dca.exchange import DcaExchange
@@ -38,11 +39,17 @@ from service.orders.exchange.evidence_types import (
     SoldCheckStatus,
 )
 from service.orders.monitoring import MonitoringService
-from service.orders.placement.intents import QuarantineResolution, RecoveryTarget
+from service.orders.placement.intents import (
+    PlacementIntentState,
+    QuarantineResolution,
+    RecoveryTarget,
+    mark_placements_persisted_in_transaction,
+)
 from service.orders.placement.workflow import PlacementWorkflow
 from service.trades import Trades
 from service.trading import normalize_close_reason
 from tortoise.exceptions import ConfigurationError
+from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/dca.log", "dca")
 
@@ -401,43 +408,128 @@ async def persist_reconciled_limit_fallback(
         limit_status,
         default_symbol=str(limit_status.get("symbol") or ""),
     )
+    # A combined partial also names the parent (limit) placement; book
+    # both ids so the parent is marked persisted with the child.
+    placement_ids = [operation_id]
+    source_operation_id = str(
+        limit_status.get("_placement_source_operation_id") or ""
+    ).strip()
+    if source_operation_id and source_operation_id != operation_id:
+        placement_ids.append(source_operation_id)
     if "recovery_deal_id" in limit_status:
         executions = limit_status.get("executions")
-        if not isinstance(executions, list) or len(executions) != 1:
+        if not isinstance(executions, list) or not executions:
             return False
-        execution = executions[0]
-        if not isinstance(execution, dict) or isinstance(
-            execution.get("ordersize"), bool
-        ):
-            return False
+        # A combined limit-plus-market partial stores one execution per
+        # leg; validate each leg distinctly and bind the aggregate to
+        # the combined proceeds.
+        total_proceeds = 0.0
+        for execution in executions:
+            if not isinstance(execution, dict) or isinstance(
+                execution.get("ordersize"), bool
+            ):
+                return False
+            try:
+                execution_amount = float(execution["amount"])
+                execution_price = float(execution["price"])
+                execution_proceeds = float(execution["ordersize"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return False
+            if (
+                not math.isfinite(execution_amount)
+                or execution_amount <= 0
+                or not math.isfinite(execution_price)
+                or execution_price <= 0
+                or not math.isfinite(execution_proceeds)
+                or execution_proceeds <= 0
+                or not math.isclose(
+                    execution_proceeds,
+                    execution_amount * execution_price,
+                    rel_tol=1e-8,
+                )
+            ):
+                return False
+            total_proceeds += execution_proceeds
         try:
-            execution_proceeds = float(execution["ordersize"])
             calculated_proceeds = float(partial_status["partial_proceeds"])
         except (KeyError, TypeError, ValueError, OverflowError):
             return False
         if (
-            not math.isfinite(execution_proceeds)
-            or execution_proceeds <= 0
+            not math.isfinite(total_proceeds)
+            or total_proceeds <= 0
             or not math.isfinite(calculated_proceeds)
-            or not math.isclose(execution_proceeds, calculated_proceeds, rel_tol=1e-8)
+            or not math.isclose(total_proceeds, calculated_proceeds, rel_tol=1e-8)
         ):
             return False
-        # Keep the aggregate exactly aligned with the validated execution ledger.
-        partial_status["partial_proceeds"] = execution_proceeds
+        # Drop legs already recorded for the deal: a parent-first
+        # reconciliation may have booked the limit leg already, and
+        # recovery must book each leg exactly once.
+        recorded_ids = {
+            str(row.get("order_id") or "").strip()
+            for row in await model.TradeExecutions.filter(
+                deal_id=str(limit_status["recovery_deal_id"]),
+                side="sell",
+            ).values("order_id")
+            if str(row.get("order_id") or "").strip()
+        }
+        remaining = [
+            execution
+            for execution in executions
+            if str(execution.get("order_id") or "").strip() not in recorded_ids
+        ]
+        if not remaining:
+            # Every leg is already booked; only placement marking remains.
+            markable = await _markable_placement_ids(dependencies, placement_ids)
+            if markable:
+                async with in_transaction() as conn:
+                    await mark_placements_persisted_in_transaction(markable, conn)
+            return True
+        # Recompute the aggregate from the legs still to book.
+        remaining_amount = sum(float(execution["amount"]) for execution in remaining)
+        remaining_proceeds = sum(
+            float(execution["ordersize"]) for execution in remaining
+        )
+        partial_status["executions"] = remaining
+        partial_status["partial_filled_amount"] = remaining_amount
+        partial_status["partial_avg_price"] = (
+            remaining_proceeds / remaining_amount if remaining_amount > 0 else 0.0
+        )
+        partial_status["partial_proceeds"] = remaining_proceeds
         partial_status["recovery_deal_id"] = limit_status["recovery_deal_id"]
         partial_status["recovery_tp_order_id"] = limit_status.get(
             "recovery_tp_order_id"
         )
     if float(partial_status.get("partial_filled_amount") or 0.0) <= 0:
         return False
+    markable = await _markable_placement_ids(dependencies, placement_ids)
+    placement_kwargs: dict[str, Any] = (
+        {"placement_operation_ids": markable}
+        if len(markable) > 1
+        else ({"placement_operation_id": markable[0]} if len(markable) == 1 else {})
+    )
     await handle_partial_sell_status(
         partial_status,
         config,
         dependencies=dependencies,
-        placement_operation_id=operation_id,
+        **placement_kwargs,
         **({"resolution": resolution} if resolution else {}),
     )
     return True
+
+
+async def _markable_placement_ids(
+    dependencies: DcaFinalizationContext, placement_ids: list[str]
+) -> list[str]:
+    """Placement ids still in a state that persisted-marking accepts."""
+    markable: list[str] = []
+    for placement_id in placement_ids:
+        intent = await dependencies.placement_workflow.intents.get(placement_id)
+        if intent is not None and str(intent.state) in (
+            PlacementIntentState.ACCEPTED.value,
+            PlacementIntentState.FILLED.value,
+        ):
+            markable.append(placement_id)
+    return markable
 
 
 async def handle_partial_sell_status(
