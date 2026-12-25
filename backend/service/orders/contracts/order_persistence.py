@@ -1784,21 +1784,35 @@ async def persist_unsellable_remainder(
             # upstream float truncation and must not be archived.
             payload = dict(payload)
             min_notional = payload.get("unsellable_min_notional")
-            check_price = float(payload.get("current_price") or 0.0)
             if (
                 isinstance(min_notional, (int, float))
                 and not isinstance(min_notional, bool)
                 and math.isfinite(float(min_notional))
                 and float(min_notional) > 0
-                and check_price > 0
-                and expected_remaining * check_price >= float(min_notional)
             ):
-                raise ValueError(
-                    "Cannot archive a remainder that is sellable at the "
-                    f"current price: {expected_remaining} units worth "
-                    f"{expected_remaining * check_price} (minimum notional "
-                    f"{float(min_notional)})."
-                )
+                # Gate on the sell-time reference price, never the
+                # stale entry price in current_price. Without a
+                # sell-time price the classification cannot be
+                # verified, so fail closed and let the partial book
+                # and the remainder retry.
+                reference_price = payload.get("reference_price")
+                if not (
+                    isinstance(reference_price, (int, float))
+                    and not isinstance(reference_price, bool)
+                    and math.isfinite(float(reference_price))
+                    and float(reference_price) > 0
+                ):
+                    raise ValueError(
+                        "Cannot archive an unsellable remainder without a "
+                        "sell-time reference price."
+                    )
+                if expected_remaining * float(reference_price) >= float(min_notional):
+                    raise ValueError(
+                        "Cannot archive a remainder that is sellable at "
+                        f"the reference price: {expected_remaining} units "
+                        f"worth {expected_remaining * float(reference_price)} "
+                        f"(minimum notional {float(min_notional)})."
+                    )
             payload["amount"] = expected_remaining
             if bought_total > 0 and bought_cost > 0:
                 summary_payload_cost = bought_cost * expected_remaining / bought_total

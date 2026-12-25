@@ -187,6 +187,7 @@ class UnsellableTradePersistenceRecord(TypedDict):
     unsellable_reason: str | None
     unsellable_min_notional: float | None
     unsellable_estimated_notional: float | None
+    reference_price: float | None
     unsellable_since: str | None
 
 

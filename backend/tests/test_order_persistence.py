@@ -1292,12 +1292,13 @@ async def test_persist_unsellable_remainder_rejects_restored_sellable_amount(
                 "symbol": "GUARD/USDC",
                 "amount": 0.3,
                 "cost": 6.0,
-                "current_price": 20.0,
+                "current_price": 10.0,
+                "reference_price": 20.0,
                 "unsellable_reason": "minimum_notional",
                 "unsellable_min_notional": 5.0,
             },
         )
-        with pytest.raises(ValueError, match="sellable at the current price"):
+        with pytest.raises(ValueError, match="sellable at the reference price"):
             await persistence_module.persist_unsellable_remainder(
                 "GUARD/USDC", payload, lot_step=0.1
             )

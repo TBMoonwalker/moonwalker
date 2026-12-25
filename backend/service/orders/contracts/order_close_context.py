@@ -35,6 +35,10 @@ class UnsellableStatusSnapshot:
     estimated_notional: float | None
     lot_step: float | None = None
     partial_executions: tuple[TradeExecutionPayload, ...] = ()
+    # Sell-time reference price for the minimum-notional recheck.
+    # OpenTrades.current_price is the entry price and goes stale, so
+    # it must never gate archival.
+    reference_price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -94,7 +98,35 @@ def build_unsellable_status_snapshot(
             for execution in order_status.get("executions", [])
             if isinstance(execution, dict)
         ),
+        reference_price=_sell_time_reference_price(order_status),
     )
+
+
+def _sell_time_reference_price(order_status: PartialSellStatus) -> float | None:
+    """Sell-time price for the minimum-notional recheck.
+
+    Prefer the partial fill's average price; fall back to the
+    estimated notional over the reported remainder. Returns None
+    when neither is usable, so the archive fails closed rather
+    than trusting the stale entry price.
+    """
+    avg_price = order_status.get("partial_avg_price")
+    if (
+        isinstance(avg_price, (int, float))
+        and not isinstance(avg_price, bool)
+        and float(avg_price) > 0
+    ):
+        return float(avg_price)
+    estimated = order_status.get("unsellable_estimated_notional")
+    remaining = float(order_status.get("remaining_amount") or 0.0)
+    if (
+        isinstance(estimated, (int, float))
+        and not isinstance(estimated, bool)
+        and float(estimated) > 0
+        and remaining > 0
+    ):
+        return float(estimated) / remaining
+    return None
 
 
 def build_unsellable_remainder_context(
@@ -189,6 +221,7 @@ def build_unsellable_remainder_context(
         "unsellable_reason": snapshot.reason,
         "unsellable_min_notional": snapshot.min_notional,
         "unsellable_estimated_notional": snapshot.estimated_notional,
+        "reference_price": snapshot.reference_price,
         "unsellable_since": unsellable_since or datetime.now().isoformat(),
     }
     monitor_payload = {
