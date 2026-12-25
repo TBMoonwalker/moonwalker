@@ -674,13 +674,17 @@ async def persist_reconciled_limit_fallback(
             # clear it, exactly as the booking path does; leaving it
             # armed lets the same fill be accounted again.
             armed_tp = str(open_trade.tp_limit_order_id or "").strip()
+            # Only an execution validated for this recovery may clear
+            # the armed TP: another order's recorded execution for
+            # the same deal must not lose its tracking.
+            validated_ids = {str(e.get("order_id") or "").strip() for e in executions}
             clear_tp = (
                 (
                     str(partial_status.get("symbol") or ""),
                     str(open_trade.deal_id or ""),
                     armed_tp,
                 )
-                if armed_tp and armed_tp in recorded
+                if armed_tp and armed_tp in validated_ids
                 else None
             )
             return await _mark_recovered_placements(

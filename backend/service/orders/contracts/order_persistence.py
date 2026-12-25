@@ -1813,27 +1813,28 @@ async def persist_unsellable_remainder(
                         "Cannot archive an unsellable remainder without a "
                         "sell-time reference price."
                     )
-                # Value only the exchange-executable quantity: the
-                # full restored inventory includes fractions the
-                # exchange cannot sell, and valuing them would
-                # strand genuine dust whose executable amount is
-                # below the minimum.
-                executable = (
-                    float(
-                        (expected_decimal / step_decimal).to_integral_value(
-                            rounding=ROUND_FLOOR
-                        )
-                        * step_decimal
+                # Value only the exchange-executable quantity, in
+                # decimal arithmetic: the full restored inventory
+                # includes fractions the exchange cannot sell, and
+                # a float notional (28.999999999999996 for an exact
+                # 29.0) would archive a position at the minimum.
+                executable_decimal = (
+                    (expected_decimal / step_decimal).to_integral_value(
+                        rounding=ROUND_FLOOR
                     )
+                    * step_decimal
                     if step_decimal is not None
-                    else expected_remaining
+                    else expected_decimal
                 )
-                if executable * float(reference_price) >= float(min_notional):
+                if executable_decimal * Decimal(str(reference_price)) >= Decimal(
+                    str(min_notional)
+                ):
                     raise ValueError(
                         "Cannot archive a remainder that is sellable at "
-                        f"the reference price: {executable} executable "
-                        f"units worth {executable * float(reference_price)} "
-                        f"(minimum notional {float(min_notional)})."
+                        f"the reference price: {executable_decimal} "
+                        f"executable units worth "
+                        f"{executable_decimal * Decimal(str(reference_price))} "
+                        f"(minimum notional {min_notional})."
                     )
             payload["amount"] = expected_remaining
             if bought_total > 0 and bought_cost > 0:

@@ -3347,6 +3347,40 @@ async def test_persist_unsellable_remainder_values_executable_quantity(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_exact_minimum_boundary(
+    tmp_path,
+) -> None:
+    # Value: protects=the minimum-notional recheck compares in
+    # decimal arithmetic; fails_when=float 0.3 * 100 lands below
+    # 30 and archives a position exactly at the minimum; why_new=
+    # exact-boundary case untested; seam=none; no_claim=temporary
+    # SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=0.3, open_amount=0.3)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.3,
+                "cost": 3.0,
+                "current_price": 10.0,
+                "reference_price": 100.0,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 30.0,
+            },
+        )
+        with pytest.raises(ValueError, match="sellable at the reference price"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, lot_step=0.1
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:
