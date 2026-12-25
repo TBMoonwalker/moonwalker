@@ -3501,6 +3501,16 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     assert has_valid_stored_partial_sell(intent, order)
     del order["unsellable"], order["unsellable_min_notional"]
 
+    # Amount-precision classifications carry no minimum notional
+    # by design (the exchange truncates the remainder to zero);
+    # the flag alone with a minimum-notional reason stays invalid.
+    order["unsellable"] = True
+    order["unsellable_reason"] = "amount_precision"
+    assert has_valid_stored_partial_sell(intent, order)
+    order["unsellable_reason"] = "minimum_notional"
+    assert not has_valid_stored_partial_sell(intent, order)
+    del order["unsellable"], order["unsellable_reason"]
+
     # A boolean lot_step is malformed evidence: JSON true would
     # otherwise coerce to a whole-unit step authorizing rounded
     # archival of a balance-capped remainder.
@@ -4871,6 +4881,98 @@ async def test_mark_only_recovery_preserves_unrelated_armed_tp(
         assert intent.state in ("persisted", "completed")
         open_trade = await model.OpenTrades.get(symbol="BTC/USDC")
         assert open_trade.tp_limit_order_id == "other-tp"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_mark_only_recovery_counts_order_id_less_recorded_sales(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sold totals must count recorded rows without an order id.
+
+    Fails when the aggregate only sums the identity lookup: a prior
+    sale recorded without detailed evidence (order_id empty) is
+    dropped, the totals mismatch, and mark-only recovery refuses a
+    correctly booked deal.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=2.0,
+            sold_proceeds=20.0,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1.0,
+            ordersize=10.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580002000",
+            price=10,
+            amount=1.0,
+            ordersize=10.0,
+            fee=0,
+            order_id="",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state in ("persisted", "completed")
     finally:
         await Tortoise.close_connections()
 

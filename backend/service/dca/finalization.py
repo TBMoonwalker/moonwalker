@@ -470,12 +470,17 @@ async def persist_reconciled_limit_fallback(
         # counts as booked when its quantity and proceeds match the
         # stored evidence; a conflicting cumulative fill fails closed
         # instead of being silently discarded.
+        recorded_rows = await model.TradeExecutions.filter(
+            deal_id=str(limit_status["recovery_deal_id"]),
+            side="sell",
+        ).values("order_id", "amount", "ordersize")
+        # Identity lookup for deduplication only: rows without an
+        # order id (written when detailed evidence is unavailable)
+        # and repeated ids still count toward the deal's sold
+        # totals below, so the aggregate must use every row.
         recorded = {
             str(row.get("order_id") or "").strip(): row
-            for row in await model.TradeExecutions.filter(
-                deal_id=str(limit_status["recovery_deal_id"]),
-                side="sell",
-            ).values("order_id", "amount", "ordersize")
+            for row in recorded_rows
             if str(row.get("order_id") or "").strip()
         }
         intent = await dependencies.placement_workflow.intents.get(operation_id)
@@ -657,8 +662,8 @@ async def persist_reconciled_limit_fallback(
             # Compare against every recorded execution for the deal,
             # not only this intent's legs: a combined recovery books
             # both legs against one open-trade sold total.
-            booked_amount = sum(float(row["amount"]) for row in recorded.values())
-            booked_proceeds = sum(float(row["ordersize"]) for row in recorded.values())
+            booked_amount = sum(float(row["amount"]) for row in recorded_rows)
+            booked_proceeds = sum(float(row["ordersize"]) for row in recorded_rows)
             # Aggregate reconciliation at float-representation error
             # only: a relative band would pass a 0.5-unit bookkeeping
             # gap at 1e9 scale and complete recovery with the sale

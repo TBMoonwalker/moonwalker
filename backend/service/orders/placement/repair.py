@@ -921,8 +921,14 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
         return False
     # Unsellable archival requires valid classification evidence: a
     # positive finite minimum notional. A flag without it is not
-    # proof the remainder cannot be sold.
-    if order.get("unsellable") is True:
+    # proof the remainder cannot be sold. Amount-precision
+    # classifications carry no minimum notional by design: the
+    # exchange truncates the remainder to zero at its lot step, and
+    # the archive guard's exact/lot-step reconciliation is the
+    # evidence check for that reason.
+    if order.get("unsellable") is True and (
+        order.get("unsellable_reason") != "amount_precision"
+    ):
         min_notional = order.get("unsellable_min_notional")
         if (
             isinstance(min_notional, bool)
