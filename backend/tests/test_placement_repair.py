@@ -3442,6 +3442,7 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
         "partial_avg_price": 11.0,
         "partial_proceeds": 5.5,
         "remaining_amount": 1.5,
+        "_placement_source_operation_id": "parent-limit",
         "executions": [
             {
                 "symbol": "BTC/USDC",
@@ -3464,6 +3465,11 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
         ],
     }
     assert has_valid_stored_partial_sell(intent, order)
+
+    # Multi-leg evidence without a parent linkage is not replayable.
+    del order["_placement_source_operation_id"]
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["_placement_source_operation_id"] = "parent-limit"
 
     # The intent's exchange order id must be one of the legs.
     intent.exchange_order_id = "sell-other"

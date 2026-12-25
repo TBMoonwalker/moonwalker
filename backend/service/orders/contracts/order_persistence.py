@@ -1675,12 +1675,12 @@ async def persist_unsellable_remainder(
             if bought_total > 0 and bought_cost > 0:
                 summary_payload_cost = bought_cost * expected_remaining / bought_total
                 payload["cost"] = summary_payload_cost
-            elif actual_remaining > 0:
-                # No ledger: scale the reported cost to the restored
-                # amount so the per-unit valuation is preserved.
-                summary_payload_cost = float(payload.get("cost") or 0.0) * (
-                    expected_remaining / actual_remaining
-                )
+            else:
+                # No ledger: the caller already derived the full
+                # remainder cost from the open-trade totals (independent
+                # of the reported amount), so keep it as-is; only the
+                # amount is restored.
+                summary_payload_cost = float(payload.get("cost") or 0.0)
                 payload["cost"] = summary_payload_cost
             payload["avg_price"] = (
                 summary_payload_cost / expected_remaining

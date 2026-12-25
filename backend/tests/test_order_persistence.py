@@ -2769,12 +2769,16 @@ async def test_persist_unsellable_remainder_restores_amount_without_ledger(
             cost=10.9,
             execution_history_complete=True,
         )
+        # The caller derives the full remainder cost from the open
+        # trade (10.9 for 1.09 units) even when the exchange reports
+        # the amount rounded down to 1.0; the archive must restore
+        # the amount without rescaling the cost.
         payload: UnsellableTradePersistenceRecord = cast(
             UnsellableTradePersistenceRecord,
             {
                 "symbol": "GUARD/USDC",
                 "amount": 1.0,
-                "cost": 10.0,
+                "cost": 10.9,
                 "unsellable_reason": "minimum_notional",
             },
         )
