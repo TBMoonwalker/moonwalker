@@ -3405,7 +3405,10 @@ def test_stored_partial_requires_complete_consistent_evidence(bad: str) -> None:
     elif bad == "bad_proceeds":
         execution["ordersize"] = 1
     elif bad == "bad_remaining":
-        order["remaining_amount"] = 1
+        # Filled plus remainder exceeding the requested quantity is
+        # impossible (submission only rounds down); a shortfall is
+        # legitimate rounded evidence and must be accepted.
+        order["remaining_amount"] = 2.0
     elif bad == "missing_execution":
         order["executions"] = []
     elif bad == "multiple_executions":
@@ -3754,7 +3757,9 @@ async def test_combined_partial_recovery_books_both_legs_once(
             state="filled",
             deal_id="deal",
             requested_amount=1.75,
-            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            request_json=json.dumps(
+                {"_execution_scope": REPAIR_SCOPE, "source_operation_id": "parent-limit"}
+            ),
             result_json=json.dumps(combined_evidence),
         )
         await entry.build_reconciler().reconcile(REPAIR_CONFIG)

@@ -41,9 +41,11 @@ from service.orders.exchange.evidence_types import (
 )
 from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import (
+    PlacementAction,
     PlacementIntentState,
     QuarantineResolution,
     RecoveryTarget,
+    deserialize_placement_payload,
 )
 from service.orders.placement.workflow import PlacementWorkflow
 from service.trades import Trades
@@ -488,7 +490,10 @@ async def persist_reconciled_limit_fallback(
             # exceed the parent's requested quantity (the lifecycle
             # journals the pre-rounding amount, while the exchange caps
             # and rounds the submission, so equality would reject valid
-            # rounded-down evidence).
+            # rounded-down evidence). The durable parent-child link is
+            # verified against the child's own stored request and the
+            # parent's deal, symbol, exchange and action, so stored
+            # evidence cannot attribute a leg to an unrelated placement.
             parent = await dependencies.placement_workflow.intents.get(
                 source_operation_id
             )
@@ -496,8 +501,24 @@ async def persist_reconciled_limit_fallback(
                 str(parent.exchange_order_id or "").strip() if parent else ""
             )
             parent_requested = float(parent.requested_amount or 0.0) if parent else 0.0
+            durable_source = str(
+                deserialize_placement_payload(intent.request_json).get(
+                    "source_operation_id"
+                )
+                or ""
+            ).strip()
             if (
                 not parent_identity
+                or durable_source != source_operation_id
+                or str(parent.symbol or "") != str(intent.symbol or "")
+                or str(parent.exchange_name or "").strip().lower()
+                != str(intent.exchange_name or "").strip().lower()
+                or str(parent.action or "")
+                not in (
+                    PlacementAction.SELL.value,
+                    PlacementAction.LIMIT_SELL.value,
+                )
+                or (parent.deal_id and str(parent.deal_id) != str(intent.deal_id or ""))
                 or {str(e.get("order_id") or "").strip() for e in executions}
                 != {parent_identity, identity}
                 or float(partial_status["partial_filled_amount"])

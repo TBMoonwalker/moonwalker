@@ -1007,13 +1007,15 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     ):
         return False
     # A single-leg partial accounts for its own intent: filled plus
-    # remainder must equal the intent's requested quantity. A combined
-    # limit-plus-market partial is stored on the market child, whose
-    # requested quantity is only the limit leg's remainder, while the
-    # combined amount also counts the limit fill; the aggregate
-    # execution checks below bind it instead.
-    if len(executions) == 1 and not math.isclose(
-        amount + remaining, requested, rel_tol=1e-9
+    # remainder must not exceed the intent's requested quantity. The
+    # lifecycle journals the unrounded amount while submission caps
+    # and rounds it down, so equality would reject valid rounded
+    # evidence. A combined limit-plus-market partial is stored on the
+    # market child, whose requested quantity is only the limit leg's
+    # remainder, while the combined amount also counts the limit fill;
+    # the aggregate execution checks below bind it instead.
+    if len(executions) == 1 and amount + remaining > requested + max(
+        1e-9, abs(requested) * 1e-9
     ):
         return False
     if not all(
