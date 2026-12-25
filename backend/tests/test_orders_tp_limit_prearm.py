@@ -281,6 +281,8 @@ async def test_arm_tp_limit_order_archives_minimum_notional_with_real_finalizati
                 "remaining_amount": order["total_amount"],
                 "partial_filled_amount": 0.0,
                 "partial_avg_price": 0.0,
+                "unsellable_min_notional": 5.0,
+                "unsellable_estimated_notional": 3.185,
             }
 
         async def fake_close() -> None:
