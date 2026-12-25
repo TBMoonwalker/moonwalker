@@ -474,10 +474,20 @@ async def persist_reconciled_limit_fallback(
             deal_id=str(limit_status["recovery_deal_id"]),
             side="sell",
         ).values("order_id", "amount", "ordersize")
+        # Duplicate order ids are ambiguous cumulative evidence: one
+        # row could match stored evidence while another holds the
+        # real fill. Fail closed instead of picking a winner.
+        seen_ids: set[str] = set()
+        for row in recorded_rows:
+            row_id = str(row.get("order_id") or "").strip()
+            if row_id and row_id in seen_ids:
+                return False
+            if row_id:
+                seen_ids.add(row_id)
         # Identity lookup for deduplication only: rows without an
         # order id (written when detailed evidence is unavailable)
-        # and repeated ids still count toward the deal's sold
-        # totals below, so the aggregate must use every row.
+        # still count toward the deal's sold totals below, so the
+        # aggregate must use every row.
         recorded = {
             str(row.get("order_id") or "").strip(): row
             for row in recorded_rows

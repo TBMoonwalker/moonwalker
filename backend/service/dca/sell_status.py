@@ -172,6 +172,18 @@ def combine_partial_sell_statuses(
         ),
         lot_step=second_status.get("lot_step"),
     )
+    # The unsellable classification was made against the second
+    # (market) leg's price, not the blended average: carry that
+    # price so archival rechecks value the remainder at the price
+    # that produced the classification.
+    if second_status.get("unsellable") is True:
+        market_price = second_status.get("partial_avg_price")
+        if (
+            isinstance(market_price, (int, float))
+            and not isinstance(market_price, bool)
+            and float(market_price) > 0
+        ):
+            combined["_unsellable_reference_price"] = float(market_price)
     # The market fallback workflow attaches the child and parent
     # placement identities to the second status; rebuilding the status
     # without them would orphan the child intent in SUBMITTING. The

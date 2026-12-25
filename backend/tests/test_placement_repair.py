@@ -5013,6 +5013,83 @@ async def test_mark_only_recovery_counts_order_id_less_recorded_sales(
 
 
 @pytest.mark.asyncio
+async def test_mark_only_recovery_rejects_duplicate_recorded_order_ids(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Duplicate recorded rows for one order id are ambiguous
+    cumulative evidence: recovery must fail closed, not match
+    whichever row the identity lookup kept."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=0.5,
+            sold_proceeds=5.0,
+        )
+        for amount in (0.2, 0.3):
+            await model.TradeExecutions.create(
+                deal_id="deal",
+                symbol="BTC/USDC",
+                side="sell",
+                role="partial_sell",
+                timestamp="1773580001000",
+                price=10,
+                amount=amount,
+                ordersize=amount * 10,
+                fee=0,
+                order_id="sell-limit",
+            )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 0.3,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 3.0,
+                    "remaining_amount": 1.7,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 0.3,
+                            "ordersize": 3.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state not in ("persisted", "completed")
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_already_booked_recovery_requires_matching_sold_totals(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -105,12 +105,20 @@ def build_unsellable_status_snapshot(
 def _sell_time_reference_price(order_status: PartialSellStatus) -> float | None:
     """Sell-time price for the minimum-notional recheck.
 
-    Prefer the partial fill's average price; fall back to the
-    estimated notional over the reported remainder. Returns None
-    when neither is usable, so the archive fails closed rather
-    than trusting the stale entry price.
+    Prefer the price that classified the remainder unsellable
+    (the market leg's price on combined statuses); fall back to
+    the partial fill's average price, then to the estimated
+    notional over the reported remainder. Returns None when
+    neither is usable, so the archive fails closed rather than
+    trusting the stale entry price.
     """
-    avg_price = order_status.get("partial_avg_price")
+    avg_price = order_status.get("_unsellable_reference_price")
+    if not (
+        isinstance(avg_price, (int, float))
+        and not isinstance(avg_price, bool)
+        and float(avg_price) > 0
+    ):
+        avg_price = order_status.get("partial_avg_price")
     if (
         isinstance(avg_price, (int, float))
         and not isinstance(avg_price, bool)

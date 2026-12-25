@@ -1,5 +1,7 @@
 """Tests for exchange sell status helper utilities."""
 
+import pytest
+
 from service.dca.sell_status import (
     build_partial_sell_status,
     combine_partial_sell_statuses,
@@ -74,6 +76,34 @@ def test_combine_partial_sell_statuses_merges_amounts_and_flags() -> None:
     assert combined["partial_avg_price"] == 106.66666666666667
     assert combined["remaining_amount"] == 0.25
     assert combined["unsellable"] is True
+
+
+def test_combine_carries_market_leg_reference_price() -> None:
+    """Unsellable rechecks must value the remainder at the market
+    leg's price (100), not the blended average (99.5): the
+    classification was made at the market price."""
+    from service.orders.contracts.order_close_context import (
+        build_unsellable_status_snapshot,
+    )
+
+    combined = combine_partial_sell_statuses(
+        symbol="BTC/USDT",
+        first_partial_amount=0.2,
+        first_partial_price=99.0,
+        second_status={
+            "partial_filled_amount": 0.2,
+            "partial_avg_price": 100.0,
+            "remaining_amount": 0.09999999999999998,
+            "unsellable": True,
+            "unsellable_reason": "minimum_notional",
+            "unsellable_min_notional": 10.0,
+            "unsellable_estimated_notional": 9.999999999999998,
+            "lot_step": 0.01,
+        },
+    )
+    assert combined["partial_avg_price"] == pytest.approx(99.5)
+    snapshot = build_unsellable_status_snapshot(combined)
+    assert snapshot.reference_price == 100.0
 
 
 def test_merge_partial_fill_with_market_sell_updates_market_status() -> None:

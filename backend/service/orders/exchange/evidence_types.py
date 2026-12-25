@@ -140,6 +140,7 @@ class PartialSellStatus(TypedDict, total=False):
     lot_step: float | None
     _placement_operation_id: NotRequired[str]
     _placement_source_operation_id: NotRequired[str]
+    _unsellable_reference_price: NotRequired[float]
     executions: list[TradeExecutionPayload]
     recovery_deal_id: str
     recovery_tp_order_id: str | None
