@@ -3425,11 +3425,15 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     """
     from service.orders.placement.repair import has_valid_stored_partial_sell
 
+    # The market child is created with only the limit leg's remainder
+    # (1.75 of the original 2 units), while the combined amount counts
+    # both legs; validation must not demand filled + remaining equal
+    # the child's requested quantity for a multi-leg partial.
     intent = SimpleNamespace(
         symbol="BTC/USDC",
         deal_id="deal",
         exchange_order_id="sell-market",
-        requested_amount=2,
+        requested_amount=1.75,
     )
     order = {
         "type": "partial_sell",

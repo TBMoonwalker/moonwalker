@@ -1636,8 +1636,14 @@ async def persist_unsellable_remainder(
                         * step_decimal
                     ),
                 )
-                within = abs(actual_remaining - expected_remaining) <= 1e-9 or any(
-                    abs(actual_remaining - candidate) <= 1e-9
+                # Keep the acceptance tolerance below one lot step:
+                # a fixed 1e-9 band spans several steps for sub-nanounit
+                # lot steps and would accept a capped report.
+                lot_tolerance = min(1e-9, float(step_decimal) / 10.0)
+                within = abs(
+                    actual_remaining - expected_remaining
+                ) <= lot_tolerance or any(
+                    abs(actual_remaining - candidate) <= lot_tolerance
                     for candidate in rounded_candidates
                 )
             else:
