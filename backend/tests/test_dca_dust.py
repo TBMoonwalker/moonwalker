@@ -129,3 +129,103 @@ async def test_handle_unsellable_remainder_parses_iso_open_date(
     closed_payload = persisted[0][1].get("closed_trade_payload")
     assert closed_payload is not None
     assert closed_payload["open_date"].startswith("2026-03-14")
+
+
+# Value: protects=dust archival recovers the open timestamp from the
+# strict base-order lookup when the open-trade row has no usable
+# open_date, instead of fabricating now(); fails_when=recovery is
+# skipped and the closed summary gets a fabricated timestamp;
+# why_new=base-order recovery branch untested; seam=none (fakes)
+class _OpenTradeWithoutOpenDate:
+    def __init__(self, base_orders: list[dict]) -> None:
+        self._base_orders = base_orders
+
+    async def get_open_trades_by_symbol(self, _symbol):
+        return []
+
+    async def get_open_trades_by_symbol_strict(self, _symbol):
+        return [
+            {
+                "amount": 10.0,
+                "cost": 100.0,
+                "current_price": 10.0,
+                "sold_amount": 9.0,
+                "sold_proceeds": 90.0,
+                "so_count": 1,
+                "unsellable_notice_sent": False,
+            }
+        ]
+
+    async def get_trade_by_ordertype_strict(self, _symbol, baseorder=False):
+        return self._base_orders
+
+    async def invalidate_trade_caches(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_handle_unsellable_remainder_recovers_timestamp_from_base_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    persisted: list[tuple[tuple, dict]] = []
+
+    async def record_persist(*args, **kwargs):
+        persisted.append((args, kwargs))
+
+    monkeypatch.setattr(dust, "persist_unsellable_remainder", record_persist)
+    dependencies = dust.DcaDustContext(
+        trades=_OpenTradeWithoutOpenDate([{"timestamp": "1773580000000"}]),  # type: ignore[arg-type]
+        monitoring=_Monitoring(),  # type: ignore[arg-type]
+        logger=logging.getLogger("test"),
+        resolve_so_count=lambda _symbol: _zero(),
+        resolve_open_timestamp=lambda _symbol: _zero(),
+    )
+    await dust.handle_unsellable_remainder(
+        {
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.0,
+            "partial_proceeds": 0.0,
+            "remaining_amount": 1.0,
+            "unsellable": True,
+            "unsellable_reason": "minimum_notional",
+        },
+        {},
+        dependencies=dependencies,
+    )
+    assert len(persisted) == 1
+    closed_payload = persisted[0][1].get("closed_trade_payload")
+    assert closed_payload is not None
+    assert closed_payload["open_date"].startswith("2026-03-15 13:06:40")
+
+
+@pytest.mark.asyncio
+async def test_handle_unsellable_remainder_fails_without_recoverable_timestamp(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    persisted: list[object] = []
+
+    async def record_persist(*args, **kwargs):
+        persisted.append(args)
+
+    monkeypatch.setattr(dust, "persist_unsellable_remainder", record_persist)
+    dependencies = dust.DcaDustContext(
+        trades=_OpenTradeWithoutOpenDate([]),  # type: ignore[arg-type]
+        monitoring=_Monitoring(),  # type: ignore[arg-type]
+        logger=logging.getLogger("test"),
+        resolve_so_count=lambda _symbol: _zero(),
+        resolve_open_timestamp=lambda _symbol: _zero(),
+    )
+    with pytest.raises(ValueError, match="reliable open timestamp"):
+        await dust.handle_unsellable_remainder(
+            {
+                "symbol": "XPL/USDC",
+                "partial_filled_amount": 0.0,
+                "partial_proceeds": 0.0,
+                "remaining_amount": 1.0,
+                "unsellable": True,
+                "unsellable_reason": "minimum_notional",
+            },
+            {},
+            dependencies=dependencies,
+        )
+    assert persisted == []

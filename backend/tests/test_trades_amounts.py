@@ -308,3 +308,19 @@ def test_calculate_sellable_amount_handles_large_balance() -> None:
     assert Trades._calculate_sellable_amount(
         total_amount=20000.699999999997, open_trade={"sold_amount": 20000.6}
     ) == pytest.approx(0.1)
+
+
+def test_calculate_sellable_amount_snaps_float_subtraction_boundaries() -> None:
+    # Value: protects=decimal subtraction lands exactly on lot
+    # boundaries (0.7 - 0.2 in float is 0.49999999999999994 and
+    # would lose a lot); fails_when=float subtraction is used;
+    # why_new=small-boundary case untested; seam=none
+    assert Trades._calculate_sellable_amount(
+        total_amount=0.7, open_trade={"sold_amount": 0.2}
+    ) == 0.5
+    assert Trades._calculate_sellable_amount(
+        total_amount=1.0, open_trade={"sold_amount": 0.3}
+    ) == pytest.approx(0.7)
+    assert Trades._calculate_sellable_amount(
+        total_amount=0.5, open_trade={"sold_amount": 0.75}
+    ) == 0.0

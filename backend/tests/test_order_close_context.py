@@ -235,3 +235,42 @@ def test_build_unsellable_remainder_context_combines_prior_and_current_sales() -
     assert context.unsellable_payload["amount"] == pytest.approx(1.0)
     assert context.unsellable_payload["cost"] == pytest.approx(10.0)
     assert context.unsellable_payload["avg_price"] == pytest.approx(10.0)
+
+
+def test_reference_price_precedence_and_unusable_evidence() -> None:
+    # Value: protects=sell-time reference price prefers the
+    # classification price, then the fill average, and fails closed
+    # (None) instead of trusting stale entry price when neither is
+    # usable; fails_when=precedence is reversed or None becomes 0;
+    # why_new=precedence/None branches untested; seam=none
+    base = {
+        "symbol": "BTC/USDC",
+        "partial_filled_amount": 0.0,
+        "partial_proceeds": 0.0,
+        "remaining_amount": 0.1,
+        "unsellable_reason": "minimum_notional",
+    }
+    classified = build_unsellable_status_snapshot(
+        cast(
+            PartialSellStatus,
+            {
+                **base,
+                "partial_avg_price": 99.0,
+                "_unsellable_reference_price": 100.0,
+            },
+        )
+    )
+    assert classified.reference_price == pytest.approx(100.0)
+
+    averaged = build_unsellable_status_snapshot(
+        cast(PartialSellStatus, {**base, "partial_avg_price": 99.0})
+    )
+    assert averaged.reference_price == pytest.approx(99.0)
+
+    unusable = build_unsellable_status_snapshot(
+        cast(
+            PartialSellStatus,
+            {**base, "partial_avg_price": 0.0, "_unsellable_reference_price": True},
+        )
+    )
+    assert unusable.reference_price is None

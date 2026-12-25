@@ -209,3 +209,42 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
     assert combined["partial_filled_amount"] == pytest.approx(1.0)
     assert combined["remaining_amount"] == pytest.approx(1.0)
     assert combined["unsellable"] is True
+
+
+# Value: protects=fallback conversion treats only literal True as
+# unsellable (stored string "false" is truthy), forwards lot_step,
+# and drops boolean reference/min-notional evidence; fails_when=
+# string "false" archives a sellable position or bool min-notional
+# coerces to 1.0; why_new=string/bool guards untested; seam=none
+def test_build_partial_status_from_fallback_rejects_string_unsellable_and_forwards_lot_step() -> None:
+    partial = build_partial_status_from_fallback(
+        cast(
+            "MarketFallbackStatus",
+            {
+                "symbol": "BTC/USDT",
+                "remaining_amount": 0.5,
+                "partial_filled_amount": 0.0,
+                "partial_avg_price": 0.0,
+                "unsellable": "false",
+                "lot_step": 0.05,
+                "_unsellable_reference_price": True,
+            },
+        ),
+        default_symbol="BTC/USDT",
+    )
+    assert partial["unsellable"] is False
+    assert partial.get("lot_step") == pytest.approx(0.05)
+    assert "_unsellable_reference_price" not in partial
+
+    fallback = build_market_fallback_status(
+        symbol="BTC/USDT",
+        remaining_amount=0.5,
+        partial_filled_amount=0.0,
+        partial_avg_price=0.0,
+        minimum_notional=True,  # type: ignore[arg-type]
+        estimated_notional=2.5,
+        lot_step=True,  # type: ignore[arg-type]
+    )
+    assert "unsellable_min_notional" not in fallback
+    assert "lot_step" not in fallback
+    assert fallback["unsellable_estimated_notional"] == pytest.approx(2.5)

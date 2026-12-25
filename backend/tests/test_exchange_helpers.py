@@ -109,6 +109,24 @@ def test_exchange_amount_lot_step_accepts_steps_above_one() -> None:
     )
 
 
+# Value: protects=precisionMode carried in exchange.options (not the
+# precisionMode attribute) is honoured; fails_when=options mode is
+# ignored and an integer TICK_SIZE is read as decimal places;
+# why_new=options-carried mode untested; seam=none (fake exchange)
+def test_exchange_amount_lot_step_honours_options_precision_mode() -> None:
+    tick = _FakeExchange(1)
+    tick.options = {"precisionMode": "TICK_SIZE"}  # type: ignore[attr-defined]
+    assert exchange_amount_lot_step(tick, "BTC/USDT") == pytest.approx(1.0)
+    significant = _FakeExchange(4)
+    significant.options = {"precisionMode": 3}  # type: ignore[attr-defined]
+    assert exchange_amount_lot_step(significant, "BTC/USDT") is None
+    decimal_places = _FakeExchange(4)
+    decimal_places.options = {"precisionMode": 2}  # type: ignore[attr-defined]
+    assert exchange_amount_lot_step(decimal_places, "BTC/USDT") == pytest.approx(
+        0.0001
+    )
+
+
 def test_exchange_amount_lot_step_rejects_unusable_values() -> None:
     assert exchange_amount_lot_step(_FakeExchange(-1), "BTC/USDT") is None
     assert exchange_amount_lot_step(_FakeExchange(0.0), "BTC/USDT") is None
