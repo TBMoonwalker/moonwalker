@@ -290,3 +290,8 @@ def test_calculate_sellable_amount_handles_large_balance() -> None:
         total_amount=1.0000000000004, open_trade={"sold_amount": 1.0}
     )
     assert 0.0 < residual < 1e-12
+    # Quantization must not round a remainder up across a lot
+    # boundary: 0.9999999999996 stays below one whole unit.
+    assert Trades._calculate_sellable_amount(
+        total_amount=1.9999999999996, open_trade={"sold_amount": 1.0}
+    ) == pytest.approx(0.9999999999996)

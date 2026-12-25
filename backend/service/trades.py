@@ -1,5 +1,6 @@
 """Trade persistence and retrieval helpers."""
 
+import math
 import os
 from collections.abc import Awaitable
 from datetime import datetime, timezone
@@ -124,15 +125,19 @@ class Trades:
         # the default 28-digit precision overflows at 1e16 with twelve
         # decimal places. Inputs are floats (at most 17 significant
         # digits), so integer digits plus twelve places suffices.
-        raw_difference = difference
         with localcontext() as ctx:
             ctx.prec = max(28, (difference.adjusted() + 13) if difference else 28)
-            difference = difference.quantize(Decimal("1e-12"))
-        if difference == 0 and raw_difference > 0:
-            # Quantization must never turn a positive residual into
-            # zero: callers treat zero as missing and substitute the
-            # original purchased amount.
-            return float(raw_difference)
+            quantized = difference.quantize(Decimal("1e-12"))
+            # Snap to the quantum only within float-representation
+            # error of it. Rounding an arbitrary remainder up
+            # (0.9999999999996 -> 1.0) would cross a lot boundary
+            # and turn unsellable dust into a valid order, while
+            # rounding a positive residual down to zero would make
+            # callers resubmit the full amount.
+            if abs(difference - quantized) <= max(
+                Decimal("1e-15"), Decimal(str(math.ulp(float(difference)))) * 8
+            ):
+                difference = quantized
         return max(0.0, float(difference))
 
     @staticmethod
