@@ -759,56 +759,16 @@ Fixed in that run: FINDING-001 (`588dbb0`), 002 (`d879893`), 005 (`61927a4`),
     Autopilot Memory trust columns (FINDING-006 / hard-rejection #7 residual);
     flatten to heading-led groups with the FINDING-006 follow-up.
 
-## Review-loop stall — PR #246, 2026-12-25
+## Review-loop process follow-ups (from the PR #246 review loop, 2026-12-25)
 
-**Status — Stopped by the owner; investigation done, fix plan open.**
-Three red-team subagents (passes 34, 35, 37) were interrupted with
-`tools.opencode.session.interrupt`; no `codex` or subagent processes
-remain. The p37 code fixes (boolean `lot_step` rejection, relative
-1e-12 exact tolerance) are edited but uncommitted; the final pass and
-ship steps (finish/push/receipt/PR body) are still pending.
-
-**Evidence**
-
-- Pass 34 (`ses_d539d3661ffec0oT6IvCouwN8P`) *did* complete clean
-  (`REVIEW_VERDICT: blocking=0`, tree `3f31028d`) — just after the
-  interrupt call. So at least one "stuck" pass was latency, not a
-  crash or deadlock.
-- Passes 35 (`ses_d53966a57ffevh6wPGL5KWybXR`) and 37
-  (`ses_d5385da30ffeZ2yxIzn0gzv8FP`) were cancelled by the interrupt
-  before reporting; whether they would have completed is unknown.
-- Every red-team brief re-reads the full branch diff from the base
-  (`40bc1085`, ~2900 changed lines, 11 test files) and adjudicates
-  every prior finding. Brief size grew from ~15 KB (p27) to ~31 KB
-  (p37); the work per pass grows monotonically instead of shrinking
-  with each fix.
-- The harness only notifies on subagent idle: there is no progress,
-  heartbeat, or elapsed-time signal to the parent, and the cancel
-  path (`session.interrupt`) was only discovered during this
-  investigation. Passes 34, 35 and 37 ran concurrently on the same
-  local model, compounding the wait.
-
-**Fix plan**
-
-1. [ ] Finish the p37 edits (boolean `lot_step` in
-   `sell_status.py`/`repair.py`/`order_persistence.py`, relative
-   1e-12 exact tolerance), add regression tests, run the affected
-   suites, commit with full-ledger-id `Review-Finding:` trailers.
-2. [ ] Run exactly one fresh final pass (p38) on the resulting head,
-   with `--range-base` set to the previous fix commit so the diff is
-   incremental. Do not collect or judge the interrupted p35/p37
-   ledgers (superseded); record p34's clean verdict against the tree
-   it actually reviewed (`3f31028d`), not its pass number.
-3. [ ] On a clean final pass, run `gstack-ship-release finish` /
-   `push`, write the receipt, post the PR body/title to #246 and mark
-   it ready, then Steps 20–22.
-4. [ ] Future ships: run at most one red-team at a time; treat the
-   outside-voice (Codex, foreground, minutes) as the primary gate and
-   the red-team as a spot check on the final head only; scope
-   follow-up briefs to the incremental diff plus a compact
-   prior-finding ledger instead of a full re-read; if no
-   `background-result` arrives within a set budget, interrupt with
-   `session.interrupt` and restart narrower instead of waiting
-   indefinitely; record start/finish timestamps per pass in the
-   pass manifest; do not ask reviewers to run test suites the parent
-   already runs.
+- [ ] Future ships: run at most one red-team subagent at a time; treat
+  the outside-voice (Codex, foreground) as the primary gate and the
+  red-team as a spot check on the final head only.
+- [ ] Scope follow-up review briefs to the incremental diff plus a
+  compact prior-finding ledger instead of a full re-read of the
+  branch diff; brief generation currently still uses the branch base.
+- [ ] If no `background-result` arrives within a set budget,
+  interrupt the subagent (`session.interrupt`) and restart narrower
+  instead of waiting indefinitely; record start/finish timestamps
+  per pass in the pass manifest.
+- [ ] Do not ask reviewers to run test suites the parent already runs.

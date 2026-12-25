@@ -4596,6 +4596,82 @@ async def test_combined_recovery_rejects_parent_leg_mismatch(
 
 
 @pytest.mark.asyncio
+async def test_already_booked_recovery_rejects_cumulative_increment(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recovered cumulative fill 0.5 units above the recorded
+    execution at 1e9 scale is a conflict, not float drift."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2_000_000_000)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2_000_000_000,
+            cost=20_000_000_000,
+            sold_amount=1_000_000_000.0,
+            sold_proceeds=10_000_000_000.0,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1_000_000_000.0,
+            ordersize=10_000_000_000.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2_000_000_000,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1_000_000_000.5,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10_000_000_005.0,
+                    "remaining_amount": 999_999_999.5,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1_000_000_000.5,
+                            "ordersize": 10_000_000_005.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state == "quarantined"
+        assert await model.TradeExecutions.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_already_booked_recovery_requires_matching_sold_totals(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

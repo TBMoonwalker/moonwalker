@@ -618,11 +618,14 @@ async def persist_reconciled_limit_fallback(
                 recorded_proceeds = float(recorded_row["ordersize"])
             except (KeyError, TypeError, ValueError, OverflowError):
                 return False
+            # Match only within floating-point representation error:
+            # a relative tolerance discards a real cumulative
+            # increment at large scale (0.5 units on 1e9).
             if not (
-                math.isclose(recorded_amount, float(execution["amount"]), rel_tol=1e-9)
-                and math.isclose(
-                    recorded_proceeds, float(execution["ordersize"]), rel_tol=1e-8
-                )
+                abs(recorded_amount - float(execution["amount"]))
+                <= max(1e-12, math.ulp(recorded_amount) * 8)
+                and abs(recorded_proceeds - float(execution["ordersize"]))
+                <= max(1e-12, math.ulp(recorded_proceeds) * 8)
             ):
                 return False
         if not remaining:
