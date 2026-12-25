@@ -602,8 +602,10 @@ async def persist_reconciled_limit_fallback(
                 return await _mark_recovered_placements(
                     dependencies, placement_ids, resolution
                 )
-            if partial_status.get("unsellable") is True:
-                return False
+            # An unsellable remainder whose archive was refused does
+            # not block marking: the sold-total validation below
+            # still gates completion, and the normal sell flow
+            # retries the archive for the remaining dust.
             if (
                 "recovery_deal_id" in limit_status
                 and open_trade.deal_id != limit_status["recovery_deal_id"]

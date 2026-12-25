@@ -1123,6 +1123,73 @@ async def test_partial_sell_execution_clears_tp_in_same_transaction(tmp_path) ->
 #     trade, never a missing trade, a blank id, or a second clear;
 # seam=none (durable persistence); no_claim=exchange behavior.
 @pytest.mark.asyncio
+async def test_partial_sell_ceiling_tolerance_bounded_by_float_error(tmp_path) -> None:
+    # Value: protects=the bought-inventory ceiling stays at float
+    # error scale; fails_when=a 1e-9 relative band allows a 1000-unit
+    # overshoot at 1e12 bought inventory; why_new=large-scale ceiling
+    # case untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'partial-ceiling-ulp.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=1e13,
+            fee=0.0,
+            precision=8,
+            amount=1e12,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="CEIL/USDC",
+            orderid="buy-ceil",
+            bot="ceil_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-ceil",
+        )
+        await model.OpenTrades.create(
+            symbol="CEIL/USDC",
+            deal_id="deal-ceil",
+            amount=1e12,
+            cost=1e13,
+            sold_amount=1e12,
+            sold_proceeds=1e13,
+            execution_history_complete=True,
+        )
+        with pytest.raises(ValueError, match="exceeding the bought inventory"):
+            await persistence_module.persist_partial_sell_execution(
+                "CEIL/USDC",
+                500.0,
+                5000.0,
+                [
+                    {
+                        "symbol": "CEIL/USDC",
+                        "side": "sell",
+                        "role": "partial_sell",
+                        "timestamp": "1773580001000",
+                        "price": 10.0,
+                        "amount": 500.0,
+                        "ordersize": 5000.0,
+                        "fee": 0.0,
+                        "order_id": "sell-ceil",
+                    }
+                ],
+            )
+        assert await model.TradeExecutions.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_partial_sell_tp_clear_validates_trade_and_id_before_booking(
     tmp_path,
 ) -> None:

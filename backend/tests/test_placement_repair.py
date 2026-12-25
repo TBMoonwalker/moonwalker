@@ -4221,6 +4221,160 @@ async def test_combined_partial_recovery_marks_legs_after_unsellable_archive(
 
 
 @pytest.mark.asyncio
+async def test_unsellable_mark_only_completes_when_sold_totals_match(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unsellable remainder whose archive was refused still
+    completes mark-only when the open trade already reflects both
+    booked legs; the sell flow retries the archive."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=1.5,
+            sold_proceeds=16.0,
+        )
+        for execution in (
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 10,
+                "amount": 1.0,
+                "ordersize": 10.0,
+                "fee": 0,
+                "order_id": "sell-limit",
+            },
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 12,
+                "amount": 0.5,
+                "ordersize": 6.0,
+                "fee": 0,
+                "order_id": "sell-market",
+            },
+        ):
+            await model.TradeExecutions.create(**execution)
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.0,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.5,
+                    "partial_avg_price": 16.0 / 1.5,
+                    "partial_proceeds": 16.0,
+                    "remaining_amount": 0.5,
+                    "unsellable": True,
+                    "unsellable_reason": "minimum_notional",
+                    "unsellable_min_notional": 25.0,
+                    "unsellable_estimated_notional": 5.0,
+                    "_placement_operation_id": "child-market",
+                    "_placement_source_operation_id": "parent-limit",
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        },
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 12,
+                            "amount": 0.5,
+                            "ordersize": 6.0,
+                            "fee": 0,
+                            "order_id": "sell-market",
+                        },
+                    ],
+                }
+            ),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        assert parent.state in ("persisted", "completed")
+        assert child.state in ("persisted", "completed")
+        assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_already_booked_recovery_requires_matching_sold_totals(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

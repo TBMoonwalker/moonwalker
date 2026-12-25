@@ -968,8 +968,12 @@ async def persist_partial_sell_execution(
             prior_sold = max(
                 Decimal(str(open_trade.sold_amount or 0.0)), execution_sold_decimal
             )
+            # The ceiling tolerance is bounded by floating-point
+            # representation error: a 1e-9 relative band allows a
+            # 1000-unit overshoot at 1e12 bought inventory.
             if prior_sold + Decimal(str(sold_amount)) > bought_total + max(
-                Decimal("1e-9"), abs(bought_total) * Decimal("1e-9")
+                Decimal("1e-12"),
+                Decimal(str(math.ulp(float(bought_total)))) * 8,
             ):
                 raise ValueError(
                     "Cannot record a partial sell exceeding the bought "
