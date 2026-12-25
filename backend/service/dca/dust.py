@@ -117,6 +117,16 @@ async def handle_unsellable_remainder(
             else {}
         ),
         **({"resolution": resolution} if resolution else {}),
+        **(
+            {"recovery_deal_id": order_status["recovery_deal_id"]}
+            if order_status.get("recovery_deal_id")
+            else {}
+        ),
+        **(
+            {"recovery_tp_order_id": order_status["recovery_tp_order_id"]}
+            if order_status.get("recovery_tp_order_id")
+            else {}
+        ),
     )
     await dependencies.trades.invalidate_trade_caches()
 

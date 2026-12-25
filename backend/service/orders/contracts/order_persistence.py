@@ -1507,6 +1507,8 @@ async def persist_unsellable_remainder(
     placement_operation_ids: Iterable[str] | None = None,
     audit_only_operation_ids: Iterable[str] | None = None,
     resolution: QuarantineResolution | None = None,
+    recovery_deal_id: str | None = None,
+    recovery_tp_order_id: str | None = None,
 ) -> float | None:
     """Atomically persist a partial close, remainder, and placement state.
 
@@ -1515,6 +1517,9 @@ async def persist_unsellable_remainder(
     ``audit_only_operation_ids`` name terminal ``REJECTED`` intents that
     must stay untouched (their rejection is the audit record); they are
     validated in-transaction and never marked persisted.
+    ``recovery_deal_id``/``recovery_tp_order_id`` bind a recovered
+    unsellable fill to the deal and armed TP it belongs to; the archive
+    refuses to close a different deal for the same symbol.
     """
     # Materialize once: callers may pass one-shot iterables, and the
     # overlap check, in-transaction validation, and PERSISTED marking
@@ -1560,6 +1565,17 @@ async def persist_unsellable_remainder(
                 raise ValueError(
                     "Cannot archive an unsellable remainder without an open trade."
                 )
+            if recovery_deal_id is not None and open_trade.deal_id != recovery_deal_id:
+                raise ValueError(
+                    "Unsellable remainder recovery cannot verify its deal."
+                )
+            if (
+                recovery_tp_order_id is not None
+                and open_trade.tp_limit_order_id != recovery_tp_order_id
+            ):
+                raise ValueError(
+                    "Unsellable remainder recovery cannot clear a different TP order."
+                )
 
             # The archive deletes every trade row, so the remainder must
             # account for the whole sellable inventory. Derive bought
@@ -1589,16 +1605,18 @@ async def persist_unsellable_remainder(
             known_precisions = [p for p in precisions if isinstance(p, int) and p >= 0]
             # Prefer the exact exchange lot step threaded from the sell
             # path; stored precision is decimal places of historical
-            # amounts (CSV "2" is 0), so use the finest known only as
-            # a fallback, and never above 12 (an unbounded value would
-            # underflow the lot step to zero).
+            # amounts, so use the finest known only as a fallback, and
+            # never above 12 (an unbounded value would underflow the lot
+            # step to zero). A whole-unit recorded amount (precision 0,
+            # e.g. a CSV "2") carries no information about fractional
+            # lot steps, so it is not evidence at all.
             if (
                 isinstance(lot_step, (int, float))
                 and math.isfinite(float(lot_step))
                 and 0 < float(lot_step) <= 1
             ):
                 step_decimal = Decimal(str(lot_step))
-            elif known_precisions and max(known_precisions) <= 12:
+            elif known_precisions and 1 <= max(known_precisions) <= 12:
                 step_decimal = Decimal(1).scaleb(-max(known_precisions))
             else:
                 step_decimal = None
