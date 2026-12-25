@@ -366,7 +366,9 @@ async def test_create_spot_limit_sell_threads_exchange_lot_step(monkeypatch) -> 
             "handle_limit_sell_fill": fake_handle_limit_sell_fill,
         }
         defaults.update(overrides)
-        return LimitSellPlacementContext(**defaults)  # type: ignore[arg-type]
+        return LimitSellPlacementContext(
+            **defaults
+        )  # diff-guard-ok: test fake placement context; suppression intentional  # type: ignore[arg-type]
 
     async def _resolve_amount(_symbol: str, _requested: float) -> tuple[str, float]:
         return "BTC/USDT", 0.03
@@ -403,7 +405,9 @@ async def test_create_spot_limit_sell_threads_exchange_lot_step(monkeypatch) -> 
 
     # Precision dust -> partial status carries the step.
     dust_exchange = _WholeUnitExchange()
-    dust_exchange.market = exchange.market  # type: ignore[method-assign]
+    dust_exchange.market = (
+        exchange.market
+    )  # diff-guard-ok: test fake exchange market; suppression intentional  # type: ignore[method-assign]
 
     async def _dust_amount(_symbol: str, _requested: float) -> tuple[str, float]:
         return "GUN/USDC", 0.5

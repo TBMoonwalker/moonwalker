@@ -282,8 +282,8 @@ async def test_handle_unsellable_remainder_forwards_plumbing_and_committed_amoun
 
     monkeypatch.setattr(dust, "persist_unsellable_remainder", record_persist)
     dependencies = dust.DcaDustContext(
-        trades=_RecordingTrades(),  # type: ignore[arg-type]
-        monitoring=monitoring,  # type: ignore[arg-type]
+        trades=_RecordingTrades(),  # diff-guard-ok: test fake trade lookup; suppression intentional  # type: ignore[arg-type]
+        monitoring=monitoring,  # diff-guard-ok: test fake monitoring; suppression intentional  # type: ignore[arg-type]
         logger=logging.getLogger("test"),
         resolve_so_count=lambda _symbol: _zero(),
         resolve_open_timestamp=lambda _symbol: _zero(),
