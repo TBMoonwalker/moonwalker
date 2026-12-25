@@ -127,17 +127,24 @@ def exchange_amount_lot_step(exchange: Any, symbol: str) -> float | None:
         return None
     if isinstance(raw, bool):
         return None
-    # CCXT precisionMode: 1/TICK_SIZE means the value itself is the
-    # step (an integer 1 is a whole-unit step, not one decimal
-    # place); 2/DECIMALS means decimal places; 3/SIGNIFICANT_DIGITS
+    # CCXT precisionMode constants (ccxt.base.decimal_to_precision):
+    # TICK_SIZE=4 means the value itself is the step (an integer 1
+    # is a whole-unit step, not one decimal place);
+    # DECIMAL_PLACES=2 means decimal places; SIGNIFICANT_DIGITS=3
     # cannot yield a fixed lot step. Unset modes keep the legacy
     # int-as-decimals / float-as-step reading.
+    from ccxt.base.decimal_to_precision import (
+        DECIMAL_PLACES,
+        SIGNIFICANT_DIGITS,
+        TICK_SIZE,
+    )
+
     mode = getattr(exchange, "precisionMode", None)
     if mode is None and isinstance(getattr(exchange, "options", None), dict):
         mode = exchange.options.get("precisionMode")
     if isinstance(mode, str):
         mode = mode.upper()
-    if mode in (1, "TICK_SIZE"):
+    if mode in (TICK_SIZE, "TICK_SIZE"):
         try:
             step = float(raw)
         except (TypeError, ValueError):
@@ -145,8 +152,10 @@ def exchange_amount_lot_step(exchange: Any, symbol: str) -> float | None:
         if not math.isfinite(step) or step <= 0 or step > 1:
             return None
         return step
-    if mode in (3, "SIGNIFICANT_DIGITS"):
+    if mode in (SIGNIFICANT_DIGITS, "SIGNIFICANT_DIGITS"):
         return None
+    if mode in (DECIMAL_PLACES, "DECIMAL_PLACES"):
+        pass  # fall through to the decimal-places / step reading
     if isinstance(raw, int) and raw >= 0:
         return 10.0**-raw if raw <= 12 else None
     try:

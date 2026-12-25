@@ -87,7 +87,7 @@ def test_exchange_amount_lot_step_accepts_decimal_places_and_steps() -> None:
 
 def test_exchange_amount_lot_step_honours_precision_mode() -> None:
     tick = _FakeExchange(1)
-    tick.precisionMode = 1
+    tick.precisionMode = 4  # CCXT TICK_SIZE
     assert exchange_amount_lot_step(tick, "BTC/USDT") == pytest.approx(1.0)
     tick = _FakeExchange(0.05)
     tick.precisionMode = "TICK_SIZE"
