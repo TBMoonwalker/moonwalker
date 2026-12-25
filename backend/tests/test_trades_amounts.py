@@ -284,3 +284,9 @@ def test_calculate_sellable_amount_handles_large_balance() -> None:
     assert Trades._calculate_sellable_amount(
         total_amount=1e16, open_trade={"sold_amount": 0.30000000000000004}
     ) == pytest.approx(1e16 - 0.3)
+    # A positive sub-1e-12 residual must not quantize to zero:
+    # callers treat zero as missing and resubmit the full amount.
+    residual = Trades._calculate_sellable_amount(
+        total_amount=1.0000000000004, open_trade={"sold_amount": 1.0}
+    )
+    assert 0.0 < residual < 1e-12
