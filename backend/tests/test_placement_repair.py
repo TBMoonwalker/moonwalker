@@ -3469,6 +3469,14 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     }
     assert has_valid_stored_partial_sell(intent, order)
 
+    # A non-boolean unsellable flag is malformed evidence: the string
+    # "false" must not coerce to truthy and archive a sellable rest.
+    order["unsellable"] = "false"
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["unsellable"] = True
+    assert has_valid_stored_partial_sell(intent, order)
+    del order["unsellable"]
+
     # Multi-leg evidence without a parent linkage is not replayable.
     del order["_placement_source_operation_id"]
     assert not has_valid_stored_partial_sell(intent, order)

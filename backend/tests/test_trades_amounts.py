@@ -267,3 +267,20 @@ async def test_get_trades_for_orders_uses_unsellable_open_trade_amounts(
     assert aggregated["unsellable_min_notional"] == 5.0
     assert aggregated["unsellable_estimated_notional"] == 4.8
     await Tortoise.close_connections()
+
+
+def test_calculate_sellable_amount_handles_large_balance() -> None:
+    # Value: protects=large token balances do not raise decimal
+    # InvalidOperation when quantizing the sellable remainder;
+    # fails_when=the default 28-digit Decimal context overflows at
+    # 1e16 with twelve decimal places; why_new=large-balance case
+    # untested; seam=none; no_claim=none
+    assert (
+        Trades._calculate_sellable_amount(
+            total_amount=1e16, open_trade={"sold_amount": 0.0}
+        )
+        == 1e16
+    )
+    assert Trades._calculate_sellable_amount(
+        total_amount=1e16, open_trade={"sold_amount": 0.30000000000000004}
+    ) == pytest.approx(1e16 - 0.3)

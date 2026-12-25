@@ -77,7 +77,9 @@ def build_partial_status_from_fallback(
         partial_avg_price=float(fallback_status.get("partial_avg_price") or 0.0),
         remaining_amount=float(fallback_status.get("remaining_amount") or 0.0),
         executions=list(fallback_status.get("executions") or []),
-        unsellable=bool(fallback_status.get("unsellable", False)),
+        # Literal True only: a stored string "false" is truthy under
+        # bool() and would archive a sellable position.
+        unsellable=fallback_status.get("unsellable") is True,
         unsellable_reason=(
             str(fallback_status.get("unsellable_reason"))
             if fallback_status.get("unsellable_reason")

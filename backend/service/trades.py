@@ -3,7 +3,7 @@
 import os
 from collections.abc import Awaitable
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any, TypedDict, TypeVar
 from uuid import UUID
 
@@ -117,9 +117,16 @@ class Trades:
         # 0.49999999999999994), and accumulated stored sold amounts
         # carry the same drift (0.1 + 0.2 is 0.30000000000000004).
         # Exchange precision truncation then drops a whole lot.
-        difference = (
-            Decimal(str(total_amount)) - Decimal(str(partial_sell["sold_amount"]))
-        ).quantize(Decimal("1e-12"))
+        difference = Decimal(str(total_amount)) - Decimal(
+            str(partial_sell["sold_amount"])
+        )
+        # Quantize under a context wide enough for large balances:
+        # the default 28-digit precision overflows at 1e16 with twelve
+        # decimal places. Inputs are floats (at most 17 significant
+        # digits), so integer digits plus twelve places suffices.
+        with localcontext() as ctx:
+            ctx.prec = max(28, (difference.adjusted() + 13) if difference else 28)
+            difference = difference.quantize(Decimal("1e-12"))
         return max(0.0, float(difference))
 
     @staticmethod

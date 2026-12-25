@@ -915,6 +915,10 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
         return False
     if order.get("symbol") != intent.symbol:
         return False
+    # Destructive archival is driven by this flag; a non-boolean stored
+    # value (e.g. the string "false") is malformed evidence, not truthy.
+    if "unsellable" in order and not isinstance(order.get("unsellable"), bool):
+        return False
     if not str(intent.deal_id or "").strip():
         return False
     identity = str(intent.exchange_order_id or "").strip()
