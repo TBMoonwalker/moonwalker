@@ -1,7 +1,6 @@
 """Tests for exchange sell status helper utilities."""
 
 import pytest
-
 from service.dca.sell_status import (
     build_partial_sell_status,
     combine_partial_sell_statuses,
