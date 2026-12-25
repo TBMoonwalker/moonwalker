@@ -1565,17 +1565,21 @@ async def persist_unsellable_remainder(
                 raise ValueError(
                     "Cannot archive an unsellable remainder without an open trade."
                 )
-            if recovery_deal_id is not None and open_trade.deal_id != recovery_deal_id:
-                raise ValueError(
-                    "Unsellable remainder recovery cannot verify its deal."
-                )
-            if (
-                recovery_tp_order_id is not None
-                and open_trade.tp_limit_order_id != recovery_tp_order_id
-            ):
-                raise ValueError(
-                    "Unsellable remainder recovery cannot clear a different TP order."
-                )
+            if recovery_deal_id is not None or recovery_tp_order_id is not None:
+                if not recovery_deal_id or open_trade.deal_id != recovery_deal_id:
+                    raise ValueError(
+                        "Unsellable remainder recovery cannot verify its deal."
+                    )
+                # Market-sell recovery supplies no TP id: an armed TP on
+                # the open trade is a different, still-live order, and
+                # archiving would delete its tracking. Mirror the
+                # ordinary partial-recovery guard.
+                active_tp = open_trade.tp_limit_order_id
+                if active_tp and active_tp != recovery_tp_order_id:
+                    raise ValueError(
+                        "Unsellable remainder recovery cannot clear a different "
+                        "TP order."
+                    )
 
             # The archive deletes every trade row, so the remainder must
             # account for the whole sellable inventory. Derive bought
@@ -1597,27 +1601,18 @@ async def persist_unsellable_remainder(
                 (Decimal(str(ordersize or 0.0)) for _, ordersize in bought_rows),
                 Decimal(0),
             )
-            precisions = await (
-                model.Trades.filter(symbol=symbol)
-                .using_db(conn)
-                .values_list("precision", flat=True)
-            )
-            known_precisions = [p for p in precisions if isinstance(p, int) and p >= 0]
-            # Prefer the exact exchange lot step threaded from the sell
-            # path; stored precision is decimal places of historical
-            # amounts, so use the finest known only as a fallback, and
-            # never above 12 (an unbounded value would underflow the lot
-            # step to zero). A whole-unit recorded amount (precision 0,
-            # e.g. a CSV "2") carries no information about fractional
-            # lot steps, so it is not evidence at all.
+            # Only the exact exchange lot step threaded from the sell
+            # path is authoritative. Stored precision is decimal places
+            # of historical amounts (a CSV "1.2" is precision 1), which
+            # says nothing about the exchange's current lot size, so no
+            # rounded discrepancy is accepted without a threaded step;
+            # the guard then requires an exact remainder.
             if (
                 isinstance(lot_step, (int, float))
                 and math.isfinite(float(lot_step))
                 and 0 < float(lot_step) <= 1
             ):
                 step_decimal = Decimal(str(lot_step))
-            elif known_precisions and 1 <= max(known_precisions) <= 12:
-                step_decimal = Decimal(1).scaleb(-max(known_precisions))
             else:
                 step_decimal = None
             bought_total = float(bought_total_decimal)

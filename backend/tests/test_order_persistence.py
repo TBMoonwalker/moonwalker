@@ -2298,7 +2298,9 @@ async def test_persist_unsellable_remainder_accepts_precision_rounded_inventory(
                 "unsellable_reason": "minimum_notional",
             },
         )
-        await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, lot_step=0.001
+        )
         assert await model.OpenTrades.all().count() == 0
         assert await model.UnsellableTrades.all().count() == 1
     finally:
@@ -2357,7 +2359,9 @@ async def test_persist_unsellable_remainder_rewrites_cost_from_ledger(
                 "unsellable_reason": "minimum_notional",
             },
         )
-        await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, lot_step=0.001
+        )
         archived = await model.UnsellableTrades.all()
         assert len(archived) == 1
         assert archived[0].amount == pytest.approx(1.2345)
@@ -2764,6 +2768,104 @@ async def test_persist_unsellable_remainder_rejects_cap_with_precision_zero_only
                 "symbol": "GUARD/USDC",
                 "amount": 1.0,
                 "cost": 10.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_market_recovery_with_armed_tp(
+    tmp_path,
+) -> None:
+    # Value: protects=market-sell recovery supplies no TP id, so an
+    # armed TP on the open trade blocks archival instead of deleting
+    # its tracking; fails_when=the TP check only fires when a TP id
+    # is supplied; why_new=market-recovery armed-TP case untested;
+    # seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1.0, open_amount=1.0)
+    try:
+        open_trade = await model.OpenTrades.get(symbol="GUARD/USDC")
+        open_trade.tp_limit_order_id = "tp-live"
+        await open_trade.save()
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 1.0,
+                "cost": 10.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="cannot clear a different TP"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, recovery_deal_id="deal-guard"
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+        assert await model.UnsellableTrades.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_cap_with_historical_precision_only(
+    tmp_path,
+) -> None:
+    # Value: protects=historical purchase precision (CSV "1.2", precision
+    # 1) is not exchange lot-step evidence, so a free-balance-capped
+    # report (1.10 of an expected 1.15) is rejected without a threaded
+    # lot_step; fails_when=stored precision infers a 0.1 step and floors
+    # the cap through; why_new=precision-1 cap case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-historical-precision.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=12.0,
+            fee=0.0,
+            precision=1,
+            amount=1.2,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="GUARD/USDC",
+            orderid="buy-guard",
+            bot="csv_signal",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-guard",
+        )
+        await model.OpenTrades.create(
+            symbol="GUARD/USDC",
+            deal_id="deal-guard",
+            amount=1.2,
+            cost=12.0,
+            sold_amount=0.05,
+            sold_proceeds=0.5,
+            execution_history_complete=True,
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 1.10,
+                "cost": 11.0,
                 "unsellable_reason": "minimum_notional",
             },
         )
