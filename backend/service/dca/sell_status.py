@@ -82,7 +82,13 @@ def build_partial_sell_status(
         "unsellable_reason": unsellable_reason,
         "unsellable_min_notional": _optional_float(unsellable_min_notional),
         "unsellable_estimated_notional": _optional_float(unsellable_estimated_notional),
-        **({"lot_step": float(lot_step)} if lot_step is not None else {}),
+        # Only a real numeric step is evidence: JSON true would
+        # otherwise coerce to a whole-unit step of 1.0.
+        **(
+            {"lot_step": float(lot_step)}
+            if isinstance(lot_step, (int, float)) and not isinstance(lot_step, bool)
+            else {}
+        ),
         **({"executions": list(executions)} if executions else {}),
     }
 

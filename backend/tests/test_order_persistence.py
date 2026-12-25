@@ -2905,6 +2905,35 @@ async def test_persist_unsellable_remainder_rejects_subnanounit_cap_without_step
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_one_unit_cap_at_large_balance(
+    tmp_path,
+) -> None:
+    # Value: protects=the no-lot-step exact tolerance stays at
+    # floating-point error scale; fails_when=a 1e-9 relative band
+    # allows a whole-unit cap on a 1e9 position (999,999,999 of
+    # 1,000,000,000); why_new=large-balance cap case untested;
+    # seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1e9, open_amount=1e9)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 999_999_999.0,
+                "cost": 9_999_999_990.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:

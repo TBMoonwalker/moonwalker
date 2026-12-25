@@ -1609,6 +1609,7 @@ async def persist_unsellable_remainder(
             # the guard then requires an exact remainder.
             if (
                 isinstance(lot_step, (int, float))
+                and not isinstance(lot_step, bool)
                 and math.isfinite(float(lot_step))
                 and 0 < float(lot_step) <= 1
             ):
@@ -1713,11 +1714,13 @@ async def persist_unsellable_remainder(
                 # told apart from a balance-capped attempt, so fail
                 # closed instead of accepting a percentage discrepancy
                 # and archiving the whole position on a partial report.
-                # The tolerance is relative: a fixed 1e-9 band would
-                # swallow a material fraction of sub-nanounit inventory
-                # (6e-10 of an expected 1.5e-9).
+                # The tolerance is relative at floating-point error
+                # scale: a fixed 1e-9 band would swallow a material
+                # fraction of sub-nanounit inventory (6e-10 of an
+                # expected 1.5e-9), and a 1e-9 relative band would
+                # allow a whole-unit cap at 1e9 scale.
                 exact_tolerance = max(
-                    Decimal("1e-12"), abs(expected_decimal) * Decimal("1e-9")
+                    Decimal("1e-12"), abs(expected_decimal) * Decimal("1e-12")
                 )
                 within = (
                     abs(expected_decimal - Decimal(str(actual_remaining)))

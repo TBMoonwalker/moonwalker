@@ -919,6 +919,17 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     # value (e.g. the string "false") is malformed evidence, not truthy.
     if "unsellable" in order and not isinstance(order.get("unsellable"), bool):
         return False
+    # A lot step authorizes rounded archival; only a real numeric
+    # value is evidence (JSON true would coerce to a step of 1.0).
+    if "lot_step" in order and order.get("lot_step") is not None:
+        lot_step = order.get("lot_step")
+        if (
+            isinstance(lot_step, bool)
+            or not isinstance(lot_step, (int, float))
+            or not math.isfinite(float(lot_step))
+            or not 0 < float(lot_step) <= 1
+        ):
+            return False
     if not str(intent.deal_id or "").strip():
         return False
     identity = str(intent.exchange_order_id or "").strip()
