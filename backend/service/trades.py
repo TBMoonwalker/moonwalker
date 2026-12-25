@@ -129,15 +129,22 @@ class Trades:
             ctx.prec = max(28, (difference.adjusted() + 13) if difference else 28)
             quantized = difference.quantize(Decimal("1e-12"))
             # Snap to the quantum only within float-representation
-            # error of it. Rounding an arbitrary remainder up
-            # (0.9999999999996 -> 1.0) would cross a lot boundary
-            # and turn unsellable dust into a valid order, while
-            # rounding a positive residual down to zero would make
+            # error of the operands: upstream float sums drift by
+            # ULPs of the purchase totals (20000.3 + 20000.4 lands
+            # 3e-12 below 20000.7), not of the remainder itself.
+            # Rounding an arbitrary remainder up
+            # (0.9999999999996 -> 1.0) would cross a lot boundary,
+            # and snapping a positive residual to zero would make
             # callers resubmit the full amount.
-            if abs(difference - quantized) <= max(
-                Decimal("1e-15"), Decimal(str(math.ulp(float(difference)))) * 8
-            ):
-                difference = quantized
+            operand_ulp = max(
+                math.ulp(float(total_amount)),
+                math.ulp(float(partial_sell["sold_amount"])),
+            )
+            if quantized != 0 or difference <= 0:
+                if abs(difference - quantized) <= max(
+                    Decimal("1e-15"), Decimal(str(operand_ulp)) * 8
+                ):
+                    difference = quantized
         return max(0.0, float(difference))
 
     @staticmethod

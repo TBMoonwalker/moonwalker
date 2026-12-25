@@ -295,3 +295,16 @@ def test_calculate_sellable_amount_handles_large_balance() -> None:
     assert Trades._calculate_sellable_amount(
         total_amount=1.9999999999996, open_trade={"sold_amount": 1.0}
     ) == pytest.approx(0.9999999999996)
+    # A 2e-16 positive residual (one ULP of 1.0) is real, not
+    # drift: it must stay positive, never snap to zero.
+    assert (
+        Trades._calculate_sellable_amount(
+            total_amount=1.0000000000000002, open_trade={"sold_amount": 1.0}
+        )
+        > 0.0
+    )
+    # Float-sum drift in the purchase total (ULPs of 20000.7)
+    # still snaps to the exact quantum.
+    assert Trades._calculate_sellable_amount(
+        total_amount=20000.699999999997, open_trade={"sold_amount": 20000.6}
+    ) == pytest.approx(0.1)
