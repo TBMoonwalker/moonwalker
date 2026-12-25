@@ -167,6 +167,8 @@ async def test_tp_prearm_minimum_notional_archives_once_and_restart_is_noop(
             "remaining_amount": order["total_amount"],
             "partial_filled_amount": 0.0,
             "partial_avg_price": 0.0,
+            "unsellable_min_notional": 5.0,
+            "unsellable_estimated_notional": 3.185,
         }
 
     async def fake_close() -> None:
@@ -388,6 +390,8 @@ async def test_tp_prearm_archival_accounts_prior_partial_sale(
             "remaining_amount": 1.0,
             "partial_filled_amount": 0.0,
             "partial_avg_price": 0.0,
+            "unsellable_min_notional": 15.0,
+            "unsellable_estimated_notional": 10.0,
         }
 
     async def fake_close() -> None:

@@ -445,6 +445,9 @@ async def test_unsellable_outcome_and_placement_persist_atomically(tmp_path) -> 
             "symbol": "LINK/USDC",
             "amount": 0.1,
             "cost": 1.0,
+            "unsellable_reason": "minimum_notional",
+            "unsellable_min_notional": 1e30,
+            "reference_price": 1.0,
         }
 
         with pytest.raises(IntegrityError):
@@ -1832,7 +1835,14 @@ async def test_closed_trade_seams_invalidate_analytics_cache(
         )
         unsellable_record = cast(
             UnsellableTradePersistenceRecord,
-            {"symbol": "BTC/USDC", "amount": 0.1, "cost": 1.0},
+            {
+                "symbol": "BTC/USDC",
+                "amount": 0.1,
+                "cost": 1.0,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
+            },
         )
         await persistence_module.persist_unsellable_remainder(
             "BTC/USDC",
@@ -1917,7 +1927,14 @@ async def test_committed_close_recomputes_analytics_overview_immediately(
         )
         unsellable_record = cast(
             UnsellableTradePersistenceRecord,
-            {"symbol": "LINK/USDC", "amount": 0.1, "cost": 1.0},
+            {
+                "symbol": "LINK/USDC",
+                "amount": 0.1,
+                "cost": 1.0,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
+            },
         )
         await persistence_module.persist_unsellable_remainder(
             "LINK/USDC",
@@ -2016,6 +2033,8 @@ async def test_persist_unsellable_remainder_keeps_rejected_intent_audit_only(
                 "amount": 1.0,
                 "cost": 10.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
 
@@ -2153,6 +2172,8 @@ async def test_minimum_notional_archive_retries_once_after_precommit_failure(
             "remaining_amount": order["total_amount"],
             "partial_filled_amount": 0.0,
             "partial_avg_price": 0.0,
+            "unsellable_min_notional": 5.0,
+            "unsellable_estimated_notional": 3.185,
         }
 
     async def fake_close() -> None:
@@ -2254,6 +2275,8 @@ async def test_persist_unsellable_remainder_rejects_audit_only_for_other_symbol(
                 "amount": 1.0,
                 "cost": 10.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
 
@@ -2302,6 +2325,8 @@ async def test_persist_unsellable_remainder_rejects_resolution_with_audit_only()
             "amount": 1.0,
             "cost": 10.0,
             "unsellable_reason": "minimum_notional",
+            "unsellable_min_notional": 1e30,
+            "reference_price": 1.0,
         },
     )
 
@@ -2370,6 +2395,8 @@ async def test_persist_unsellable_remainder_materializes_and_normalizes_ids(
                 "amount": 1.0,
                 "cost": 10.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
 
@@ -2452,6 +2479,8 @@ async def test_persist_unsellable_remainder_rejects_over_reported_inventory(
                 "amount": 1.5,
                 "cost": 15.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2481,6 +2510,8 @@ async def test_persist_unsellable_remainder_accepts_precision_rounded_inventory(
                 "amount": 1.234,
                 "cost": 12.34,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -2511,6 +2542,8 @@ async def test_persist_unsellable_remainder_rejects_stale_amount_beyond_lot_step
                 "amount": 0.995,
                 "cost": 9.95,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2542,6 +2575,8 @@ async def test_persist_unsellable_remainder_rewrites_cost_from_ledger(
                 "amount": 1.234,
                 "cost": 12.34,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -2574,6 +2609,8 @@ async def test_persist_unsellable_remainder_rejects_one_step_balance_cap(
                 "amount": 0.499,
                 "cost": 4.99,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2654,6 +2691,8 @@ async def test_persist_unsellable_remainder_counts_csv_rows_without_deal_id(
                 "amount": 2.0,
                 "cost": 20.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2735,6 +2774,8 @@ async def test_persist_unsellable_remainder_uses_finest_stored_precision(
                 "amount": 2.5,
                 "cost": 25.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder("PREC/USDC", payload)
@@ -2763,6 +2804,8 @@ async def test_persist_unsellable_remainder_rejects_cap_within_two_percent(
                 "amount": 99.0,
                 "cost": 990.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2830,6 +2873,8 @@ async def test_persist_unsellable_remainder_rejects_cap_without_step_evidence(
                 "amount": 99.0,
                 "cost": 990.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2859,6 +2904,8 @@ async def test_persist_unsellable_remainder_accepts_exact_without_step_evidence(
                 "amount": 100.0,
                 "cost": 1000.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
@@ -2888,6 +2935,8 @@ async def test_persist_unsellable_remainder_rejects_cap_below_subnanounit_lot(
                 "amount": 100.0 - 5e-10,
                 "cost": 1000.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2954,6 +3003,8 @@ async def test_persist_unsellable_remainder_rejects_cap_with_precision_zero_only
                 "amount": 1.0,
                 "cost": 10.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -2986,6 +3037,8 @@ async def test_persist_unsellable_remainder_rejects_market_recovery_with_armed_t
                 "amount": 1.0,
                 "cost": 10.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="cannot clear a different TP"):
@@ -3052,6 +3105,8 @@ async def test_persist_unsellable_remainder_rejects_cap_with_historical_precisio
                 "amount": 1.10,
                 "cost": 11.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3080,6 +3135,8 @@ async def test_persist_unsellable_remainder_rejects_subnanounit_cap_without_step
                 "amount": 6e-10,
                 "cost": 6e-9,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3109,6 +3166,8 @@ async def test_persist_unsellable_remainder_rejects_one_unit_cap_at_large_balanc
                 "amount": 999_999_999.0,
                 "cost": 9_999_999_990.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3138,6 +3197,8 @@ async def test_persist_unsellable_remainder_rejects_one_unit_cap_at_trillion_bal
                 "amount": 999_999_999_999.0,
                 "cost": 9_999_999_999_990.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3169,6 +3230,8 @@ async def test_persist_unsellable_remainder_preserves_fractional_lot_at_large_sc
                 "amount": 10000.0,
                 "cost": 100000.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -3224,6 +3287,8 @@ async def test_persist_unsellable_remainder_rederives_cost_without_ledger(
                 "amount": 8.0,
                 "cost": 90.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -3272,6 +3337,8 @@ async def test_persist_unsellable_remainder_does_not_snap_material_sold_drift(
                 "amount": 1.6,
                 "cost": 16.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3301,6 +3368,8 @@ async def test_persist_unsellable_remainder_accepts_lot_step_above_one(
                 "amount": 100.0,
                 "cost": 1000.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -3381,6 +3450,40 @@ async def test_persist_unsellable_remainder_rejects_exact_minimum_boundary(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_missing_minimum_notional(
+    tmp_path,
+) -> None:
+    # Value: protects=non-precision unsellable archival without a
+    # minimum notional (e.g. a filter-failure flag) fails closed;
+    # fails_when=the recheck skips verification when
+    # unsellable_min_notional is absent and deletes the open
+    # position; why_new=missing-minimum case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=0.3, open_amount=0.3)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.3,
+                "cost": 3.0,
+                "current_price": 10.0,
+                "reference_price": 100.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="without a minimum notional"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, lot_step=0.1
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:
@@ -3424,6 +3527,8 @@ async def test_persist_unsellable_remainder_reconciles_closed_summary_without_le
                 "amount": 0.9,
                 "cost": 9.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -3471,6 +3576,8 @@ async def test_persist_unsellable_remainder_accepts_floor_lot_below_subnanounit(
                 "amount": 100.0,
                 "cost": 1000.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -3518,6 +3625,8 @@ async def test_persist_unsellable_remainder_restores_amount_without_ledger(
                 "amount": 1.0,
                 "cost": 10.9,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -3551,6 +3660,8 @@ async def test_persist_unsellable_remainder_uses_ledger_when_open_amount_stale(
                 "amount": 2.0,
                 "cost": 20.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3597,6 +3708,8 @@ async def test_persist_unsellable_remainder_aligns_closed_amount_with_proceeds(
                 "amount": 8.0,
                 "cost": 80.0,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(
@@ -3641,6 +3754,8 @@ async def test_persist_unsellable_remainder_rejects_cap_at_exact_step_boundary(
                 "amount": 999.99999,
                 "cost": 9999.9999,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3687,6 +3802,8 @@ async def test_persist_unsellable_remainder_rejects_cap_after_float_subtraction(
                 "amount": 0.49,
                 "cost": 4.9,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3736,6 +3853,8 @@ async def test_persist_unsellable_remainder_sums_executions_in_decimal(
                 "amount": 0.69,
                 "cost": 6.9,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3811,6 +3930,8 @@ async def test_persist_unsellable_remainder_snaps_fee_drift_at_lot_boundary(
                 "amount": 0.0006,
                 "cost": 0.006,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         with pytest.raises(ValueError, match="whole sellable inventory"):
@@ -3850,6 +3971,8 @@ async def test_persist_unsellable_remainder_accepts_non_power_of_ten_lot_step(
                 "amount": 0.15,
                 "cost": 1.5,
                 "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 1e30,
+                "reference_price": 1.0,
             },
         )
         await persistence_module.persist_unsellable_remainder(

@@ -1798,16 +1798,26 @@ async def persist_unsellable_remainder(
                 )
             if (
                 min_notional is None
+                and payload.get("unsellable_reason") != "amount_precision"
+            ):
+                # Non-precision classifications need a positive
+                # finite minimum to verify against; a missing
+                # minimum (e.g. a filter-failure unsellable flag)
+                # is not evidence the remainder cannot be sold.
+                raise ValueError(
+                    "Cannot archive an unsellable remainder without a minimum notional."
+                )
+            if (
+                min_notional is None
                 and payload.get("unsellable_reason") == "amount_precision"
-                and step_decimal is not None
-                and expected_decimal >= step_decimal
+                and (step_decimal is None or expected_decimal >= step_decimal)
             ):
                 # Precision classifications carry no minimum; the
                 # remainder must still be below one lot step, or
                 # the executable quantity could be sellable.
                 raise ValueError(
                     "Cannot archive an amount-precision remainder "
-                    f"at or above one lot step: {expected_decimal} "
+                    f"without a sub-lot-step proof: {expected_decimal} "
                     f"(lot step {step_decimal})."
                 )
             if isinstance(min_notional, (int, float)):
