@@ -1680,8 +1680,13 @@ async def persist_unsellable_remainder(
                 # (e.g. fee-subtraction drift) onto it first.
                 units = expected_decimal / step_decimal
                 nearest_unit = units.quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
+                # Snap only within floating-point representation error:
+                # a relative band reaches a whole lot at large lot
+                # counts (1e-12 of 1e12 lots) and would erase a real
+                # fractional lot from the restored remainder.
                 if abs(units - nearest_unit) <= max(
-                    Decimal("1e-9"), abs(units) * Decimal("1e-12")
+                    Decimal("1e-12"),
+                    Decimal(str(math.ulp(float(units)))) * 8,
                 ):
                     expected_decimal = nearest_unit * step_decimal
                     expected_remaining = float(expected_decimal)

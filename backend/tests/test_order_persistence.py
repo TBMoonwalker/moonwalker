@@ -2963,6 +2963,39 @@ async def test_persist_unsellable_remainder_rejects_one_unit_cap_at_trillion_bal
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_preserves_fractional_lot_at_large_scale(
+    tmp_path,
+) -> None:
+    # Value: protects=lot-boundary snapping stays at float error
+    # scale; fails_when=a relative snap band (1e-12 of 1e12 lots)
+    # reaches one whole lot and erases a genuine 0.4-lot fraction
+    # from the restored remainder; why_new=large-scale fractional
+    # lot case untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(
+        tmp_path, bought=10000.000000004, open_amount=10000.000000004
+    )
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 10000.0,
+                "cost": 100000.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, lot_step=1e-8
+        )
+        archived = await model.UnsellableTrades.get(symbol="GUARD/USDC")
+        assert archived.amount == pytest.approx(10000.000000004)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:

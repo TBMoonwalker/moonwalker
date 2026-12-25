@@ -593,13 +593,16 @@ async def persist_reconciled_limit_fallback(
             ).first()
             if open_trade is None:
                 return False
+            if (
+                "recovery_deal_id" in limit_status
+                and open_trade.deal_id != limit_status["recovery_deal_id"]
+            ):
+                return False
             # Compare against every recorded execution for the deal,
             # not only this intent's legs: a combined recovery books
             # both legs against one open-trade sold total.
             booked_amount = sum(float(row["amount"]) for row in recorded.values())
-            booked_proceeds = sum(
-                float(row["ordersize"]) for row in recorded.values()
-            )
+            booked_proceeds = sum(float(row["ordersize"]) for row in recorded.values())
             if not (
                 math.isclose(
                     float(open_trade.sold_amount or 0.0),
@@ -615,6 +618,14 @@ async def persist_reconciled_limit_fallback(
                 )
             ):
                 return False
+            # A recorded execution that consumed the armed TP must
+            # clear it, exactly as the booking path does; leaving it
+            # armed lets the same fill be accounted again.
+            armed_tp = str(open_trade.tp_limit_order_id or "").strip()
+            if armed_tp and armed_tp in recorded:
+                await model.OpenTrades.filter(
+                    symbol=str(partial_status.get("symbol") or "")
+                ).update(tp_limit_order_id=None)
             return await _mark_recovered_placements(
                 dependencies, placement_ids, resolution
             )
