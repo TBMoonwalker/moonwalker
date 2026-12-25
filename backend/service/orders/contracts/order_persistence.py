@@ -1665,70 +1665,78 @@ async def persist_unsellable_remainder(
                     "account for the whole sellable inventory: "
                     f"expected {expected_remaining}, got {actual_remaining}."
                 )
-            # Restore the complete remainder and ledger-proportional
-            # costs when the ledger is authoritative, so precision
-            # rounding or a stale snapshot is not archived permanently.
+            # Restore the complete remainder so precision rounding or a
+            # stale snapshot is not archived permanently. The amount is
+            # restored even when the buy ledger is absent (positions
+            # backed solely by OpenTrades); only the cost derivation
+            # needs the ledger.
+            payload = dict(payload)
+            payload["amount"] = expected_remaining
             if bought_total > 0 and bought_cost > 0:
                 summary_payload_cost = bought_cost * expected_remaining / bought_total
-                payload = dict(payload)
-                payload["amount"] = expected_remaining
                 payload["cost"] = summary_payload_cost
-                payload["avg_price"] = (
-                    summary_payload_cost / expected_remaining
-                    if expected_remaining > 0
-                    else 0.0
+            elif actual_remaining > 0:
+                # No ledger: scale the reported cost to the restored
+                # amount so the per-unit valuation is preserved.
+                summary_payload_cost = float(payload.get("cost") or 0.0) * (
+                    expected_remaining / actual_remaining
                 )
-                current_price = float(payload.get("current_price") or 0.0)
-                payload["profit"] = (
-                    current_price * expected_remaining - summary_payload_cost
-                )
-                payload["profit_percent"] = (
-                    ((current_price - payload["avg_price"]) / payload["avg_price"])
-                    * 100
-                    if payload["avg_price"]
-                    else 0.0
-                )
-                if closed_trade_payload is not None:
-                    closed_trade_payload = dict(closed_trade_payload)
-                    sold_cost = bought_cost - summary_payload_cost
-                    closed_trade_payload["cost"] = sold_cost
-                    closed_trade_payload["avg_price"] = (
-                        bought_cost / bought_total if bought_total > 0 else 0.0
+                payload["cost"] = summary_payload_cost
+            payload["avg_price"] = (
+                summary_payload_cost / expected_remaining
+                if expected_remaining > 0
+                else 0.0
+            )
+            current_price = float(payload.get("current_price") or 0.0)
+            payload["profit"] = (
+                current_price * expected_remaining - summary_payload_cost
+            )
+            payload["profit_percent"] = (
+                ((current_price - payload["avg_price"]) / payload["avg_price"]) * 100
+                if payload["avg_price"]
+                else 0.0
+            )
+            if (
+                closed_trade_payload is not None
+                and bought_total > 0
+                and bought_cost > 0
+            ):
+                closed_trade_payload = dict(closed_trade_payload)
+                sold_cost = bought_cost - summary_payload_cost
+                closed_trade_payload["cost"] = sold_cost
+                closed_trade_payload["avg_price"] = bought_cost / bought_total
+                # Recompute profit only from authoritative proceeds:
+                # booked executions plus this partial, or the open
+                # trade's booked proceeds when executions do not
+                # cover booked sold. Without a price source, keep
+                # the upstream profit intact.
+                if (
+                    execution_proceeds > 0
+                    or float(closed_trade_payload.get("tp_price") or 0.0) > 0
+                ):
+                    prior_proceeds = (
+                        execution_proceeds
+                        if execution_sold >= booked_sold
+                        else float(open_trade.sold_proceeds or 0.0)
                     )
-                    # Recompute profit only from authoritative proceeds:
-                    # booked executions plus this partial, or the open
-                    # trade's booked proceeds when executions do not
-                    # cover booked sold. Without a price source, keep
-                    # the upstream profit intact.
-                    if (
-                        execution_proceeds > 0
-                        or float(closed_trade_payload.get("tp_price") or 0.0) > 0
-                    ):
-                        prior_proceeds = (
-                            execution_proceeds
-                            if execution_sold >= booked_sold
-                            else float(open_trade.sold_proceeds or 0.0)
-                        )
-                        proceeds = prior_proceeds + float(partial_proceeds or 0.0)
-                        if proceeds <= 0:
-                            proceeds = float(
-                                closed_trade_payload.get("tp_price") or 0.0
-                            ) * float(closed_trade_payload.get("amount") or 0.0)
-                        # Keep the closed summary on the same
-                        # authoritative totals as the cost/profit
-                        # rewrite, so a stale booked sold amount does
-                        # not leave the record understating what sold.
-                        sold_total = prior_sold + float(partial_amount or 0.0)
-                        closed_trade_payload["amount"] = sold_total
-                        closed_trade_payload["tp_price"] = (
-                            proceeds / sold_total if sold_total > 0 else 0.0
-                        )
-                        closed_trade_payload["profit"] = proceeds - sold_cost
-                        closed_trade_payload["profit_percent"] = (
-                            ((proceeds - sold_cost) / sold_cost) * 100
-                            if sold_cost
-                            else 0.0
-                        )
+                    proceeds = prior_proceeds + float(partial_proceeds or 0.0)
+                    if proceeds <= 0:
+                        proceeds = float(
+                            closed_trade_payload.get("tp_price") or 0.0
+                        ) * float(closed_trade_payload.get("amount") or 0.0)
+                    # Keep the closed summary on the same
+                    # authoritative totals as the cost/profit
+                    # rewrite, so a stale booked sold amount does
+                    # not leave the record understating what sold.
+                    sold_total = prior_sold + float(partial_amount or 0.0)
+                    closed_trade_payload["amount"] = sold_total
+                    closed_trade_payload["tp_price"] = (
+                        proceeds / sold_total if sold_total > 0 else 0.0
+                    )
+                    closed_trade_payload["profit"] = proceeds - sold_cost
+                    closed_trade_payload["profit_percent"] = (
+                        ((proceeds - sold_cost) / sold_cost) * 100 if sold_cost else 0.0
+                    )
             if partial_amount > 0:
                 history_complete = history_complete and bool(execution_rows)
                 ledger_rows = execution_rows or [

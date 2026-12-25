@@ -2745,6 +2745,51 @@ async def test_persist_unsellable_remainder_accepts_floor_lot_below_subnanounit(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_restores_amount_without_ledger(
+    tmp_path,
+) -> None:
+    # Value: protects=an OpenTrades-only position (no buy ledger rows)
+    # archives the full expected remainder when the exchange rounds
+    # the report down to a lot step; fails_when=the rounded-down
+    # reported amount is archived and the difference is lost from
+    # inventory accounting; why_new=no-ledger rounding case untested;
+    # seam=none; no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-no-ledger.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="GUARD/USDC",
+            deal_id="deal-guard",
+            amount=1.09,
+            cost=10.9,
+            execution_history_complete=True,
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 1.0,
+                "cost": 10.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, lot_step=0.1
+        )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 0
+        archived = await model.UnsellableTrades.get(symbol="GUARD/USDC")
+        assert archived.amount == pytest.approx(1.09)
+        assert archived.cost == pytest.approx(10.9)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_uses_ledger_when_open_amount_stale(
     tmp_path,
 ) -> None:
