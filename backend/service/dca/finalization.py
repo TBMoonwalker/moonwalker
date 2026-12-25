@@ -633,12 +633,17 @@ async def persist_reconciled_limit_fallback(
             # clear it, exactly as the booking path does; leaving it
             # armed lets the same fill be accounted again.
             armed_tp = str(open_trade.tp_limit_order_id or "").strip()
-            if armed_tp and armed_tp in recorded:
-                await model.OpenTrades.filter(
-                    symbol=str(partial_status.get("symbol") or "")
-                ).update(tp_limit_order_id=None)
+            clear_tp = (
+                (
+                    str(partial_status.get("symbol") or ""),
+                    str(open_trade.deal_id or ""),
+                    armed_tp,
+                )
+                if armed_tp and armed_tp in recorded
+                else None
+            )
             return await _mark_recovered_placements(
-                dependencies, placement_ids, resolution
+                dependencies, placement_ids, resolution, clear_tp=clear_tp
             )
         # Recompute the aggregate from the legs still to book.
         remaining_amount = sum(float(execution["amount"]) for execution in remaining)
@@ -684,6 +689,8 @@ async def _mark_recovered_placements(
     dependencies: DcaFinalizationContext,
     placement_ids: list[str],
     resolution: QuarantineResolution | None,
+    *,
+    clear_tp: tuple[str, str, str] | None = None,
 ) -> bool:
     """Mark recovered placements persisted without booking any fill.
 
@@ -691,10 +698,35 @@ async def _mark_recovered_placements(
     gate); any other leg already in a markable state is marked in a
     separate non-resolution transaction. Returns False when a leg
     that needs marking cannot be marked.
+
+    ``clear_tp`` is ``(symbol, deal_id, order_id)`` for an armed TP
+    consumed by a recorded execution: all four TP fields clear in
+    the same transaction as the primary marking, conditional on the
+    deal and order identity, so a failed repair cannot strand the
+    metadata cleared while the placement stays unresolved.
     """
+
+    async def _clear_tp_in_transaction(conn: Any) -> None:
+        if clear_tp is None:
+            return
+        symbol, deal_id, order_id = clear_tp
+        await (
+            model.OpenTrades.filter(
+                symbol=symbol, deal_id=deal_id, tp_limit_order_id=order_id
+            )
+            .using_db(conn)
+            .update(
+                tp_limit_order_id=None,
+                tp_limit_order_price=None,
+                tp_limit_order_amount=None,
+                tp_limit_order_armed_at=None,
+            )
+        )
+
     try:
         if resolution is not None:
             async with in_transaction() as conn:
+                await _clear_tp_in_transaction(conn)
                 await mark_placements_persisted_in_transaction(
                     [resolution.operation_id], conn, resolution=resolution
                 )
@@ -707,6 +739,7 @@ async def _mark_recovered_placements(
         markable = await _markable_placement_ids(dependencies, placement_ids)
         if markable:
             async with in_transaction() as conn:
+                await _clear_tp_in_transaction(conn)
                 await mark_placements_persisted_in_transaction(markable, conn)
             return True
         # Nothing markable: succeed only when every leg is already

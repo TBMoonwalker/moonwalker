@@ -2996,6 +2996,62 @@ async def test_persist_unsellable_remainder_preserves_fractional_lot_at_large_sc
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rederives_cost_without_ledger(
+    tmp_path,
+) -> None:
+    # Value: protects=no-ledger remainder cost is re-derived from
+    # the reconciled quantity and open-trade average; fails_when=
+    # the caller's cost (derived from lagging booked sold_amount)
+    # is kept and realized profit is overstated; why_new=lagging
+    # bookkeeping no-ledger cost case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-no-ledger-cost.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="GUARD/USDC",
+            deal_id="deal-noledger-cost",
+            amount=100.0,
+            cost=1000.0,
+            sold_amount=90.0,
+            sold_proceeds=900.0,
+            execution_history_complete=True,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal-noledger-cost",
+            symbol="GUARD/USDC",
+            side="sell",
+            role="tp_sell",
+            timestamp="1773580001000",
+            price=10.0,
+            amount=91.0,
+            ordersize=910.0,
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 8.0,
+                "cost": 90.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, partial_amount=1.0, partial_proceeds=10.0
+        )
+        archived = await model.UnsellableTrades.get(symbol="GUARD/USDC")
+        assert archived.amount == pytest.approx(8.0)
+        assert archived.cost == pytest.approx(80.0)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:

@@ -1758,11 +1758,18 @@ async def persist_unsellable_remainder(
                 summary_payload_cost = bought_cost * expected_remaining / bought_total
                 payload["cost"] = summary_payload_cost
             else:
-                # No ledger: the caller already derived the full
-                # remainder cost from the open-trade totals (independent
-                # of the reported amount), so keep it as-is; only the
-                # amount is restored.
-                summary_payload_cost = float(payload.get("cost") or 0.0)
+                # No ledger: re-derive the remainder cost from the
+                # open-trade average and the reconciled expected
+                # remainder. The caller's cost was derived from the
+                # booked sold amount, which can lag the execution
+                # ledger that the guard just reconciled against;
+                # keeping it would misallocate realized cost.
+                open_cost = float(open_trade.cost or 0.0)
+                open_amount = float(open_trade.amount or 0.0)
+                if open_cost > 0 and open_amount > 0:
+                    summary_payload_cost = open_cost * expected_remaining / open_amount
+                else:
+                    summary_payload_cost = float(payload.get("cost") or 0.0)
                 payload["cost"] = summary_payload_cost
             payload["avg_price"] = (
                 summary_payload_cost / expected_remaining

@@ -2837,6 +2837,9 @@ async def test_terminal_partial_recovery_rejects_existing_order_execution(
             sold_amount=0.5,
             sold_proceeds=5,
             tp_limit_order_id="sell-1",
+            tp_limit_order_price=10.0,
+            tp_limit_order_amount=0.5,
+            tp_limit_order_armed_at="1778000000000",
         )
         await model.TradeExecutions.create(
             deal_id="deal",
@@ -2891,8 +2894,12 @@ async def test_terminal_partial_recovery_rejects_existing_order_execution(
         assert trade.sold_amount == pytest.approx(0.5)
         assert trade.sold_proceeds == pytest.approx(5)
         # The recorded fill consumed the armed TP; mark-only
-        # recovery must clear it so the fill is not accounted twice.
+        # recovery must clear all TP metadata so the fill is not
+        # accounted twice.
         assert trade.tp_limit_order_id is None
+        assert trade.tp_limit_order_price is None
+        assert trade.tp_limit_order_amount is None
+        assert trade.tp_limit_order_armed_at is None
         assert (
             await model.TradeExecutions.filter(
                 deal_id="deal", order_id="sell-1"
