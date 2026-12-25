@@ -1009,7 +1009,9 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
         return False
     # The intent's own leg can never fill more than the intent
     # requested, whatever other legs the combined evidence carries.
-    if identity_amount > requested + max(1e-9, abs(requested) * 1e-9):
+    # The allowance is floating-point representation error only: a
+    # 1e-9 relative band admits a whole unit at 1e9 requested.
+    if identity_amount > requested + max(1e-12, math.ulp(requested) * 8):
         return False
     # Multi-leg evidence is only ever produced by a combined
     # limit-plus-market fallback, which records the parent placement

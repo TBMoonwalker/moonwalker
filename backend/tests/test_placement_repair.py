@@ -3532,6 +3532,45 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     assert not has_valid_stored_partial_sell(intent, order)
 
 
+def test_stored_partial_rejects_identity_leg_above_requested_at_large_scale() -> None:
+    """The identity-leg cap allows only floating-point error: a
+    fill one unit above a 1e9 request is not a rounding artifact."""
+    from service.orders.placement.repair import has_valid_stored_partial_sell
+
+    intent = SimpleNamespace(
+        symbol="BTC/USDC",
+        deal_id="deal",
+        exchange_order_id="sell-1",
+        requested_amount=1e9,
+    )
+    order = {
+        "type": "partial_sell",
+        "symbol": "BTC/USDC",
+        "partial_filled_amount": 1_000_000_001.0,
+        "partial_avg_price": 10.0,
+        "partial_proceeds": 10_000_000_010.0,
+        "remaining_amount": 1.0,
+        "executions": [
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 1_000_000_001.0,
+                "price": 10,
+                "ordersize": 10_000_000_010.0,
+                "fee": 0,
+                "order_id": "sell-1",
+            }
+        ],
+    }
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["partial_filled_amount"] = 1e9
+    order["partial_proceeds"] = 1e10
+    order["remaining_amount"] = 1.0
+    order["executions"][0]["amount"] = 1e9
+    order["executions"][0]["ordersize"] = 1e10
+    assert has_valid_stored_partial_sell(intent, order)
+
+
 @pytest.mark.asyncio
 async def test_fallback_partial_producer_journals_identity_before_restart(
     tmp_path, monkeypatch: pytest.MonkeyPatch
