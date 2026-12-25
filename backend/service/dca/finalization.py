@@ -582,7 +582,39 @@ async def persist_reconciled_limit_fallback(
         if not remaining:
             # Every leg is already booked and matched (e.g. a combined
             # recovery marked only the resolution leg): mark this
-            # placement persisted without re-booking any fill.
+            # placement persisted without re-booking any fill. The
+            # open trade must already reflect those sales, and an
+            # unsellable remainder still needs its archive, so both
+            # block the mark-only path.
+            if partial_status.get("unsellable") is True:
+                return False
+            open_trade = await model.OpenTrades.filter(
+                symbol=str(partial_status.get("symbol") or "")
+            ).first()
+            if open_trade is None:
+                return False
+            # Compare against every recorded execution for the deal,
+            # not only this intent's legs: a combined recovery books
+            # both legs against one open-trade sold total.
+            booked_amount = sum(float(row["amount"]) for row in recorded.values())
+            booked_proceeds = sum(
+                float(row["ordersize"]) for row in recorded.values()
+            )
+            if not (
+                math.isclose(
+                    float(open_trade.sold_amount or 0.0),
+                    booked_amount,
+                    rel_tol=1e-9,
+                    abs_tol=1e-9,
+                )
+                and math.isclose(
+                    float(open_trade.sold_proceeds or 0.0),
+                    booked_proceeds,
+                    rel_tol=1e-8,
+                    abs_tol=1e-9,
+                )
+            ):
+                return False
             return await _mark_recovered_placements(
                 dependencies, placement_ids, resolution
             )

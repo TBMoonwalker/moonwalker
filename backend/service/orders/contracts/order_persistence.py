@@ -1714,13 +1714,17 @@ async def persist_unsellable_remainder(
                 # told apart from a balance-capped attempt, so fail
                 # closed instead of accepting a percentage discrepancy
                 # and archiving the whole position on a partial report.
-                # The tolerance is relative at floating-point error
-                # scale: a fixed 1e-9 band would swallow a material
-                # fraction of sub-nanounit inventory (6e-10 of an
-                # expected 1.5e-9), and a 1e-9 relative band would
-                # allow a whole-unit cap at 1e9 scale.
+                # The tolerance is bounded by floating-point
+                # representation error: a fixed 1e-9 band would
+                # swallow a material fraction of sub-nanounit
+                # inventory (6e-10 of an expected 1.5e-9), and any
+                # fixed relative band allows a whole-unit cap at
+                # large scale (1e-12 relative is one token at 1e12).
+                # Eight ULPs of the expected value cover conversion
+                # drift without ever approaching one lot's worth.
                 exact_tolerance = max(
-                    Decimal("1e-12"), abs(expected_decimal) * Decimal("1e-12")
+                    Decimal("1e-12"),
+                    Decimal(str(math.ulp(float(expected_decimal)))) * 8,
                 )
                 within = (
                     abs(expected_decimal - Decimal(str(actual_remaining)))
