@@ -98,6 +98,15 @@ def build_partial_status_from_fallback(
         lot_step=fallback_status.get("lot_step"),
     )
 
+    # Preserve the market-leg valuation price so recovery
+    # rechecks use the classification price, not the blend.
+    reference_price = fallback_status.get("_unsellable_reference_price")
+    if (
+        isinstance(reference_price, (int, float))
+        and not isinstance(reference_price, bool)
+        and float(reference_price) > 0
+    ):
+        status["_unsellable_reference_price"] = float(reference_price)
     order_id = fallback_status.get("exchange_order_id")
     if order_id:
         status["id"] = str(order_id)

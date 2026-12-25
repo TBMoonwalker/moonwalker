@@ -178,11 +178,24 @@ def combine_partial_sell_statuses(
     # that produced the classification.
     if second_status.get("unsellable") is True:
         market_price = second_status.get("partial_avg_price")
-        if (
+        if not (
             isinstance(market_price, (int, float))
             and not isinstance(market_price, bool)
             and float(market_price) > 0
         ):
+            # Zero-fill preflight: the market leg never traded, so
+            # its average price is zero; recover the classification
+            # price from its estimated notional over the remainder.
+            estimated = second_status.get("unsellable_estimated_notional")
+            second_remaining = float(second_status.get("remaining_amount") or 0.0)
+            if (
+                isinstance(estimated, (int, float))
+                and not isinstance(estimated, bool)
+                and float(estimated) > 0
+                and second_remaining > 0
+            ):
+                market_price = float(estimated) / second_remaining
+        if isinstance(market_price, (int, float)) and float(market_price) > 0:
             combined["_unsellable_reference_price"] = float(market_price)
     # The market fallback workflow attaches the child and parent
     # placement identities to the second status; rebuilding the status

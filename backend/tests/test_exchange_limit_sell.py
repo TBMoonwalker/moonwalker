@@ -15,6 +15,47 @@ from service.dca.sell_status import (
 from service.orders.exchange.evidence_types import MarketFallbackStatus
 
 
+def test_build_partial_status_from_fallback_preserves_reference_price() -> None:
+    partial = build_partial_status_from_fallback(
+        cast(
+            MarketFallbackStatus,
+            {
+                "type": "partial_sell",
+                "symbol": "BTC/USDT",
+                "partial_filled_amount": 0.2,
+                "partial_avg_price": 99.5,
+                "partial_proceeds": 19.9,
+                "remaining_amount": 0.1,
+                "unsellable": True,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 10.0,
+                "unsellable_estimated_notional": 9.95,
+                "_unsellable_reference_price": 100.0,
+            },
+        ),
+        default_symbol="BTC/USDT",
+    )
+    assert partial["_unsellable_reference_price"] == 100.0
+
+
+def test_combine_zero_fill_market_leg_derives_reference_from_estimated() -> None:
+    combined = combine_partial_sell_statuses(
+        symbol="BTC/USDT",
+        first_partial_amount=0.9,
+        first_partial_price=101.0,
+        second_status={
+            "partial_filled_amount": 0.0,
+            "partial_avg_price": 0.0,
+            "remaining_amount": 0.1,
+            "unsellable": True,
+            "unsellable_reason": "minimum_notional",
+            "unsellable_min_notional": 10.0,
+            "unsellable_estimated_notional": 9.9,
+        },
+    )
+    assert combined["_unsellable_reference_price"] == pytest.approx(99.0)
+
+
 def test_get_limit_sell_timeout_seconds_validates_values() -> None:
     assert get_limit_sell_timeout_seconds({"limit_sell_timeout_sec": 15}) == 15
     assert get_limit_sell_timeout_seconds({"limit_sell_timeout_sec": 0}) == 1
