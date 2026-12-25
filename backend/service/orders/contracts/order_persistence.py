@@ -1784,12 +1784,19 @@ async def persist_unsellable_remainder(
             # upstream float truncation and must not be archived.
             payload = dict(payload)
             min_notional = payload.get("unsellable_min_notional")
-            if (
+            if min_notional is not None and not (
                 isinstance(min_notional, (int, float))
                 and not isinstance(min_notional, bool)
                 and math.isfinite(float(min_notional))
                 and float(min_notional) > 0
             ):
+                # A present-but-invalid minimum is malformed
+                # classification evidence, not an absent one.
+                raise ValueError(
+                    "Cannot archive an unsellable remainder with an "
+                    "invalid minimum notional."
+                )
+            if isinstance(min_notional, (int, float)):
                 # Gate on the sell-time reference price, never the
                 # stale entry price in current_price. Without a
                 # sell-time price the classification cannot be
@@ -1806,11 +1813,26 @@ async def persist_unsellable_remainder(
                         "Cannot archive an unsellable remainder without a "
                         "sell-time reference price."
                     )
-                if expected_remaining * float(reference_price) >= float(min_notional):
+                # Value only the exchange-executable quantity: the
+                # full restored inventory includes fractions the
+                # exchange cannot sell, and valuing them would
+                # strand genuine dust whose executable amount is
+                # below the minimum.
+                executable = (
+                    float(
+                        (expected_decimal / step_decimal).to_integral_value(
+                            rounding=ROUND_FLOOR
+                        )
+                        * step_decimal
+                    )
+                    if step_decimal is not None
+                    else expected_remaining
+                )
+                if executable * float(reference_price) >= float(min_notional):
                     raise ValueError(
                         "Cannot archive a remainder that is sellable at "
-                        f"the reference price: {expected_remaining} units "
-                        f"worth {expected_remaining * float(reference_price)} "
+                        f"the reference price: {executable} executable "
+                        f"units worth {executable * float(reference_price)} "
                         f"(minimum notional {float(min_notional)})."
                     )
             payload["amount"] = expected_remaining

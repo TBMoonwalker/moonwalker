@@ -919,6 +919,18 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     # value (e.g. the string "false") is malformed evidence, not truthy.
     if "unsellable" in order and not isinstance(order.get("unsellable"), bool):
         return False
+    # Unsellable archival requires valid classification evidence: a
+    # positive finite minimum notional. A flag without it is not
+    # proof the remainder cannot be sold.
+    if order.get("unsellable") is True:
+        min_notional = order.get("unsellable_min_notional")
+        if (
+            isinstance(min_notional, bool)
+            or not isinstance(min_notional, (int, float))
+            or not math.isfinite(float(min_notional))
+            or float(min_notional) <= 0
+        ):
+            return False
     # A lot step authorizes rounded archival; only a real numeric
     # value is evidence (JSON true would coerce to a step of 1.0).
     if "lot_step" in order and order.get("lot_step") is not None:

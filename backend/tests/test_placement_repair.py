@@ -3487,8 +3487,19 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     order["unsellable"] = "false"
     assert not has_valid_stored_partial_sell(intent, order)
     order["unsellable"] = True
+    order["unsellable_min_notional"] = 25.0
     assert has_valid_stored_partial_sell(intent, order)
-    del order["unsellable"]
+    del order["unsellable"], order["unsellable_min_notional"]
+
+    # Unsellable archival requires a positive finite minimum
+    # notional; the flag alone is not classification evidence.
+    order["unsellable"] = True
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["unsellable_min_notional"] = 0.0
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["unsellable_min_notional"] = 25.0
+    assert has_valid_stored_partial_sell(intent, order)
+    del order["unsellable"], order["unsellable_min_notional"]
 
     # A boolean lot_step is malformed evidence: JSON true would
     # otherwise coerce to a whole-unit step authorizing rounded

@@ -3313,6 +3313,40 @@ async def test_persist_unsellable_remainder_accepts_lot_step_above_one(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_values_executable_quantity(
+    tmp_path,
+) -> None:
+    # Value: protects=genuine dust whose executable quantity is
+    # below the minimum archives; fails_when=the recheck values
+    # the full restored inventory (0.29 at 20 = 5.8) and refuses
+    # archival forever; why_new=executable-quantity case untested;
+    # seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=0.29, open_amount=0.29)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.2,
+                "cost": 2.9,
+                "current_price": 10.0,
+                "reference_price": 20.0,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 5.0,
+            },
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC", payload, lot_step=0.1
+        )
+        archived = await model.UnsellableTrades.get(symbol="GUARD/USDC")
+        assert archived.amount == pytest.approx(0.29)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:
