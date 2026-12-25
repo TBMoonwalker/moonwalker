@@ -3,6 +3,7 @@
 import os
 from collections.abc import Awaitable
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, TypedDict, TypeVar
 from uuid import UUID
 
@@ -111,7 +112,15 @@ class Trades:
             )
 
         partial_sell = cls._normalize_partial_sell_execution(open_trade)
-        return max(0.0, total_amount - partial_sell["sold_amount"])
+        # Subtract in decimal arithmetic: float subtraction lands just
+        # below exact boundaries (0.7 - 0.2 is 0.49999999999999994),
+        # and exchange precision truncation then drops a whole lot.
+        return max(
+            0.0,
+            float(
+                Decimal(str(total_amount)) - Decimal(str(partial_sell["sold_amount"]))
+            ),
+        )
 
     @staticmethod
     def _extract_unsellable_state(

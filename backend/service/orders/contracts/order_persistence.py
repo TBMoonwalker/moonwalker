@@ -946,9 +946,29 @@ async def persist_partial_sell_execution(
                 bought_total = bought_total_decimal
             else:
                 bought_total = Decimal(str(open_trade.amount or 0.0))
-            if Decimal(str(open_trade.sold_amount or 0.0)) + Decimal(
-                str(sold_amount)
-            ) > bought_total + max(
+            # Prior sold is the larger of bookkeeping and the execution
+            # ledger: bookkeeping can lag booked executions, and the
+            # unsellable guard refuses inconsistent histories, so the
+            # fallback booking must not accept what the guard would
+            # have rejected.
+            execution_sold_decimal = Decimal(0)
+            if open_trade.deal_id:
+                execution_sold_decimal = sum(
+                    (
+                        Decimal(str(amount or 0.0))
+                        for amount in await model.TradeExecutions.filter(
+                            deal_id=str(open_trade.deal_id),
+                            side="sell",
+                        )
+                        .using_db(conn)
+                        .values_list("amount", flat=True)
+                    ),
+                    Decimal(0),
+                )
+            prior_sold = max(
+                Decimal(str(open_trade.sold_amount or 0.0)), execution_sold_decimal
+            )
+            if prior_sold + Decimal(str(sold_amount)) > bought_total + max(
                 Decimal("1e-9"), abs(bought_total) * Decimal("1e-9")
             ):
                 raise ValueError(

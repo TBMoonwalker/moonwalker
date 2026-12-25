@@ -523,8 +523,13 @@ async def persist_reconciled_limit_fallback(
                 )
                 or ""
             ).strip()
+            execution_order_ids = [
+                str(e.get("order_id") or "").strip() for e in executions
+            ]
             if (
                 not parent_identity
+                or len(executions) != 2
+                or len(set(execution_order_ids)) != len(executions)
                 or durable_source != source_operation_id
                 or not parent_scope
                 or parent_scope != child_scope
@@ -544,8 +549,7 @@ async def persist_reconciled_limit_fallback(
                     PlacementAction.LIMIT_SELL.value,
                 )
                 or (parent.deal_id and str(parent.deal_id) != str(intent.deal_id or ""))
-                or {str(e.get("order_id") or "").strip() for e in executions}
-                != {parent_identity, identity}
+                or set(execution_order_ids) != {parent_identity, identity}
                 or float(partial_status["partial_filled_amount"])
                 + float(partial_status["remaining_amount"])
                 > parent_requested + max(1e-9, abs(parent_requested) * 1e-9)
