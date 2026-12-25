@@ -927,6 +927,35 @@ async def persist_partial_sell_execution(
                         "TP order."
                     )
 
+            # A confirmed fill can never exceed the inventory bought,
+            # on every booking and not only recovery: an inventory
+            # refusal in the unsellable branch falls back here, and
+            # the fallback must not persist an impossible sale.
+            # Derive bought symbol-wide from the ledger, falling back
+            # to the open-trade amount for no-ledger positions.
+            bought_rows = await (
+                model.Trades.filter(symbol=symbol)
+                .using_db(conn)
+                .values_list("amount", flat=True)
+            )
+            bought_total_decimal = sum(
+                (Decimal(str(amount or 0.0)) for amount in bought_rows),
+                Decimal(0),
+            )
+            if bought_total_decimal > 0:
+                bought_total = bought_total_decimal
+            else:
+                bought_total = Decimal(str(open_trade.amount or 0.0))
+            if Decimal(str(open_trade.sold_amount or 0.0)) + Decimal(
+                str(sold_amount)
+            ) > bought_total + max(
+                Decimal("1e-9"), abs(bought_total) * Decimal("1e-9")
+            ):
+                raise ValueError(
+                    "Cannot record a partial sell exceeding the bought "
+                    f"inventory for {symbol}."
+                )
+
             if recovery_deal_id is not None or recovery_tp_order_id is not None:
                 if not recovery_deal_id or open_trade.deal_id != recovery_deal_id:
                     raise ValueError("Partial sell recovery cannot verify its deal.")

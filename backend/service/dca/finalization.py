@@ -507,9 +507,34 @@ async def persist_reconciled_limit_fallback(
                 )
                 or ""
             ).strip()
+            parent_scope = (
+                str(
+                    deserialize_placement_payload(parent.request_json).get(
+                        "_execution_scope"
+                    )
+                    or ""
+                ).strip()
+                if parent
+                else ""
+            )
+            child_scope = str(
+                deserialize_placement_payload(intent.request_json).get(
+                    "_execution_scope"
+                )
+                or ""
+            ).strip()
             if (
                 not parent_identity
                 or durable_source != source_operation_id
+                or not parent_scope
+                or parent_scope != child_scope
+                or str(parent.state or "")
+                not in (
+                    PlacementIntentState.ACCEPTED.value,
+                    PlacementIntentState.FILLED.value,
+                    PlacementIntentState.PERSISTED.value,
+                    PlacementIntentState.COMPLETED.value,
+                )
                 or str(parent.symbol or "") != str(intent.symbol or "")
                 or str(parent.exchange_name or "").strip().lower()
                 != str(intent.exchange_name or "").strip().lower()
