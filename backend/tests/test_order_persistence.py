@@ -1190,6 +1190,123 @@ async def test_partial_sell_ceiling_tolerance_bounded_by_float_error(tmp_path) -
 
 
 @pytest.mark.asyncio
+async def test_partial_sell_fallback_reconciles_stale_booked_totals(tmp_path) -> None:
+    # Value: protects=the unsellable fallback increments the
+    # reconciled (max) sold totals, not stale bookkeeping;
+    # fails_when=F() increments lagging sold_amount and the next
+    # sell is offered against already-sold inventory; why_new=
+    # lagging-bookkeeping fallback case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'partial-fallback-reconcile.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=1000.0,
+            fee=0.0,
+            precision=8,
+            amount=100.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="FB/USDC",
+            orderid="buy-fb",
+            bot="fb_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-fb",
+        )
+        await model.OpenTrades.create(
+            symbol="FB/USDC",
+            deal_id="deal-fb",
+            amount=100.0,
+            cost=1000.0,
+            sold_amount=90.0,
+            sold_proceeds=900.0,
+            execution_history_complete=True,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal-fb",
+            symbol="FB/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10.0,
+            amount=91.0,
+            ordersize=910.0,
+        )
+        await persistence_module.persist_partial_sell_execution(
+            "FB/USDC",
+            1.0,
+            10.0,
+            [
+                {
+                    "symbol": "FB/USDC",
+                    "side": "sell",
+                    "role": "partial_sell",
+                    "timestamp": "1773580002000",
+                    "price": 10.0,
+                    "amount": 1.0,
+                    "ordersize": 10.0,
+                    "fee": 0.0,
+                    "order_id": "sell-fb",
+                }
+            ],
+        )
+        open_trade = await model.OpenTrades.get(symbol="FB/USDC")
+        assert open_trade.sold_amount == pytest.approx(92.0)
+        assert open_trade.sold_proceeds == pytest.approx(920.0)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_restored_sellable_amount(
+    tmp_path,
+) -> None:
+    # Value: protects=a remainder restored to a sellable quantity
+    # is not archived; fails_when=upstream float truncation
+    # misclassifies 0.3 units worth 6 as unsellable against a 5
+    # minimum; why_new=restored-sellable case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=0.7, open_amount=0.7)
+    open_trade = await model.OpenTrades.get(symbol="GUARD/USDC")
+    open_trade.sold_amount = 0.4
+    open_trade.sold_proceeds = 8.0
+    await open_trade.save()
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.3,
+                "cost": 6.0,
+                "current_price": 20.0,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 5.0,
+            },
+        )
+        with pytest.raises(ValueError, match="sellable at the current price"):
+            await persistence_module.persist_unsellable_remainder(
+                "GUARD/USDC", payload, lot_step=0.1
+            )
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_partial_sell_tp_clear_validates_trade_and_id_before_booking(
     tmp_path,
 ) -> None:

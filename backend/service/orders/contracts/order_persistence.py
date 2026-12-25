@@ -952,21 +952,36 @@ async def persist_partial_sell_execution(
             # fallback booking must not accept what the guard would
             # have rejected.
             execution_sold_decimal = Decimal(0)
+            execution_proceeds_decimal = Decimal(0)
             if open_trade.deal_id:
+                execution_rows_for_totals = (
+                    await model.TradeExecutions.filter(
+                        deal_id=str(open_trade.deal_id),
+                        side="sell",
+                    )
+                    .using_db(conn)
+                    .values_list("amount", "ordersize")
+                )
                 execution_sold_decimal = sum(
                     (
                         Decimal(str(amount or 0.0))
-                        for amount in await model.TradeExecutions.filter(
-                            deal_id=str(open_trade.deal_id),
-                            side="sell",
-                        )
-                        .using_db(conn)
-                        .values_list("amount", flat=True)
+                        for amount, _ in execution_rows_for_totals
+                    ),
+                    Decimal(0),
+                )
+                execution_proceeds_decimal = sum(
+                    (
+                        Decimal(str(proceeds or 0.0))
+                        for _, proceeds in execution_rows_for_totals
                     ),
                     Decimal(0),
                 )
             prior_sold = max(
                 Decimal(str(open_trade.sold_amount or 0.0)), execution_sold_decimal
+            )
+            prior_proceeds = max(
+                Decimal(str(open_trade.sold_proceeds or 0.0)),
+                execution_proceeds_decimal,
             )
             # The ceiling tolerance is bounded by floating-point
             # representation error: a 1e-9 relative band allows a
@@ -1014,8 +1029,12 @@ async def persist_partial_sell_execution(
                 .update(
                     deal_id=deal_id,
                     execution_history_complete=history_complete,
-                    sold_amount=F("sold_amount") + float(sold_amount),
-                    sold_proceeds=F("sold_proceeds") + float(sold_proceeds),
+                    # Reconcile from the larger of bookkeeping and
+                    # execution ledger, not the stale booked totals:
+                    # incrementing bookkeeping alone would leave the
+                    # lagging gap in place for the next sell.
+                    sold_amount=float(prior_sold) + float(sold_amount),
+                    sold_proceeds=float(prior_proceeds) + float(sold_proceeds),
                     **(
                         {
                             "tp_limit_order_id": None,
@@ -1760,8 +1779,26 @@ async def persist_unsellable_remainder(
             # stale snapshot is not archived permanently. The amount is
             # restored even when the buy ledger is absent (positions
             # backed solely by OpenTrades); only the cost derivation
-            # needs the ledger.
+            # needs the ledger. A restored remainder that is itself
+            # sellable at the current price was misclassified by
+            # upstream float truncation and must not be archived.
             payload = dict(payload)
+            min_notional = payload.get("unsellable_min_notional")
+            check_price = float(payload.get("current_price") or 0.0)
+            if (
+                isinstance(min_notional, (int, float))
+                and not isinstance(min_notional, bool)
+                and math.isfinite(float(min_notional))
+                and float(min_notional) > 0
+                and check_price > 0
+                and expected_remaining * check_price >= float(min_notional)
+            ):
+                raise ValueError(
+                    "Cannot archive a remainder that is sellable at the "
+                    f"current price: {expected_remaining} units worth "
+                    f"{expected_remaining * check_price} (minimum notional "
+                    f"{float(min_notional)})."
+                )
             payload["amount"] = expected_remaining
             if bought_total > 0 and bought_cost > 0:
                 summary_payload_cost = bought_cost * expected_remaining / bought_total
