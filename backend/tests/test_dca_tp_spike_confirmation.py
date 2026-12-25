@@ -392,3 +392,113 @@ async def test_tp_limit_prearm_rearms_existing_order_with_remaining_sellable_amo
     assert cancel_calls == ["XPL/USDC"]
     assert len(arm_calls) == 1
     assert arm_calls[0]["total_amount"] == pytest.approx(0.4)
+
+
+@pytest.mark.asyncio
+async def test_arm_tp_limit_order_uses_explicit_zero_sellable_amount(
+    monkeypatch,
+) -> None:
+    # Value: protects=an explicit sellable_amount of 0 (fully sold deal)
+    # arms with amount 0, not the total_amount fallback that would
+    # re-sell the deal; fails_when=`or total_amount` treats 0 as missing;
+    # why_new=zero-sellable arm path untested; seam=none (stubbed lifecycle)
+    dca = Dca()
+    _configure_dca(dca)
+    arm_calls: list[dict[str, object]] = []
+
+    async def fake_arm_tp_limit_order(order, _config) -> bool:
+        arm_calls.append(order)
+        return True
+
+    monkeypatch.setattr(
+        dca.order_lifecycle, "arm_tp_limit_order", fake_arm_tp_limit_order
+    )
+
+    trades = _build_trades()
+    trades["sellable_amount"] = 0.0
+    trades["total_amount"] = 1.0
+    await dca._Dca__arm_tp_limit_order(
+        trades=trades,
+        current_price=109.8,
+        take_profit_price=110.0,
+        actual_pnl=9.8,
+    )
+    assert len(arm_calls) == 1
+    assert arm_calls[0]["total_amount"] == pytest.approx(0.0)
+
+    # A missing sellable_amount still falls back to total_amount.
+    del trades["sellable_amount"]
+    await dca._Dca__arm_tp_limit_order(
+        trades=trades,
+        current_price=109.8,
+        take_profit_price=110.0,
+        actual_pnl=9.8,
+    )
+    assert arm_calls[-1]["total_amount"] == pytest.approx(1.0)
+
+
+@pytest.mark.asyncio
+async def test_calculate_tp_zero_sellable_amount_rearms_with_zero(
+    monkeypatch,
+) -> None:
+    # Value: protects=the outdated check in __calculate_tp compares
+    # against an explicit sellable_amount of 0, so a stale full-size
+    # TP is cancelled and re-armed at 0 instead of being kept; fails_when
+    # =`or total_amount` hides the zero and the outdated full-size order
+    # is left in place; why_new=zero-sellable calculate_tp path untested;
+    # seam=none (stubbed lifecycle)
+    dca = Dca()
+    _configure_dca(
+        dca,
+        sell_order_type="limit",
+        tp_spike_confirm_enabled=False,
+        tp_limit_prearm_enabled=True,
+        tp_limit_prearm_margin_percent=0.25,
+    )
+    trades = _build_trades()
+    trades.update(
+        {
+            "total_amount": 1.0,
+            "sellable_amount": 0.0,
+            "tp_limit_order_id": "tp-1",
+            "tp_limit_order_price": 110.0,
+            "tp_limit_order_amount": 1.0,
+        }
+    )
+    cancel_calls: list[str] = []
+    arm_calls: list[dict[str, object]] = []
+
+    async def fake_reconcile_tp_limit_order(_trades, _config) -> bool:
+        return False
+
+    async def fake_cancel_tp_limit_order(symbol, _config) -> bool:
+        cancel_calls.append(symbol)
+        return True
+
+    async def fake_arm_tp_limit_order(order, _config) -> bool:
+        arm_calls.append(order)
+        return True
+
+    async def fake_update_statistic_data(_payload) -> None:
+        return None
+
+    monkeypatch.setattr(
+        dca.order_lifecycle,
+        "reconcile_tp_limit_order",
+        fake_reconcile_tp_limit_order,
+    )
+    monkeypatch.setattr(
+        dca.order_lifecycle, "cancel_tp_limit_order", fake_cancel_tp_limit_order
+    )
+    monkeypatch.setattr(
+        dca.order_lifecycle, "arm_tp_limit_order", fake_arm_tp_limit_order
+    )
+    monkeypatch.setattr(
+        dca.statistic, "update_statistic_data", fake_update_statistic_data
+    )
+
+    await dca._Dca__calculate_tp(109.8, trades, _build_policy())
+
+    assert cancel_calls == ["XPL/USDC"]
+    assert len(arm_calls) == 1
+    assert arm_calls[0]["total_amount"] == pytest.approx(0.0)

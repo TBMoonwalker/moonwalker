@@ -329,6 +329,106 @@ async def test_create_spot_limit_sell_marks_precision_dust_unsellable() -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_spot_limit_sell_threads_exchange_lot_step(monkeypatch) -> None:
+    # Value: protects=all three unsellable/market-fallback exits of
+    # create_spot_limit_sell carry the exact exchange lot step (not
+    # historical precision) so the inventory guard can round-check the
+    # remainder; fails_when=lot_step is dropped at any exit and a
+    # balance-capped report is accepted as whole-unit rounding;
+    # why_new=lot-step threading at the limit-order exits untested;
+    # seam=none (fake exchange with a market() precision)
+    class _LotStepExchange(_DummyExchange):
+        def market(self, _symbol: str) -> dict[str, object]:
+            return {"precision": {"amount": 0.05}}
+
+    async def fake_ensure_exchange(_config: dict[str, object]) -> None:
+        return None
+
+    async def fake_ensure_markets_loaded() -> None:
+        return None
+
+    async def fake_resolve_symbol(symbol: str) -> str:
+        return symbol
+
+    async def fake_handle_limit_sell_fill(
+        *_args: object,
+    ) -> dict[str, object] | None:
+        raise AssertionError("fill handling should not run")
+
+    def _context(**overrides: object) -> LimitSellPlacementContext:
+        defaults: dict[str, object] = {
+            "ensure_exchange": fake_ensure_exchange,
+            "ensure_markets_loaded": fake_ensure_markets_loaded,
+            "resolve_symbol": fake_resolve_symbol,
+            "resolve_sell_amount": lambda _s, _a: _resolve_amount(_s, _a),
+            "is_notional_below_minimum": lambda _s, _a, _p: (False, None, 0.0),
+            "get_price_for_symbol": lambda _s: _price(_s),
+            "handle_limit_sell_fill": fake_handle_limit_sell_fill,
+        }
+        defaults.update(overrides)
+        return LimitSellPlacementContext(**defaults)  # type: ignore[arg-type]
+
+    async def _resolve_amount(_symbol: str, _requested: float) -> tuple[str, float]:
+        return "BTC/USDT", 0.03
+
+    async def _price(_symbol: str) -> str:
+        return "100.0"
+
+    exchange = _LotStepExchange()
+    manager = ExchangeLimitOrderManager(_DummyLogger(), get_exchange=lambda: exchange)
+
+    # Below minimum notional -> market fallback carries the step.
+    below = await manager.create_spot_limit_sell(
+        order={"symbol": "BTC/USDT", "total_amount": 0.03},
+        config={},
+        context=_context(is_notional_below_minimum=lambda _s, _a, _p: (True, 5.0, 3.0)),
+    )
+    assert below is not None
+    assert below["lot_step"] == pytest.approx(0.05)
+    assert below["fallback_reason"] == "minimum_notional"
+
+    # Placement failure -> market fallback carries the step.
+    async def _no_fill(**_kwargs: object) -> dict[str, object] | None:
+        return None
+
+    monkeypatch.setattr(manager, "execute_limit_sell", _no_fill)
+    failed = await manager.create_spot_limit_sell(
+        order={"symbol": "BTC/USDT", "total_amount": 0.03, "limit_price": 100.0},
+        config={},
+        context=_context(),
+    )
+    assert failed is not None
+    assert failed["lot_step"] == pytest.approx(0.05)
+    assert failed["fallback_reason"] == "limit_order_placement_failed"
+
+    # Precision dust -> partial status carries the step.
+    dust_exchange = _WholeUnitExchange()
+    dust_exchange.market = exchange.market  # type: ignore[method-assign]
+
+    async def _dust_amount(_symbol: str, _requested: float) -> tuple[str, float]:
+        return "GUN/USDC", 0.5
+
+    dust_manager = ExchangeLimitOrderManager(
+        _DummyLogger(), get_exchange=lambda: dust_exchange
+    )
+    dust_status = await dust_manager.create_spot_limit_sell(
+        order={"symbol": "GUN/USDC", "total_amount": 0.5, "current_price": 0.2},
+        config={},
+        context=_context(
+            resolve_sell_amount=_dust_amount,
+            get_price_for_symbol=lambda _s: _raise_price(),
+        ),
+    )
+    assert dust_status is not None
+    assert dust_status["lot_step"] == pytest.approx(0.05)
+    assert dust_status["unsellable_reason"] == "amount_precision"
+
+
+async def _raise_price() -> str:
+    raise AssertionError("precision dust should short-circuit before price lookup")
+
+
+@pytest.mark.asyncio
 async def test_create_spot_limit_sell_places_order_and_delegates_fill_handling() -> (
     None
 ):

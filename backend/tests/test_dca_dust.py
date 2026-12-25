@@ -233,3 +233,84 @@ async def test_handle_unsellable_remainder_fails_without_recoverable_timestamp(
             dependencies=dependencies,
         )
     assert persisted == []
+
+
+# Value: protects=handle_unsellable_remainder forwards the lot step,
+# audit-only ids and recovery identities to persistence, and reports
+# the committed (restored) remainder in the monitoring payload;
+# fails_when=the committed amount is ignored (snapshot value is
+# reported) or the new plumbing is dropped before persistence;
+# why_new=forwarding/committed-amount propagation untested;
+# seam=none (fakes); no_claim=pure unit test, no DB
+class _RecordingTrades:
+    async def get_open_trades_by_symbol_strict(self, _symbol):
+        return [
+            {
+                "amount": 10.0,
+                "cost": 100.0,
+                "current_price": 10.0,
+                "open_date": "2026-03-14 12:00:00+00:00",
+                "sold_amount": 0.0,
+                "sold_proceeds": 0.0,
+                "so_count": 1,
+                "unsellable_notice_sent": False,
+            }
+        ]
+
+    async def invalidate_trade_caches(self):
+        return None
+
+
+class _RecordingMonitoring:
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple, dict]] = []
+
+    async def notify_trade(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+
+
+@pytest.mark.asyncio
+async def test_handle_unsellable_remainder_forwards_plumbing_and_committed_amount(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    persisted: list[tuple[tuple, dict]] = []
+    monitoring = _RecordingMonitoring()
+
+    async def record_persist(*args, **kwargs):
+        persisted.append((args, kwargs))
+        return 0.9
+
+    monkeypatch.setattr(dust, "persist_unsellable_remainder", record_persist)
+    dependencies = dust.DcaDustContext(
+        trades=_RecordingTrades(),  # type: ignore[arg-type]
+        monitoring=monitoring,  # type: ignore[arg-type]
+        logger=logging.getLogger("test"),
+        resolve_so_count=lambda _symbol: _zero(),
+        resolve_open_timestamp=lambda _symbol: _zero(),
+    )
+
+    await dust.handle_unsellable_remainder(
+        {
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.0,
+            "partial_proceeds": 0.0,
+            "remaining_amount": 1.0,
+            "unsellable": True,
+            "unsellable_reason": "minimum_notional",
+            "lot_step": 0.1,
+            "recovery_deal_id": "deal-1",
+            "recovery_tp_order_id": "tp-1",
+        },
+        {},
+        dependencies=dependencies,
+        audit_only_operation_ids=["audit-1"],
+    )
+
+    assert len(persisted) == 1
+    _, kwargs = persisted[0]
+    assert kwargs["lot_step"] == pytest.approx(0.1)
+    assert kwargs["audit_only_operation_ids"] == ["audit-1"]
+    assert kwargs["recovery_deal_id"] == "deal-1"
+    assert kwargs["recovery_tp_order_id"] == "tp-1"
+    assert len(monitoring.calls) == 1
+    assert monitoring.calls[0][0][1]["remaining_amount"] == pytest.approx(0.9)

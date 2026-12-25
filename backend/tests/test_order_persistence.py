@@ -1273,6 +1273,87 @@ async def test_partial_sell_fallback_reconciles_stale_booked_totals(tmp_path) ->
 
 
 @pytest.mark.asyncio
+async def test_partial_sell_ceiling_uses_execution_ledger_over_bookkeeping(
+    tmp_path,
+) -> None:
+    # Value: protects=the bought-inventory ceiling counts prior sold
+    # from the execution ledger when bookkeeping lags it, so a
+    # fallback booking cannot exceed what was actually bought;
+    # fails_when=prior_sold reads only the stale sold_amount (0) and
+    # a 1.0 sale against 9.5 already booked is accepted; why_new=
+    # ledger-prior ceiling rejection untested; seam=none (temporary SQLite)
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'partial-ceiling-ledger.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=100.0,
+            fee=0.0,
+            precision=8,
+            amount=10.0,
+            amount_fee=0.0,
+            price=10.0,
+            symbol="LEDGER/USDC",
+            orderid="buy-ledger",
+            bot="ledger_test",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-ledger",
+        )
+        await model.OpenTrades.create(
+            symbol="LEDGER/USDC",
+            deal_id="deal-ledger",
+            amount=10.0,
+            cost=100.0,
+            sold_amount=0.0,
+            sold_proceeds=0.0,
+            execution_history_complete=True,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal-ledger",
+            symbol="LEDGER/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10.0,
+            amount=9.5,
+            ordersize=95.0,
+        )
+        with pytest.raises(ValueError, match="exceeding the bought inventory"):
+            await persistence_module.persist_partial_sell_execution(
+                "LEDGER/USDC",
+                1.0,
+                10.0,
+                [
+                    {
+                        "symbol": "LEDGER/USDC",
+                        "side": "sell",
+                        "role": "partial_sell",
+                        "timestamp": "1773580002000",
+                        "price": 10.0,
+                        "amount": 1.0,
+                        "ordersize": 10.0,
+                        "fee": 0.0,
+                        "order_id": "sell-ledger",
+                    }
+                ],
+            )
+        assert await model.TradeExecutions.filter(order_id="sell-ledger").count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_rejects_restored_sellable_amount(
     tmp_path,
 ) -> None:
