@@ -3431,6 +3431,51 @@ def test_stored_partial_requires_complete_consistent_evidence(bad: str) -> None:
     assert not has_valid_stored_partial_sell(intent, order)
 
 
+def test_stored_partial_amount_precision_requires_sub_lot_remainder() -> None:
+    """Amount-precision unsellable evidence needs a sub-lot remainder.
+
+    The exchange truncates such remainders to zero at the lot step,
+    so no minimum notional is required — but only when a valid lot
+    step proves the remainder is below one lot.
+    """
+    from service.orders.placement.repair import has_valid_stored_partial_sell
+
+    intent = SimpleNamespace(
+        symbol="BTC/USDC",
+        deal_id="deal",
+        exchange_order_id="sell-1",
+        requested_amount=2,
+    )
+    order = {
+        "type": "partial_sell",
+        "symbol": "BTC/USDC",
+        "partial_filled_amount": 0.5,
+        "partial_avg_price": 10,
+        "partial_proceeds": 5,
+        "remaining_amount": 0.05,
+        "unsellable": True,
+        "unsellable_reason": "amount_precision",
+        "lot_step": 0.1,
+        "executions": [
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 0.5,
+                "price": 10,
+                "ordersize": 5,
+                "fee": 0,
+                "order_id": "sell-1",
+            }
+        ],
+    }
+    assert has_valid_stored_partial_sell(intent, order)
+    order["remaining_amount"] = 0.1
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["remaining_amount"] = 0.05
+    del order["lot_step"]
+    assert not has_valid_stored_partial_sell(intent, order)
+
+
 def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     """A combined limit-plus-market partial is valid durable evidence.
 
@@ -3500,16 +3545,6 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     order["unsellable_min_notional"] = 25.0
     assert has_valid_stored_partial_sell(intent, order)
     del order["unsellable"], order["unsellable_min_notional"]
-
-    # Amount-precision classifications carry no minimum notional
-    # by design (the exchange truncates the remainder to zero);
-    # the flag alone with a minimum-notional reason stays invalid.
-    order["unsellable"] = True
-    order["unsellable_reason"] = "amount_precision"
-    assert has_valid_stored_partial_sell(intent, order)
-    order["unsellable_reason"] = "minimum_notional"
-    assert not has_valid_stored_partial_sell(intent, order)
-    del order["unsellable"], order["unsellable_reason"]
 
     # A boolean lot_step is malformed evidence: JSON true would
     # otherwise coerce to a whole-unit step authorizing rounded

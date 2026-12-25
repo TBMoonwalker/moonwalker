@@ -922,10 +922,20 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     # Unsellable archival requires valid classification evidence: a
     # positive finite minimum notional. A flag without it is not
     # proof the remainder cannot be sold. Amount-precision
-    # classifications carry no minimum notional by design: the
-    # exchange truncates the remainder to zero at its lot step, and
-    # the archive guard's exact/lot-step reconciliation is the
-    # evidence check for that reason.
+    # classifications carry no minimum notional by design, but
+    # only count when a valid lot step proves the remainder
+    # truncates to zero (checked against remaining below).
+    if order.get("unsellable") is True and (
+        order.get("unsellable_reason") == "amount_precision"
+    ):
+        precision_step = order.get("lot_step")
+        if (
+            isinstance(precision_step, bool)
+            or not isinstance(precision_step, (int, float))
+            or not math.isfinite(float(precision_step))
+            or float(precision_step) <= 0
+        ):
+            return False
     if order.get("unsellable") is True and (
         order.get("unsellable_reason") != "amount_precision"
     ):
@@ -967,6 +977,14 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     if amount <= 0 or remaining <= 0 or requested <= 0 or price <= 0:
         return False
     if not math.isfinite(amount * price):
+        return False
+    # Amount-precision unsellable evidence only holds when the
+    # remainder is below one lot step (executable quantity zero).
+    if (
+        order.get("unsellable") is True
+        and order.get("unsellable_reason") == "amount_precision"
+        and remaining >= float(order["lot_step"])
+    ):
         return False
     # A combined limit-plus-market partial stores one execution per leg
     # on the active (market) intent; the evidence is valid when every

@@ -1796,6 +1796,20 @@ async def persist_unsellable_remainder(
                     "Cannot archive an unsellable remainder with an "
                     "invalid minimum notional."
                 )
+            if (
+                min_notional is None
+                and payload.get("unsellable_reason") == "amount_precision"
+                and step_decimal is not None
+                and expected_decimal >= step_decimal
+            ):
+                # Precision classifications carry no minimum; the
+                # remainder must still be below one lot step, or
+                # the executable quantity could be sellable.
+                raise ValueError(
+                    "Cannot archive an amount-precision remainder "
+                    f"at or above one lot step: {expected_decimal} "
+                    f"(lot step {step_decimal})."
+                )
             if isinstance(min_notional, (int, float)):
                 # Gate on the sell-time reference price, never the
                 # stale entry price in current_price. Without a
