@@ -34,6 +34,29 @@ def test_build_unsellable_status_snapshot_normalizes_values() -> None:
     assert snapshot.estimated_notional == pytest.approx(0.02274)
 
 
+def test_reference_price_snaps_float_reconstruction_error() -> None:
+    """Reconstructing price from a float estimated notional must
+    not land one ULP below the classification price: 0.72 at 7.50
+    gives a float notional of 5.3999999999999995, whose quotient
+    is 7.499999999999999 — exactly at the 5.40 minimum."""
+    snapshot = build_unsellable_status_snapshot(
+        cast(
+            PartialSellStatus,
+            {
+                "symbol": "BTC/USDC",
+                "partial_filled_amount": 0.0,
+                "partial_avg_price": 0.0,
+                "partial_proceeds": 0.0,
+                "remaining_amount": 0.72,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 5.4,
+                "unsellable_estimated_notional": 5.3999999999999995,
+            },
+        )
+    )
+    assert snapshot.reference_price == 7.5
+
+
 def test_build_unsellable_remainder_context_returns_close_and_archive_payloads() -> (
     None
 ):

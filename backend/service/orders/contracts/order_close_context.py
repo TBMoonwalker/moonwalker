@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 from service.orders.contracts.order_payloads import calculate_trade_duration
@@ -133,7 +135,16 @@ def _sell_time_reference_price(order_status: PartialSellStatus) -> float | None:
         and float(estimated) > 0
         and remaining > 0
     ):
-        return float(estimated) / remaining
+        reconstructed = float(estimated) / remaining
+        # The estimated notional was itself computed as
+        # remaining * price in float, so reconstruction can land
+        # one ULP below the classification price (7.499999999999999
+        # for 7.50). Snap only within float-representation error
+        # of a 12-decimal price, never a materially different one.
+        snapped = float(Decimal(str(reconstructed)).quantize(Decimal("0.000000000001")))
+        if abs(reconstructed - snapped) <= max(1e-12, math.ulp(reconstructed) * 8):
+            return snapped
+        return reconstructed
     return None
 
 
