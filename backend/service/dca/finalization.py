@@ -528,8 +528,54 @@ async def persist_reconciled_limit_fallback(
             execution_order_ids = [
                 str(e.get("order_id") or "").strip() for e in executions
             ]
+            # The child's copy of the parent leg must agree with the
+            # parent's durable evidence when the parent records that
+            # leg; otherwise child-first recovery could book a larger
+            # quantity than the parent ever reported.
+            parent_leg_mismatch = False
+            if parent is not None and parent_identity:
+                parent_result = deserialize_placement_payload(parent.result_json)
+                parent_executions = parent_result.get("executions")
+                if isinstance(parent_executions, list):
+                    for parent_execution in parent_executions:
+                        if not isinstance(parent_execution, dict):
+                            continue
+                        if str(parent_execution.get("order_id") or "").strip() != (
+                            parent_identity
+                        ):
+                            continue
+                        try:
+                            parent_amount = float(parent_execution["amount"])
+                            parent_proceeds = float(parent_execution["ordersize"])
+                        except (KeyError, TypeError, ValueError, OverflowError):
+                            parent_leg_mismatch = True
+                            break
+                        child_leg = next(
+                            (
+                                e
+                                for e in executions
+                                if str(e.get("order_id") or "").strip()
+                                == parent_identity
+                            ),
+                            None,
+                        )
+                        if child_leg is not None and not (
+                            math.isclose(
+                                parent_amount,
+                                float(child_leg["amount"]),
+                                rel_tol=1e-9,
+                            )
+                            and math.isclose(
+                                parent_proceeds,
+                                float(child_leg["ordersize"]),
+                                rel_tol=1e-8,
+                            )
+                        ):
+                            parent_leg_mismatch = True
+                        break
             if (
-                not parent_identity
+                parent_leg_mismatch
+                or not parent_identity
                 or len(executions) != 2
                 or len(set(execution_order_ids)) != len(executions)
                 or durable_source != source_operation_id

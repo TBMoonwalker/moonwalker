@@ -1656,8 +1656,13 @@ async def persist_unsellable_remainder(
                     f"sold amount ({booked_sold})."
                 )
             prior_sold = float(max(Decimal(str(booked_sold)), execution_sold_decimal))
-            if execution_totals_rows and abs(booked_sold - execution_sold) <= max(
-                1e-9, abs(execution_sold) * 1e-9
+            # Snap only float-representation drift: a 1e-9 relative
+            # band discards 0.5 units of booked sales at 1e9 scale.
+            if execution_totals_rows and abs(
+                Decimal(str(booked_sold)) - execution_sold_decimal
+            ) <= max(
+                Decimal("1e-12"),
+                Decimal(str(math.ulp(float(execution_sold)))) * 8,
             ):
                 # Booked totals accumulate in float and drift by
                 # ~1e-16 relative (0.1 + 0.2 is

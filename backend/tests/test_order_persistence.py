@@ -3119,6 +3119,51 @@ async def test_persist_unsellable_remainder_rederives_cost_without_ledger(
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_does_not_snap_material_sold_drift(
+    tmp_path,
+) -> None:
+    # Value: protects=execution-vs-booked sold reconciliation stays
+    # at float error scale; fails_when=a 1e-9 relative snap discards
+    # 0.5 units of booked sales at 1e9 scale and archives on the
+    # execution total; why_new=large-scale sold-drift case untested;
+    # seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(
+        tmp_path, bought=1_000_000_001.6, open_amount=1_000_000_001.6
+    )
+    open_trade = await model.OpenTrades.get(symbol="GUARD/USDC")
+    open_trade.sold_amount = 1_000_000_000.5
+    open_trade.sold_proceeds = 10_000_000_005.0
+    await open_trade.save()
+    await model.TradeExecutions.create(
+        deal_id="deal-guard",
+        symbol="GUARD/USDC",
+        side="sell",
+        role="tp_sell",
+        timestamp="1773580001000",
+        price=10.0,
+        amount=1_000_000_000.0,
+        ordersize=10_000_000_000.0,
+    )
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 1.6,
+                "cost": 16.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
     tmp_path,
 ) -> None:

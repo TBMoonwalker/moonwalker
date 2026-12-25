@@ -85,6 +85,18 @@ def test_exchange_amount_lot_step_accepts_decimal_places_and_steps() -> None:
     )
 
 
+def test_exchange_amount_lot_step_honours_precision_mode() -> None:
+    tick = _FakeExchange(1)
+    tick.precisionMode = 1
+    assert exchange_amount_lot_step(tick, "BTC/USDT") == pytest.approx(1.0)
+    tick = _FakeExchange(0.05)
+    tick.precisionMode = "TICK_SIZE"
+    assert exchange_amount_lot_step(tick, "BTC/USDT") == pytest.approx(0.05)
+    significant = _FakeExchange(4)
+    significant.precisionMode = 3
+    assert exchange_amount_lot_step(significant, "BTC/USDT") is None
+
+
 def test_exchange_amount_lot_step_rejects_unusable_values() -> None:
     assert exchange_amount_lot_step(_FakeExchange(-1), "BTC/USDT") is None
     assert exchange_amount_lot_step(_FakeExchange(0.0), "BTC/USDT") is None
