@@ -586,12 +586,23 @@ async def persist_reconciled_limit_fallback(
             # open trade must already reflect those sales, and an
             # unsellable remainder still needs its archive, so both
             # block the mark-only path.
-            if partial_status.get("unsellable") is True:
-                return False
             open_trade = await model.OpenTrades.filter(
                 symbol=str(partial_status.get("symbol") or "")
             ).first()
             if open_trade is None:
+                # Already archived or closed by the other leg: mark
+                # only when terminal evidence exists for this deal,
+                # so a vanished open trade alone cannot complete it.
+                deal_id = str(limit_status.get("recovery_deal_id") or "").strip()
+                if not deal_id or not (
+                    await model.UnsellableTrades.filter(deal_id=deal_id).exists()
+                    or await model.ClosedTrades.filter(deal_id=deal_id).exists()
+                ):
+                    return False
+                return await _mark_recovered_placements(
+                    dependencies, placement_ids, resolution
+                )
+            if partial_status.get("unsellable") is True:
                 return False
             if (
                 "recovery_deal_id" in limit_status
