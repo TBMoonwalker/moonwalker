@@ -3479,6 +3479,18 @@ def test_stored_partial_accepts_combined_limit_market_executions() -> None:
     order["executions"][1]["amount"] = 0.5
     order["executions"][1]["ordersize"] = 6.0
     assert not has_valid_stored_partial_sell(intent, order)
+    order["executions"][1]["amount"] = 0.25
+    order["executions"][1]["ordersize"] = 3.0
+
+    # The intent's own leg can never fill more than it requested
+    # (1.75), even when the combined aggregates are consistent.
+    order["executions"][1]["amount"] = 1.8
+    order["executions"][1]["ordersize"] = 21.6
+    order["executions"][1]["price"] = 12
+    order["partial_filled_amount"] = 2.05
+    order["partial_avg_price"] = 24.1 / 2.05
+    order["partial_proceeds"] = 24.1
+    assert not has_valid_stored_partial_sell(intent, order)
 
 
 @pytest.mark.asyncio

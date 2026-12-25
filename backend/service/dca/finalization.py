@@ -37,19 +37,18 @@ from service.orders.exchange.evidence_types import (
     ExchangeOrderPayload,
     PartialSellStatus,
     SoldCheckStatus,
+    TradeExecutionPayload,
 )
 from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import (
     PlacementIntentState,
     QuarantineResolution,
     RecoveryTarget,
-    mark_placements_persisted_in_transaction,
 )
 from service.orders.placement.workflow import PlacementWorkflow
 from service.trades import Trades
 from service.trading import normalize_close_reason
 from tortoise.exceptions import ConfigurationError
-from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/dca.log", "dca")
 
@@ -463,27 +462,47 @@ async def persist_reconciled_limit_fallback(
             return False
         # Drop legs already recorded for the deal: a parent-first
         # reconciliation may have booked the limit leg already, and
-        # recovery must book each leg exactly once.
-        recorded_ids = {
-            str(row.get("order_id") or "").strip()
+        # recovery must book each leg exactly once. A recorded leg only
+        # counts as booked when its quantity and proceeds match the
+        # stored evidence; a conflicting cumulative fill fails closed
+        # instead of being silently discarded.
+        recorded = {
+            str(row.get("order_id") or "").strip(): row
             for row in await model.TradeExecutions.filter(
                 deal_id=str(limit_status["recovery_deal_id"]),
                 side="sell",
-            ).values("order_id")
+            ).values("order_id", "amount", "ordersize")
             if str(row.get("order_id") or "").strip()
         }
-        remaining = [
-            execution
-            for execution in executions
-            if str(execution.get("order_id") or "").strip() not in recorded_ids
-        ]
+        intent = await dependencies.placement_workflow.intents.get(operation_id)
+        identity = str(intent.exchange_order_id or "").strip() if intent else ""
+        if not identity:
+            return False
+        remaining: list[TradeExecutionPayload] = []
+        for execution in executions:
+            execution_id = str(execution.get("order_id") or "").strip()
+            recorded_row = recorded.get(execution_id)
+            if recorded_row is None:
+                remaining.append(execution)
+                continue
+            if execution_id == identity:
+                # This intent's own leg was already booked; replaying
+                # it would double-book the fill. Fail closed.
+                return False
+            try:
+                recorded_amount = float(recorded_row["amount"])
+                recorded_proceeds = float(recorded_row["ordersize"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return False
+            if not (
+                math.isclose(recorded_amount, float(execution["amount"]), rel_tol=1e-9)
+                and math.isclose(
+                    recorded_proceeds, float(execution["ordersize"]), rel_tol=1e-8
+                )
+            ):
+                return False
         if not remaining:
-            # Every leg is already booked; only placement marking remains.
-            markable = await _markable_placement_ids(dependencies, placement_ids)
-            if markable:
-                async with in_transaction() as conn:
-                    await mark_placements_persisted_in_transaction(markable, conn)
-            return True
+            return False
         # Recompute the aggregate from the legs still to book.
         remaining_amount = sum(float(execution["amount"]) for execution in remaining)
         remaining_proceeds = sum(
@@ -501,12 +520,19 @@ async def persist_reconciled_limit_fallback(
         )
     if float(partial_status.get("partial_filled_amount") or 0.0) <= 0:
         return False
-    markable = await _markable_placement_ids(dependencies, placement_ids)
-    placement_kwargs: dict[str, Any] = (
-        {"placement_operation_ids": markable}
-        if len(markable) > 1
-        else ({"placement_operation_id": markable[0]} if len(markable) == 1 else {})
-    )
+    if resolution is not None:
+        # Quarantine repair marks exactly the resolution's placement;
+        # the state filter would drop the quarantined id it must mark.
+        placement_kwargs: dict[str, Any] = {
+            "placement_operation_ids": [resolution.operation_id]
+        }
+    else:
+        markable = await _markable_placement_ids(dependencies, placement_ids)
+        placement_kwargs = (
+            {"placement_operation_ids": markable}
+            if len(markable) > 1
+            else ({"placement_operation_id": markable[0]} if len(markable) == 1 else {})
+        )
     await handle_partial_sell_status(
         partial_status,
         config,

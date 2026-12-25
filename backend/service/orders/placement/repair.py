@@ -942,6 +942,7 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     execution_ids: set[str] = set()
     total_execution_amount = 0.0
     total_execution_proceeds = 0.0
+    identity_amount: float | None = None
     for execution in executions:
         if not isinstance(execution, dict):
             return False
@@ -987,7 +988,13 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
             return False
         total_execution_amount += execution_amount
         total_execution_proceeds += execution_proceeds
+        if execution_id == identity:
+            identity_amount = execution_amount
     if identity not in execution_ids:
+        return False
+    # The intent's own leg can never fill more than the intent
+    # requested, whatever other legs the combined evidence carries.
+    if identity_amount > requested + max(1e-9, abs(requested) * 1e-9):
         return False
     # A single-leg partial accounts for its own intent: filled plus
     # remainder must equal the intent's requested quantity. A combined
