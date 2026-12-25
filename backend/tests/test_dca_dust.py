@@ -174,8 +174,10 @@ async def test_handle_unsellable_remainder_recovers_timestamp_from_base_order(
 
     monkeypatch.setattr(dust, "persist_unsellable_remainder", record_persist)
     dependencies = dust.DcaDustContext(
-        trades=_OpenTradeWithoutOpenDate([{"timestamp": "1773580000000"}]),  # type: ignore[arg-type]
-        monitoring=_Monitoring(),  # type: ignore[arg-type]
+        trades=_OpenTradeWithoutOpenDate(
+            [{"timestamp": "1773580000000"}]
+        ),  # diff-guard-ok: test fake trade lookup; suppression intentional  # type: ignore[arg-type]
+        monitoring=_Monitoring(),  # diff-guard-ok: test fake monitoring; suppression intentional  # type: ignore[arg-type]
         logger=logging.getLogger("test"),
         resolve_so_count=lambda _symbol: _zero(),
         resolve_open_timestamp=lambda _symbol: _zero(),
@@ -209,8 +211,10 @@ async def test_handle_unsellable_remainder_fails_without_recoverable_timestamp(
 
     monkeypatch.setattr(dust, "persist_unsellable_remainder", record_persist)
     dependencies = dust.DcaDustContext(
-        trades=_OpenTradeWithoutOpenDate([]),  # type: ignore[arg-type]
-        monitoring=_Monitoring(),  # type: ignore[arg-type]
+        trades=_OpenTradeWithoutOpenDate(
+            []
+        ),  # diff-guard-ok: test fake trade lookup; suppression intentional  # type: ignore[arg-type]
+        monitoring=_Monitoring(),  # diff-guard-ok: test fake monitoring; suppression intentional  # type: ignore[arg-type]
         logger=logging.getLogger("test"),
         resolve_so_count=lambda _symbol: _zero(),
         resolve_open_timestamp=lambda _symbol: _zero(),

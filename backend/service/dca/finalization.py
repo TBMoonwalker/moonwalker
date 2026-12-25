@@ -503,20 +503,15 @@ async def persist_reconciled_limit_fallback(
             return False
         if source_operation_id and source_operation_id != operation_id:
             # A zero-fill market leg forwards the parent's own id as
-            # the source (combine_partial_sell_statuses keeps it when
-            # the child did not fill), so a self-reference is the
-            # single-leg parent case: fall through to the single-leg
-            # validation below instead of demanding two executions
-            # and a durable child source the parent never carries.
-            # The executions must be exactly the parent and child
-            # identities, and the combined fill plus remainder must not
-            # exceed the parent's requested quantity (the lifecycle
-            # journals the pre-rounding amount, while the exchange caps
-            # and rounds the submission, so equality would reject valid
-            # rounded-down evidence). The durable parent-child link is
-            # verified against the child's own stored request and the
-            # parent's deal, symbol, exchange and action, so stored
-            # evidence cannot attribute a leg to an unrelated placement.
+            # the source, so a self-reference is the single-leg parent
+            # case: fall through to the single-leg validation below.
+            # Executions must be exactly the parent and child
+            # identities, and the combined fill plus remainder must
+            # not exceed the parent's requested quantity (the lifecycle
+            # journals the pre-rounding amount, so equality would
+            # reject valid rounded-down evidence). The parent-child
+            # link is verified against the child's stored request and
+            # the parent's deal, symbol, exchange and action.
             parent = await dependencies.placement_workflow.intents.get(
                 source_operation_id
             )

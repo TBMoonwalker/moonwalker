@@ -216,7 +216,9 @@ def test_combine_partial_sell_statuses_forwards_precision() -> None:
 # and drops boolean reference/min-notional evidence; fails_when=
 # string "false" archives a sellable position or bool min-notional
 # coerces to 1.0; why_new=string/bool guards untested; seam=none
-def test_build_partial_status_from_fallback_rejects_string_unsellable_and_forwards_lot_step() -> None:
+def test_build_partial_status_from_fallback_rejects_string_unsellable_and_forwards_lot_step() -> (
+    None
+):
     partial = build_partial_status_from_fallback(
         cast(
             "MarketFallbackStatus",
@@ -241,9 +243,9 @@ def test_build_partial_status_from_fallback_rejects_string_unsellable_and_forwar
         remaining_amount=0.5,
         partial_filled_amount=0.0,
         partial_avg_price=0.0,
-        minimum_notional=True,  # type: ignore[arg-type]
+        minimum_notional=True,  # diff-guard-ok: boolean evidence rejected by design; suppression intentional  # type: ignore[arg-type]
         estimated_notional=2.5,
-        lot_step=True,  # type: ignore[arg-type]
+        lot_step=True,  # diff-guard-ok: boolean evidence rejected by design; suppression intentional  # type: ignore[arg-type]
     )
     assert "unsellable_min_notional" not in fallback
     assert "lot_step" not in fallback
