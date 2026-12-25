@@ -913,7 +913,7 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
         and order.get("limit_cancel_confirmed") is True
     ):
         return False
-    if order.get("unsellable") or order.get("symbol") != intent.symbol:
+    if order.get("symbol") != intent.symbol:
         return False
     if not str(intent.deal_id or "").strip():
         return False

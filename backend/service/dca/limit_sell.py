@@ -77,6 +77,12 @@ def build_partial_status_from_fallback(
         partial_avg_price=float(fallback_status.get("partial_avg_price") or 0.0),
         remaining_amount=float(fallback_status.get("remaining_amount") or 0.0),
         executions=list(fallback_status.get("executions") or []),
+        unsellable=bool(fallback_status.get("unsellable", False)),
+        unsellable_reason=(
+            str(fallback_status.get("unsellable_reason"))
+            if fallback_status.get("unsellable_reason")
+            else None
+        ),
         unsellable_min_notional=(
             float(fallback_status["unsellable_min_notional"])
             if fallback_status.get("unsellable_min_notional") is not None

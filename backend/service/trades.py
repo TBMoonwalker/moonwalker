@@ -112,15 +112,15 @@ class Trades:
             )
 
         partial_sell = cls._normalize_partial_sell_execution(open_trade)
-        # Subtract in decimal arithmetic: float subtraction lands just
-        # below exact boundaries (0.7 - 0.2 is 0.49999999999999994),
-        # and exchange precision truncation then drops a whole lot.
-        return max(
-            0.0,
-            float(
-                Decimal(str(total_amount)) - Decimal(str(partial_sell["sold_amount"]))
-            ),
-        )
+        # Subtract in decimal arithmetic and quantize the result: float
+        # subtraction lands just below exact boundaries (0.7 - 0.2 is
+        # 0.49999999999999994), and accumulated stored sold amounts
+        # carry the same drift (0.1 + 0.2 is 0.30000000000000004).
+        # Exchange precision truncation then drops a whole lot.
+        difference = (
+            Decimal(str(total_amount)) - Decimal(str(partial_sell["sold_amount"]))
+        ).quantize(Decimal("1e-12"))
+        return max(0.0, float(difference))
 
     @staticmethod
     def _extract_unsellable_state(
