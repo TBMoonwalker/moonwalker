@@ -1709,12 +1709,20 @@ async def persist_unsellable_remainder(
                     for candidate in rounded_candidates
                 )
             else:
-                # No lot-step evidence (no threaded step and no usable
-                # stored precision): only an exact remainder can be told
-                # apart from a balance-capped attempt, so fail closed
-                # instead of accepting a percentage discrepancy and
-                # archiving the whole position on a partial report.
-                within = abs(expected_remaining - actual_remaining) <= 1e-9
+                # No lot-step evidence: only an exact remainder can be
+                # told apart from a balance-capped attempt, so fail
+                # closed instead of accepting a percentage discrepancy
+                # and archiving the whole position on a partial report.
+                # The tolerance is relative: a fixed 1e-9 band would
+                # swallow a material fraction of sub-nanounit inventory
+                # (6e-10 of an expected 1.5e-9).
+                exact_tolerance = max(
+                    Decimal("1e-12"), abs(expected_decimal) * Decimal("1e-9")
+                )
+                within = (
+                    abs(expected_decimal - Decimal(str(actual_remaining)))
+                    <= exact_tolerance
+                )
             if (
                 not math.isfinite(expected_remaining)
                 or not math.isfinite(actual_remaining)
@@ -1758,15 +1766,21 @@ async def persist_unsellable_remainder(
                 if payload["avg_price"]
                 else 0.0
             )
-            if (
-                closed_trade_payload is not None
-                and bought_total > 0
-                and bought_cost > 0
-            ):
+            # Reconcile the closed summary independently of buy-ledger
+            # availability: positions backed solely by OpenTrades still
+            # carry realized sales that must reach the summary before
+            # the open trade is deleted. Without a ledger, the open
+            # trade's own totals are the only cost source.
+            total_cost = bought_cost
+            total_amount = bought_total
+            if not (total_cost > 0 and total_amount > 0):
+                total_cost = float(open_trade.cost or 0.0)
+                total_amount = float(open_trade.amount or 0.0)
+            if closed_trade_payload is not None and total_cost > 0 and total_amount > 0:
                 closed_trade_payload = dict(closed_trade_payload)
-                sold_cost = bought_cost - summary_payload_cost
+                sold_cost = total_cost - summary_payload_cost
                 closed_trade_payload["cost"] = sold_cost
-                closed_trade_payload["avg_price"] = bought_cost / bought_total
+                closed_trade_payload["avg_price"] = total_cost / total_amount
                 # Recompute profit only from authoritative proceeds:
                 # booked executions plus this partial, or the open
                 # trade's booked proceeds when executions do not

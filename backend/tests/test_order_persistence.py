@@ -2877,6 +2877,102 @@ async def test_persist_unsellable_remainder_rejects_cap_with_historical_precisio
 
 
 @pytest.mark.asyncio
+async def test_persist_unsellable_remainder_rejects_subnanounit_cap_without_step(
+    tmp_path,
+) -> None:
+    # Value: protects=sub-nanounit inventory is not swallowed by an
+    # absolute 1e-9 tolerance; fails_when=a fixed 1e-9 band accepts a
+    # report covering only 40% of a 1.5e-9 position; why_new=sub-nanounit
+    # cap case untested; seam=none; no_claim=temporary SQLite
+    import model
+
+    await _seed_buy_and_open_trade(tmp_path, bought=1.5e-9, open_amount=1.5e-9)
+    try:
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 6e-10,
+                "cost": 6e-9,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        with pytest.raises(ValueError, match="whole sellable inventory"):
+            await persistence_module.persist_unsellable_remainder("GUARD/USDC", payload)
+        assert await model.OpenTrades.filter(symbol="GUARD/USDC").count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_persist_unsellable_remainder_reconciles_closed_summary_without_ledger(
+    tmp_path,
+) -> None:
+    # Value: protects=positions backed solely by OpenTrades still
+    # reconcile realized sales into the closed summary before deletion;
+    # fails_when=the reconciliation is gated on a buy ledger and the
+    # summary keeps the stale booked sold amount (9 instead of 9.1);
+    # why_new=no-ledger closed-summary case untested; seam=none;
+    # no_claim=temporary SQLite
+    import model
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'unsellable-no-ledger-summary.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.OpenTrades.create(
+            symbol="GUARD/USDC",
+            deal_id="deal-noledger",
+            amount=10.0,
+            cost=100.0,
+            sold_amount=9.0,
+            sold_proceeds=90.0,
+            execution_history_complete=True,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal-noledger",
+            symbol="GUARD/USDC",
+            side="sell",
+            role="tp_sell",
+            timestamp="1773580001000",
+            price=10.0,
+            amount=9.1,
+            ordersize=91.1,
+        )
+        payload: UnsellableTradePersistenceRecord = cast(
+            UnsellableTradePersistenceRecord,
+            {
+                "symbol": "GUARD/USDC",
+                "amount": 0.9,
+                "cost": 9.0,
+                "unsellable_reason": "minimum_notional",
+            },
+        )
+        await persistence_module.persist_unsellable_remainder(
+            "GUARD/USDC",
+            payload,
+            closed_trade_payload=cast(
+                dict,
+                {
+                    "symbol": "GUARD/USDC",
+                    "amount": 9.0,
+                    "cost": 90.0,
+                    "profit": 0.0,
+                },
+            ),
+        )
+        closed = await model.ClosedTrades.get(symbol="GUARD/USDC")
+        assert closed.amount == pytest.approx(9.1)
+        assert closed.cost == pytest.approx(91.0)
+        assert closed.profit == pytest.approx(0.1)
+        assert await model.OpenTrades.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_persist_unsellable_remainder_accepts_floor_lot_below_subnanounit(
     tmp_path,
 ) -> None:
