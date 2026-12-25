@@ -143,6 +143,15 @@ All notable changes to Moonwalker are documented in this file.
   cost when exchange rounding trimmed the reported amount, and refuses
   balance-capped or over-reported remainders instead of dropping
   inventory.
+- **Combined limit-plus-market partial sells recover after a restart.**
+  When both legs of a sell fill and the process stops before the sale is
+  recorded, startup recovery now books each leg exactly once instead of
+  quarantining the confirmed sale, so a filled position is never lost or
+  double-counted.
+- **A confirmed partial sell is kept even when its remainder cannot
+  archive.** If the remainder is refused, the filled part is still booked
+  and the trade stays open for a retry, instead of losing the sale with
+  the failed archive.
 - **Take-profit failure paths fail closed instead of losing sales.** Cancelling
   a proactive take-profit limit order now validates the exchange evidence
   before booking, records partial fills atomically with the metadata clear,
