@@ -46,11 +46,13 @@ from service.orders.placement.intents import (
     QuarantineResolution,
     RecoveryTarget,
     deserialize_placement_payload,
+    mark_placements_persisted_in_transaction,
 )
 from service.orders.placement.workflow import PlacementWorkflow
 from service.trades import Trades
 from service.trading import normalize_close_reason
-from tortoise.exceptions import ConfigurationError
+from tortoise.exceptions import BaseORMException, ConfigurationError
+from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/dca.log", "dca")
 
@@ -562,10 +564,9 @@ async def persist_reconciled_limit_fallback(
             if recorded_row is None:
                 remaining.append(execution)
                 continue
-            if execution_id == identity:
-                # This intent's own leg was already booked; replaying
-                # it would double-book the fill. Fail closed.
-                return False
+            # Already booked (including this intent's own leg, booked
+            # by a combined recovery of the other leg): drop it after
+            # the amount/proceeds match below, never re-book it.
             try:
                 recorded_amount = float(recorded_row["amount"])
                 recorded_proceeds = float(recorded_row["ordersize"])
@@ -579,7 +580,12 @@ async def persist_reconciled_limit_fallback(
             ):
                 return False
         if not remaining:
-            return False
+            # Every leg is already booked and matched (e.g. a combined
+            # recovery marked only the resolution leg): mark this
+            # placement persisted without re-booking any fill.
+            return await _mark_recovered_placements(
+                dependencies, placement_ids, resolution
+            )
         # Recompute the aggregate from the legs still to book.
         remaining_amount = sum(float(execution["amount"]) for execution in remaining)
         remaining_proceeds = sum(
@@ -618,6 +624,49 @@ async def persist_reconciled_limit_fallback(
         **({"resolution": resolution} if resolution else {}),
     )
     return True
+
+
+async def _mark_recovered_placements(
+    dependencies: DcaFinalizationContext,
+    placement_ids: list[str],
+    resolution: QuarantineResolution | None,
+) -> bool:
+    """Mark recovered placements persisted without booking any fill.
+
+    A resolution still marks exactly its own placement (the intents
+    gate); any other leg already in a markable state is marked in a
+    separate non-resolution transaction. Returns False when a leg
+    that needs marking cannot be marked.
+    """
+    try:
+        if resolution is not None:
+            async with in_transaction() as conn:
+                await mark_placements_persisted_in_transaction(
+                    [resolution.operation_id], conn, resolution=resolution
+                )
+            others = [pid for pid in placement_ids if pid != resolution.operation_id]
+            markable = await _markable_placement_ids(dependencies, others)
+            if markable:
+                async with in_transaction() as conn:
+                    await mark_placements_persisted_in_transaction(markable, conn)
+            return True
+        markable = await _markable_placement_ids(dependencies, placement_ids)
+        if markable:
+            async with in_transaction() as conn:
+                await mark_placements_persisted_in_transaction(markable, conn)
+            return True
+        # Nothing markable: succeed only when every leg is already
+        # in a terminal persisted state.
+        for placement_id in placement_ids:
+            intent = await dependencies.placement_workflow.intents.get(placement_id)
+            if intent is None or str(intent.state) not in (
+                PlacementIntentState.PERSISTED.value,
+                PlacementIntentState.COMPLETED.value,
+            ):
+                return False
+        return bool(placement_ids)
+    except (ValueError, BaseORMException):
+        return False
 
 
 async def _markable_placement_ids(
