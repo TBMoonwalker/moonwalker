@@ -4019,6 +4019,83 @@ async def test_unsellable_combined_partial_recovery_archives_dust(
 
 
 @pytest.mark.asyncio
+async def test_zero_fill_market_leg_recovers_single_leg_parent(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filled limit leg with a zero-fill unsellable market leg recovers.
+
+    Value: protects=a restart after a combined fallback whose market leg
+        filled nothing books the confirmed limit leg and archives the
+        unsellable remainder instead of quarantining it; fails_when=
+        persist_reconciled_limit_fallback treats the parent's own id as
+        a child source and demands two executions; why_new=self-source
+        single-leg recovery had no test; seam=none (real DB recovery).
+    The zero-fill combine keeps the parent id as
+    ``_placement_source_operation_id`` (the child id is dropped), so the
+    stored evidence is single-leg with a self-referential source.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=2, cost=20
+        )
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        limit_execution = {
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "role": "partial_sell",
+            "timestamp": "",
+            "price": 10,
+            "amount": 1.0,
+            "ordersize": 10.0,
+            "fee": 0,
+            "order_id": "sell-limit",
+        }
+        evidence = {
+            "type": "partial_sell",
+            "symbol": "BTC/USDC",
+            "partial_filled_amount": 1.0,
+            "partial_avg_price": 10,
+            "partial_proceeds": 10.0,
+            "remaining_amount": 1.0,
+            "unsellable": True,
+            "unsellable_reason": "minimum_notional",
+            "unsellable_min_notional": 25.0,
+            "unsellable_estimated_notional": 10.0,
+            "_placement_source_operation_id": "parent-limit",
+            "executions": [limit_execution],
+        }
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(evidence),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert parent.state in ("persisted", "completed")
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.UnsellableTrades.filter(symbol="BTC/USDC").count() == 1
+        archived = await model.UnsellableTrades.get(symbol="BTC/USDC")
+        assert archived.amount == pytest.approx(1.0)
+        assert await model.TradeExecutions.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_combined_partial_recovery_marks_already_booked_legs_without_rebooking(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

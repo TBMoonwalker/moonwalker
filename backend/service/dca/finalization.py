@@ -501,7 +501,13 @@ async def persist_reconciled_limit_fallback(
             identity = str(resolution.exchange_order_id or "").strip()
         if not identity:
             return False
-        if source_operation_id:
+        if source_operation_id and source_operation_id != operation_id:
+            # A zero-fill market leg forwards the parent's own id as
+            # the source (combine_partial_sell_statuses keeps it when
+            # the child did not fill), so a self-reference is the
+            # single-leg parent case: fall through to the single-leg
+            # validation below instead of demanding two executions
+            # and a durable child source the parent never carries.
             # The executions must be exactly the parent and child
             # identities, and the combined fill plus remainder must not
             # exceed the parent's requested quantity (the lifecycle
