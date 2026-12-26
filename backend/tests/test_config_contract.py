@@ -6,7 +6,7 @@ from controller.config import get_config_schema
 from litestar import Litestar
 from litestar.testing import TestClient
 from service.config import DEFAULT_CONFIG_VALUES
-from service.config_contract import CONFIG_FIELDS, public_config_contract
+from service.config.contract import CONFIG_FIELDS, public_config_contract
 
 
 def test_config_contract_defaults_drive_runtime_defaults() -> None:

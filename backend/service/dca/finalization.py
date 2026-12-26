@@ -18,7 +18,7 @@ from typing import Any, TypeGuard
 
 import helper
 import model
-from service.config_views import DcaRuntimeConfigView
+from service.config import DcaRuntimeConfigView
 from service.dca.dust import DcaDustContext, handle_unsellable_remainder
 from service.dca.exchange import DcaExchange
 from service.dca.limit_sell import build_partial_status_from_fallback

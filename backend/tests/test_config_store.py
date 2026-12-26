@@ -4,9 +4,9 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import pytest
-import service.config as config_module
+import service.config.settings as config_module
 from service.config import Config, StaleConfigRevision
-from service.config_persistence import should_persist_config_value
+from service.config.persistence import should_persist_config_value
 from tortoise import Tortoise
 
 

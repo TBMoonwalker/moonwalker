@@ -293,12 +293,14 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~66 top-level modules: `config*.py`, `watcher*.py`, `signal*.py`,
-  `strategy_*.py`, `ai_*.py`, analytics/replay/backtest, and the schema
-  migration ledger), plus the packaged `trading/` leaf (Phase 2: shared
-  lifecycle states, order intents, calculations, and trade-mode
-  configuration errors, with a lazy public surface), the packaged mode
-  engines `dca/` and `accumulation/`, and the packaged `orders/` context
+  (~59 top-level modules: `watcher*.py`, `signal*.py`, `strategy_*.py`,
+  `ai_*.py`, analytics/replay/backtest, and the schema migration ledger),
+  plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
+  intents, calculations, and trade-mode configuration errors, with a lazy
+  public surface), the packaged `config/` context (Phase 5a: `settings`,
+  `contract`, `views`, `persistence`, `redaction`, and `migrations`, with a
+  lazy public surface), the packaged mode engines `dca/` and `accumulation/`,
+  and the packaged `orders/` context
   (Wave 1: `orders/placement/` durability + `orders/exchange/` transport;
   Phase 3a: `orders/contracts/` order contracts and persistence;
   Phase 3b: `orders/admission/` capital and risk gates; Phase 3c: root
@@ -364,7 +366,8 @@ See "Build & Run the Full Project" under "Build, Lint, and Test Commands".
 ### Configuration
 
 Runtime configuration is **DB-persisted** (`AppConfig` table) and managed via
-the `Config` singleton in `backend/service/config.py`. Changes propagate
+the `Config` singleton in `backend/service/config/settings.py`, reached
+through the lazy `service.config` public surface. Changes propagate
 across processes via **Redis pub/sub**. The web UI provides a visual config
 editor. The full, maintained key table is
 [docs/configuration.md](docs/configuration.md) — consult it before changing

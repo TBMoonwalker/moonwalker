@@ -6,7 +6,7 @@ import json
 
 import pytest
 from model import AppConfig, ConfigMigration
-from service.config_migrations import (
+from service.config.migrations import (
     SIGNAL_SETTINGS_MIGRATION_VERSION,
     run_config_migrations,
 )

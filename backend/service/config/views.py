@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from service.config import resolve_timeframe
 from service.dca.recovery_sizing import resolve_recovery_atr_timeframe
+
+from .settings import resolve_timeframe
 
 __all__ = [
     "DcaRuntimeConfigView",

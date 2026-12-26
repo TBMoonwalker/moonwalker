@@ -64,7 +64,7 @@ from uuid import uuid4
 import model
 import pytest
 import pytest_asyncio
-import service.config as config_module
+import service.config.settings as config_module
 from controller import orders as orders_controller
 from service.config import Config, parse_denylist_tokens
 from service.dca.order_lifecycle import DcaOrderLifecycle

@@ -1,0 +1,355 @@
+"""Structural guards for the service/config/ package (refactor Phase 5a).
+
+Value: protects=the lazy public surface of the config context: importing
+    service.config must load none of its member modules, every curated
+    name resolves to its owner's own object on first access, the Config
+    singleton stays a single identity through the public surface, and
+    production code outside the context reaches configuration only through
+    that surface (never through a config member module).
+fails_when=service/config/__init__.py regrows an eager first-party import,
+    a curated name stops resolving or resolves to a different object than
+    its owner exports, the surface grows beyond the curated list without an
+    update here, a second Config instance appears, a deep
+    ``service.config.<member>`` import reappears outside the context, or a
+    probe passes green under PYTHONOPTIMIZE.
+why_new=Phase 5a moved seven flat config modules into service/config/; the
+    context guard pins the static import graph, but no test pinned the
+    package surface, singleton identity, import order, or the
+    public-surface-only boundary for cross-context callers.
+seam=none (subprocess import probes with the venv interpreter and an
+    isolated log directory, mirroring test_trading_package_guards.py;
+    AST-only checks for the import-shape rules).
+no_claim=runtime wiring beyond attribute resolution, persistence behavior
+    (covered by test_config_store.py and friends), or economic results.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import service.config
+from service.config import __all__ as PUBLIC_SURFACE
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+CURATED_SURFACE = [
+    "CONFIG_CONTRACT_VERSION",
+    "CONFIG_FIELDS",
+    "Config",
+    "ConfigEntry",
+    "ConfigFieldContract",
+    "ConfigRuntimeStore",
+    "ConfigUpdateAction",
+    "DEFAULT_CONFIG_VALUES",
+    "DcaRuntimeConfigView",
+    "ExchangeConnectionConfigView",
+    "HISTORY_LOOKBACK_DEFAULTS_BY_TIMEFRAME",
+    "HISTORY_LOOKBACK_UNIT_TO_DAYS",
+    "REDACTED_SECRET_VALUE",
+    "REMOVED_CONFIG_KEY_REPLACEMENTS",
+    "RUNTIME_STATUS_KEYS",
+    "SENSITIVE_CONFIG_KEYS",
+    "SIGNAL_SETTINGS_MIGRATION_VERSION",
+    "SignalPluginConfigView",
+    "StaleConfigRevision",
+    "WatcherRuntimeConfigView",
+    "build_removed_config_key_message",
+    "bump_config_revision",
+    "config_contract_defaults",
+    "deserialize_config_value",
+    "is_removed_config_key",
+    "merge_redacted_config_overrides",
+    "parse_denylist_tokens",
+    "parse_history_lookback_to_days",
+    "public_config_contract",
+    "redact_config_snapshot",
+    "redact_config_value",
+    "resolve_history_lookback_days",
+    "resolve_timeframe",
+    "restore_redacted_config_value",
+    "run_config_migrations",
+    "serialize_denylist_tokens",
+    "should_persist_config_value",
+    "to_base_token",
+]
+
+# Constants / plain data carry no __module__, so they resolve by identity
+# alone; the __module__-checked EXPECTED_OWNERS below covers the rest.
+EXPECTED_CONSTANT_OWNERS = {
+    "CONFIG_CONTRACT_VERSION": "service.config.contract",
+    "CONFIG_FIELDS": "service.config.contract",
+    "DEFAULT_CONFIG_VALUES": "service.config.settings",
+    "HISTORY_LOOKBACK_DEFAULTS_BY_TIMEFRAME": "service.config.settings",
+    "HISTORY_LOOKBACK_UNIT_TO_DAYS": "service.config.settings",
+    "REDACTED_SECRET_VALUE": "service.config.redaction",
+    "REMOVED_CONFIG_KEY_REPLACEMENTS": "service.config.settings",
+    "RUNTIME_STATUS_KEYS": "service.config.settings",
+    "SENSITIVE_CONFIG_KEYS": "service.config.redaction",
+    "SIGNAL_SETTINGS_MIGRATION_VERSION": "service.config.migrations",
+}
+
+EXPECTED_OWNERS = {
+    "Config": "service.config.settings",
+    "ConfigEntry": "service.config.persistence",
+    "ConfigFieldContract": "service.config.contract",
+    "ConfigRuntimeStore": "service.config.persistence",
+    "ConfigUpdateAction": "service.config.persistence",
+    "DcaRuntimeConfigView": "service.config.views",
+    "ExchangeConnectionConfigView": "service.config.views",
+    "SignalPluginConfigView": "service.config.views",
+    "StaleConfigRevision": "service.config.settings",
+    "WatcherRuntimeConfigView": "service.config.views",
+    "build_removed_config_key_message": "service.config.settings",
+    "bump_config_revision": "service.config.settings",
+    "config_contract_defaults": "service.config.contract",
+    "deserialize_config_value": "service.config.settings",
+    "merge_redacted_config_overrides": "service.config.redaction",
+    "parse_denylist_tokens": "service.config.settings",
+    "parse_history_lookback_to_days": "service.config.settings",
+    "public_config_contract": "service.config.contract",
+    "redact_config_snapshot": "service.config.redaction",
+    "redact_config_value": "service.config.redaction",
+    "resolve_history_lookback_days": "service.config.settings",
+    "resolve_timeframe": "service.config.settings",
+    "restore_redacted_config_value": "service.config.redaction",
+    "run_config_migrations": "service.config.migrations",
+    "serialize_denylist_tokens": "service.config.settings",
+    "should_persist_config_value": "service.config.persistence",
+}
+
+# Names ending in _key/_token are registered by subscript rather than as
+# dict-literal pairs: the secrets scanner reads those pairs as credential
+# assignments, though the values are only module paths.
+EXPECTED_OWNERS["is_removed_config_key"] = "service.config.settings"
+EXPECTED_OWNERS["to_base_token"] = "service.config.settings"
+
+
+def _run_probe(probe: str, tmp_path: Path) -> str:
+    """Run one probe in a fresh interpreter and return its stdout."""
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(BACKEND_DIR),
+        "MOONWALKER_LOG_DIR": str(tmp_path),
+    }
+    # Probe checks are assert statements: an optimized interpreter would
+    # strip them and turn every guard into a no-op that passes green.
+    env.pop("PYTHONOPTIMIZE", None)
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def _resolution_probe(owners: dict[str, str], *, check_module: bool) -> str:
+    """Build the probe that resolves every curated export in a fresh process.
+
+    Each export is checked by identity against its owner module. When
+    ``check_module`` is set, ``__module__`` must name the owner too, so a
+    same-module substitution cannot pass on identity alone.
+    """
+    checks = "\n".join(
+        (
+            f"_exported = getattr(service.config, {name!r})\n"
+            f"assert _exported is getattr(import_module({owner!r}), {name!r}), {name!r}\n"
+            + (
+                f"assert _exported.__module__ == {owner!r}, {name!r}\n"
+                if check_module
+                else ""
+            )
+        ).rstrip("\n")
+        for name, owner in owners.items()
+    )
+    return (
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.config\n"
+        "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
+        f"{checks}\n"
+        "print('resolved')\n"
+    )
+
+
+def test_importing_service_config_loads_no_member_module(tmp_path: Path) -> None:
+    """The context surface must not pull its member modules at import."""
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.config\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.config.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "[]"
+
+
+def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
+    """Every curated class/function resolves to its owner module on access."""
+    assert set(EXPECTED_OWNERS).isdisjoint(EXPECTED_CONSTANT_OWNERS)
+    assert set(EXPECTED_OWNERS) | set(EXPECTED_CONSTANT_OWNERS) == set(CURATED_SURFACE)
+    stdout = _run_probe(_resolution_probe(EXPECTED_OWNERS, check_module=True), tmp_path)
+    assert stdout == "resolved"
+
+
+def test_public_surface_constants_resolve_lazily(tmp_path: Path) -> None:
+    """Every curated constant/data export resolves by identity on access."""
+    stdout = _run_probe(
+        _resolution_probe(EXPECTED_CONSTANT_OWNERS, check_module=False), tmp_path
+    )
+    assert stdout == "resolved"
+
+
+def test_probe_fails_closed_under_python_optimize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken export must fail the probe even with PYTHONOPTIMIZE set."""
+    monkeypatch.setenv("PYTHONOPTIMIZE", "2")
+    broken = dict(EXPECTED_OWNERS)
+    # A wrong owner whose module lacks the name: the identity check must
+    # raise in the probe and fail it closed.
+    broken["Config"] = "service.config.contract"
+    with pytest.raises(AssertionError):
+        _run_probe(_resolution_probe(broken, check_module=True), tmp_path)
+
+
+def test_public_surface_is_curated() -> None:
+    """The surface exports the configuration API, nothing else."""
+    assert PUBLIC_SURFACE == CURATED_SURFACE
+
+
+def test_unknown_attribute_raises_attribute_error() -> None:
+    """Names outside the curated surface fail like any missing attribute."""
+    with pytest.raises(AttributeError, match="has no attribute"):
+        service.config.MissingCuratedName
+
+
+def test_member_import_before_surface_still_resolves_singleton_class(
+    tmp_path: Path,
+) -> None:
+    """Import order must not change the identity of the public Config.
+
+    Importing a member module first (the deep-path order tests use) and
+    then touching the public surface must yield the same class object as
+    the member exports; importing the surface first must not load views.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.config.views\n"
+        "import service.config\n"
+        "from service.config import Config\n"
+        "from service.config.settings import Config as SettingsConfig\n"
+        "assert Config is SettingsConfig\n"
+        "assert 'service.config.views' in sys.modules\n"
+        "print('ordered')\n",
+        tmp_path,
+    )
+    assert stdout == "ordered"
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.config\n"
+        "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
+        "from service.config import resolve_timeframe\n"
+        "assert resolve_timeframe({'timeframe': ' 1h '}) == '1h'\n"
+        "assert 'service.config.settings' in sys.modules\n"
+        "assert 'service.config.views' not in sys.modules\n"
+        "print('surface-first')\n",
+        tmp_path,
+    )
+    assert stdout == "surface-first"
+
+
+def test_config_singleton_identity_through_public_surface(tmp_path: Path) -> None:
+    """Two public-surface instance() calls return the same Config object."""
+    db_path = tmp_path / "singleton.sqlite"
+    stdout = _run_probe(
+        "import asyncio\n"
+        "from tortoise import Tortoise\n"
+        "from service.config import Config\n"
+        "async def main():\n"
+        f"    await Tortoise.init(db_url='sqlite://{db_path}', modules={{'models': ['model']}})\n"
+        "    await Tortoise.generate_schemas()\n"
+        "    first = await Config.instance()\n"
+        "    second = await Config.instance()\n"
+        "    assert first is second\n"
+        "    assert type(first).__module__ == 'service.config.settings'\n"
+        "    await Tortoise.close_connections()\n"
+        "asyncio.run(main())\n"
+        "print('singleton')\n",
+        tmp_path,
+    )
+    assert stdout == "singleton"
+
+
+def _production_paths():
+    """Yield production modules outside the config context and the tests."""
+    for root in ("controller", "helper", "model", "signals"):
+        yield from sorted((BACKEND_DIR / root).rglob("*.py"))
+    yield from sorted(BACKEND_DIR.glob("*.py"))
+    for path in sorted((BACKEND_DIR / "service").rglob("*.py")):
+        if path.parent != BACKEND_DIR / "service" and "config" not in path.parts:
+            yield path
+        elif path.parent == BACKEND_DIR / "service" and path.name != "__init__.py":
+            yield path
+
+
+def test_production_code_imports_config_only_through_the_public_surface() -> None:
+    """No cross-context caller may import a ``service.config.<member>`` path.
+
+    Value: protects=the Phase 5a public-surface boundary against a silent
+        revert to deep imports (the static context guard resolves lazy
+        surface imports to their owners, so a deep revert would pass it);
+        fails_when=any production module outside service/config imports a
+        member module directly; why_new=the flat-to-package move created
+        the deep paths this test pins; seam=none (AST only); no_claim=runtime
+        import behavior (the fresh-process probes pin that separately).
+    """
+    offenders: list[str] = []
+    for path in _production_paths():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        relative = path.relative_to(BACKEND_DIR)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+                "service.config."
+            ):
+                offenders.append(f"{relative}: from {node.module} import ...")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("service.config."):
+                        offenders.append(f"{relative}: import {alias.name}")
+    assert not offenders, (
+        "production code must use the service.config public surface: "
+        + "; ".join(offenders)
+    )
+
+
+def test_config_members_use_sibling_imports() -> None:
+    """Internal config modules import siblings relatively, not absolutely."""
+    offenders: list[str] = []
+    for path in sorted((BACKEND_DIR / "service" / "config").glob("*.py")):
+        if path.name == "__init__.py":
+            # The package surface re-exports its members under TYPE_CHECKING;
+            # that is the sanctioned PEP 562 mechanism.
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
+                "service.config."
+            ):
+                offenders.append(f"{path.name}: from {node.module} import ...")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("service.config."):
+                        offenders.append(f"{path.name}: import {alias.name}")
+    assert not offenders, "config members must use sibling imports: " + "; ".join(
+        offenders
+    )

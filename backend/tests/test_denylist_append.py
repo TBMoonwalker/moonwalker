@@ -2,7 +2,7 @@ import asyncio
 import os
 
 import pytest
-import service.config as config_module
+import service.config.settings as config_module
 from service.config import (
     Config,
     StaleConfigRevision,

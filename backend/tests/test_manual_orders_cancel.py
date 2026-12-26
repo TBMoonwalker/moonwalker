@@ -75,7 +75,7 @@ import ccxt.async_support as ccxt
 import model
 import pytest
 import pytest_asyncio
-import service.config as config_module
+import service.config.settings as config_module
 import service.orders.contracts.order_persistence as order_persistence_module
 from service.autopilot import ResolvedTradingPolicy
 from service.config import Config

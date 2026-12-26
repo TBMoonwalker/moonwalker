@@ -24,7 +24,7 @@ unaffected: a form loaded after the append can still remove any token from the
 denylist.
 
 The authoritative implementation is
-[Config](../../backend/service/config.py), with the request handler in
+[Config](../../backend/service/config/settings.py), with the request handler in
 [controller/config.py](../../backend/controller/config.py). The
 [API reference](../api.md) documents the request and response.
 

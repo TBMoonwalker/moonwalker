@@ -1,4 +1,4 @@
-from service.config_runtime_store import ConfigEntry, ConfigRuntimeStore
+from service.config.persistence import ConfigEntry, ConfigRuntimeStore
 
 
 def test_runtime_store_merges_defaults_entries_and_metadata() -> None:

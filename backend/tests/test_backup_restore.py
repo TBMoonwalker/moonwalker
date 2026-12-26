@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 import service.backup_restore as backup_module
-import service.config as config_module
+import service.config.settings as config_module
 from service.backup_restore import BackupService
 from service.config import Config, StaleConfigRevision
 from tortoise import Tortoise
