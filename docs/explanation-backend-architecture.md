@@ -90,7 +90,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split five ways:
+This is where the weight is, and it is split six ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
