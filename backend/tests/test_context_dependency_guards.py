@@ -325,6 +325,13 @@ def _check_boundaries(edges: set[Edge]) -> None:
             and target not in {"model", "trading"}
             or _owner(edge[0]) == "orders.exchange"
             and _owner(edge[1]) == "orders.placement"
+            or _owner(edge[0]) == "orders.contracts"
+            and _owner(edge[1]) == "orders.admission"
+            or edge
+            == (
+                "service.orders.admission.capital_budget_logic",
+                "service.orders.admission.capital_budget",
+            )
         ):
             violations.add(edge)
     assert not violations - EXCEPTIONS, (
@@ -390,12 +397,47 @@ def test_context_boundaries() -> None:
             "service.orders.admission.trading_controls",
             "service.dca.order_lifecycle",
         ),
+        # Phase 4 internal guards: admission depends on contracts, never the reverse.
+        (
+            "service.orders.contracts.order_requests",
+            "service.orders.admission.trading_controls",
+        ),
+        # Phase 4 internal guards: the admission package itself is also off limits to contracts.
+        (
+            "service.orders.contracts.order_requests",
+            "service.orders.admission",
+        ),
+        # Phase 4 internal guards: budget calculations stay independent of budget state.
+        (
+            "service.orders.admission.capital_budget_logic",
+            "service.orders.admission.capital_budget",
+        ),
     ],
 )
 def test_forbidden_edge(edge: Edge) -> None:
     """Reject forbidden dependencies at both flat and packaged paths."""
     with pytest.raises(AssertionError, match="Unexpected dependencies"):
         _check_boundaries(EXCEPTIONS | {edge})
+
+
+@pytest.mark.parametrize(
+    "edge",
+    [
+        # Phase 4 internal guards: admission -> contracts is the allowed direction.
+        (
+            "service.orders.admission.trading_controls",
+            "service.orders.contracts.order_requests",
+        ),
+        # Phase 4 internal guards: budget state -> budget calculations is allowed.
+        (
+            "service.orders.admission.capital_budget",
+            "service.orders.admission.capital_budget_logic",
+        ),
+    ],
+)
+def test_allowed_internal_orders_edge(edge: Edge) -> None:
+    """Allow the valid direction of each internal orders boundary independently."""
+    _check_boundaries({edge})
 
 
 @pytest.mark.parametrize(
@@ -429,6 +471,31 @@ def test_facade_import_cannot_hide_reverse_arrow(statement: str, expected: str) 
     with pytest.raises(AssertionError, match="Unexpected dependencies"):
         _check_boundaries(
             EXCEPTIONS | {("service.orders.exchange.transport", expected)}
+        )
+
+
+def test_relative_contracts_to_admission_import_resolves_and_fails() -> None:
+    """A relative contracts -> admission import resolves and trips the guard.
+
+    Value: protects=the contracts -> admission package boundary against a
+    relative-import bypass; fails_when=_targets stops resolving
+    ``from ..admission import trading_controls`` from ``service.orders.contracts``
+    to the admission submodule, or _check_boundaries stops rejecting that edge;
+    why_new=the package boundary is internal to ``orders``, so the cross-context
+    matrix cannot see it; seam=none (AST only, against the real inventory).
+    """
+    modules = set(_modules(BACKEND))
+    lazy = _lazy_surface(BACKEND)
+    targets = _targets(
+        ast.parse("from ..admission import trading_controls"),
+        "service.orders.contracts",
+        modules,
+        lazy,
+    )
+    assert targets == {"service.orders.admission.trading_controls"}
+    with pytest.raises(AssertionError, match="Unexpected dependencies"):
+        _check_boundaries(
+            EXCEPTIONS | {("service.orders.contracts.order_requests", targets.pop())}
         )
 
 

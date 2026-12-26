@@ -268,7 +268,9 @@ target placement; refactor slices follow the migration plan.
    the allowed arrows in the design doc. `trading` imports no other first-party
    context. Within the service layer, `model` may import only `trading`.
    The mode engines never import each other. Keep these imports one-way
-   (`orders/placement → orders/exchange` and mode engines → `orders`). Cross-context
+   (`orders/placement → orders/exchange`, `orders/admission → orders/contracts`,
+   `orders/admission/capital_budget → orders/admission/capital_budget_logic`,
+   and mode engines → `orders`). Cross-context
    imports go through the context's public surface. During migration, keep
    the exact exception paths and module ownership in
    `backend/tests/test_context_dependency_guards.py` aligned with each move.
