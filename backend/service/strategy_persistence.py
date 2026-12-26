@@ -731,7 +731,7 @@ def validate_strategy_ir(ir: dict[str, Any]) -> dict[str, Any]:
             if isinstance(node, dict) and isinstance(node.get("params"), dict)
         ]
         if any(timeframes):
-            from service.data_timeframes import timeframe_to_milliseconds
+            from service.marketdata import timeframe_to_milliseconds
             from service.strategy_conditions import TIMEFRAMES, graph_history
 
             try:
@@ -1211,7 +1211,7 @@ async def _get_active_version(
 
 def _missing_indicator_methods(validation: dict[str, Any]) -> list[str]:
     """Return hook names unavailable in the current Indicators service."""
-    from service.indicators import Indicators
+    from service.marketdata import Indicators
 
     missing = []
     for hook in validation.get("hook_readiness", []):

@@ -8,8 +8,7 @@ import ccxt.async_support as ccxt
 import helper
 import model
 from service.config import Config, resolve_timeframe
-from service.data_timeframes import timeframe_to_milliseconds
-from service.marketdata import get_live_candle_snapshot
+from service.marketdata import get_live_candle_snapshot, timeframe_to_milliseconds
 from service.orders.exchange.transport import Exchange
 from service.sqlite_timestamps import (
     build_normalized_text_timestamp_sql,

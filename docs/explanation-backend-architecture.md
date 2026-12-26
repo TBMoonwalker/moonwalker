@@ -41,15 +41,17 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~59 flat
+        |                                |                       + ~50 flat
         |                                |                       service/*.py (watcher,
-        |                                |                        market data,
         |                                |                        strategies, ...)
         |                                |                       + service/trading/
         |                                |                         (stdlib-only leaf,
         |                                |                          lazy public surface)
         |                                |                       + service/config/
         |                                |                         (Phase 5a package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/marketdata/
+        |                                |                         (Phase 5b package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -141,22 +143,29 @@ This is where the weight is, and it is split six ways:
   import siblings directly; production code outside the context uses only the
   public surface. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **`service/marketdata/`** — the market-data context, seeded by the Phase 5
-  prerequisite (2026-12-26): `live_candles.py` is the live-candle snapshot
-  seam (`get_live_candle_snapshot`, `bind_live_candle_reader`,
+- **`service/marketdata/`** — the market-data context, packaged by backend
+  refactor Phase 5b: `data` (OHLCV and listings access), `data_ohlcv`
+  (chart payloads and resampling), `data_history_sync` (history backfill
+  planning), `data_timeframes` (window math), `indicators` (shared indicator
+  values), `coin_market_cap` (rank cache), `ath` (all-time highs),
+  `external_volume` (volume parsing), and `housekeeper` (ticker retention).
+  `live_candles.py`, seeded by the Phase 5 prerequisite, is the live-candle
+  snapshot seam (`get_live_candle_snapshot`, `bind_live_candle_reader`,
   `unbind_live_candle_reader`), bound by `app.py` to
-  `Watcher.get_live_candle_snapshot` so chart data (`data.py`) and replay
-  archives (`replay_candles.py`) read the watcher's live candle without
-  importing orchestration. The package carries a lazy public surface
-  (`from service.marketdata import ...`); the nine pre-existing market-data
-  modules stay flat until the Phase 5b package move. See the
+  `Watcher.get_live_candle_snapshot` so chart data (`marketdata/data.py`)
+  and replay archives (`replay_candles.py`) read the watcher's live candle
+  without importing orchestration. The package carries a lazy public
+  surface (`from service.marketdata import ...`); production code outside
+  the context uses only the public surface, while member modules import
+  siblings through deep paths and tests use deep paths. Consolidation of
+  the data helpers and enrichment modules remains Phase 6. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **~59 flat `service/*.py` modules** — everything else, organized by name
+- **~50 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `strategy_*` (8),
-  `ai_*` (5), `data_*` (3), `watcher_*` (3). Each domain's god class is the
-  unpinned base module (`data.py`, `watcher.py`, `trades.py`) sitting
-  alongside its prefixed helpers. This flat namespace is the backend's main
-  structural pressure point (see
+  `ai_*` (5), `watcher_*` (3). Each domain's god class is the unpinned base
+  module (`watcher.py`, `trades.py`) sitting alongside its prefixed
+  helpers. This flat namespace is the backend's main structural pressure
+  point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
   orders cluster was its first packaged slice.
 
@@ -283,7 +292,10 @@ moved the eleven order-contract and persistence modules into
 `service/orders/` root, bringing the flat count to 66. Phase 5a
 (2026-12-26) moved the seven flat configuration modules into
 `service/config/` (six modules + lazy surface), bringing the flat count
-to 59. Re-run the scan before citing current coupling counts.
+to 59. Phase 5b (2026-12-26) moved the nine flat market-data modules into
+`service/marketdata/` (10 modules + lazy surface, including the pre-existing
+`live_candles.py`), bringing the flat count to 50. Re-run the scan before citing
+current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
 

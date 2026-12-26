@@ -6,7 +6,7 @@ import math
 from typing import Any
 
 import pytest
-from service.external_volume import parse_external_volume
+from service.marketdata.external_volume import parse_external_volume
 
 
 @pytest.mark.parametrize(

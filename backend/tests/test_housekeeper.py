@@ -3,7 +3,7 @@ from asyncio import CancelledError
 from datetime import datetime, timedelta
 
 import pytest
-from service.housekeeper import Housekeeper
+from service.marketdata.housekeeper import Housekeeper
 from tortoise import Tortoise
 
 
@@ -127,7 +127,9 @@ async def test_housekeeper_cleanup_loop_keeps_running_on_recoverable_errors(
         raise CancelledError()
 
     monkeypatch.setattr(housekeeper, "_run_cleanup_cycle", fail_recoverable)
-    monkeypatch.setattr("service.housekeeper.asyncio.sleep", stop_after_first_sleep)
+    monkeypatch.setattr(
+        "service.marketdata.housekeeper.asyncio.sleep", stop_after_first_sleep
+    )
 
     with pytest.raises(CancelledError):
         await housekeeper.cleanup_ticker_database()

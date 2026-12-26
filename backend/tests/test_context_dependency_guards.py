@@ -42,15 +42,15 @@ MEMBERS = {
         "config.migrations",
     ],
     "marketdata": [
-        "data",
-        "data_ohlcv",
-        "data_history_sync",
-        "data_timeframes",
-        "indicators",
-        "coin_market_cap",
-        "ath",
-        "external_volume",
-        "housekeeper",
+        "marketdata.data",
+        "marketdata.data_ohlcv",
+        "marketdata.data_history_sync",
+        "marketdata.data_timeframes",
+        "marketdata.indicators",
+        "marketdata.coin_market_cap",
+        "marketdata.ath",
+        "marketdata.external_volume",
+        "marketdata.housekeeper",
         "marketdata.live_candles",
     ],
     "orchestration": ["watcher", "watcher_queue", "watcher_runtime", "watcher_tasks"],
@@ -433,7 +433,7 @@ def test_context_boundaries() -> None:
         # Phase 5 prerequisite: the marketdata snapshot seam replaced
         # both live-candle readers' watcher_runtime imports; they must
         # stay rejected.
-        ("service.data", "service.watcher_runtime"),
+        ("service.marketdata.data", "service.watcher_runtime"),
         ("service.replay_candles", "service.watcher_runtime"),
         # The snapshot seam itself must not reach back into orchestration.
         ("service.marketdata.live_candles", "service.watcher_runtime"),
@@ -636,7 +636,7 @@ def test_lazy_watcher_runtime_import_is_rejected() -> None:
         "    return get_live_candle_snapshot(symbol)\n"
     )
     modules = {"service.watcher_runtime"}
-    for source in ("service.data", "service.replay_candles"):
+    for source in ("service.marketdata.data", "service.replay_candles"):
         targets = _targets(tree, source, modules)
         assert targets == {"service.watcher_runtime"}
         with pytest.raises(AssertionError, match="Unexpected dependencies"):

@@ -5,8 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Protocol
 
-from service.data_timeframes import timeframe_to_milliseconds
-from service.indicators import Indicators
+from service.marketdata import Indicators, timeframe_to_milliseconds
 from service.strategy_conditions import (
     SHARED_INDICATORS,
     aggregate_frame,

@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Market data lives in one package with a single public door.** The
+  candle, indicator, enrichment, and housekeeping modules are now a single
+  package with one lazy public surface, so callers reach market data
+  through one import path and the boundaries between contexts are enforced
+  by tests. Behavior, candle values, and the live-candle wiring are
+  unchanged.
 - **Configuration lives in one package with a single public door.** The
   scattered configuration modules are now a single package with one lazy
   public surface, so callers reach configuration through one import path

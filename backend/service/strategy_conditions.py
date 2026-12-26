@@ -9,7 +9,7 @@ from typing import Any
 
 import pandas as pd
 import talib
-from service.data_timeframes import (
+from service.marketdata import (
     timeframe_bucket_origin_milliseconds,
     timeframe_to_milliseconds,
 )

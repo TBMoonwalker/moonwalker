@@ -27,16 +27,17 @@ from service.ai_provider import ai_provider_client
 from service.ai_trust import recover_pending_outcome_attributions
 from service.ai_work_queue import ai_work_queue
 from service.autopilot_memory import AutopilotMemoryService
-from service.coin_market_cap import (
-    CoinMarketCapRankService,
-    coin_market_cap_rank_service,
-)
 from service.config import Config
 from service.database import Database
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.green_phase import GreenPhaseService
-from service.housekeeper import Housekeeper
-from service.marketdata import bind_live_candle_reader, unbind_live_candle_reader
+from service.marketdata import (
+    CoinMarketCapRankService,
+    Housekeeper,
+    bind_live_candle_reader,
+    coin_market_cap_rank_service,
+    unbind_live_candle_reader,
+)
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.origin_policy import (

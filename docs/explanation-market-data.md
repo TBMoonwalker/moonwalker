@@ -15,8 +15,8 @@ layer see [exchange reference](reference-exchange.md). Implementation:
 [watcher.py](../backend/service/watcher.py),
 [watcher_runtime.py](../backend/service/watcher_runtime.py),
 [watcher_queue.py](../backend/service/watcher_queue.py),
-[data.py](../backend/service/data.py),
-[data_history_sync.py](../backend/service/data_history_sync.py),
+[marketdata/data.py](../backend/service/marketdata/data.py),
+[marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py),
 [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py).
 
 ## The problem
@@ -93,8 +93,8 @@ candles only; charts get the still-forming candle from the in-memory snapshot
 show a candle that is not in the `tickers` table yet — it is the live candle,
 not missing data.
 
-Both live-candle readers — chart data (`data.py`) and replay archives
-(`replay_candles.py`) — go through the market-data snapshot seam in
+Both live-candle readers — chart data (`marketdata/data.py`) and replay
+archives (`replay_candles.py`) — go through the market-data snapshot seam in
 [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py),
 not through the watcher directly. The composition root (`app.py`) binds
 `Watcher.get_live_candle_snapshot` when the watcher is constructed, before
@@ -135,7 +135,7 @@ reload does not cancel watcher startup (shielded).
 ## Data sync: completing the history
 
 The `tickers` table only accumulates what the watcher sees live.
-[data_history_sync.py](../backend/service/data_history_sync.py) backfills the
+[marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py) backfills the
 rest with **boundary-first** planning: only the missing leading/trailing edges
 of a required window are fetched; internal gaps trigger a full-window refill.
 Success can be partial when a strategy's warmup requirement is satisfied
@@ -145,7 +145,7 @@ source-qualified cache so concurrent waiters share one fetch — and **only
 complete windows are cached**; malformed evidence is never normalized into
 market data.
 
-Retention is handled by the [housekeeper](../backend/service/housekeeper.py):
+Retention is handled by the [marketdata/housekeeper.py](../backend/service/marketdata/housekeeper.py):
 a daily loop deletes `tickers` rows older than the configured history lookback
 **only for symbols without active trades**, and prunes uPNL history per
 `upnl_housekeeping_interval`, firing the timeline-cache invalidation hook.
@@ -177,6 +177,15 @@ the operator view.
   warmup is satisfied — a partial history is a supported state, surfaced in
   logs rather than hidden.
 
+The nine market-data modules above now live as one `service/marketdata/`
+package (Phase 5b) behind a lazy public surface: production code outside
+the package imports them as `from service.marketdata import ...`, member
+modules import siblings through deep `service.marketdata.<member>` paths,
+and tests use deep paths. The watcher modules stay at the `service/`
+root (orchestration, not market data) and keep sole ownership of live
+candles; consolidating the data helpers into a single `data.py` and the
+enrichment modules into one module is deferred to Phase 6.
+
 ## Implementation map
 
 | Boundary | Main implementation |
@@ -185,9 +194,9 @@ the operator view.
 | Runtime state, candle merge | [watcher_runtime.py](../backend/service/watcher_runtime.py) |
 | Queue helpers | [watcher_queue.py](../backend/service/watcher_queue.py) |
 | Worker/symbol task sync | [watcher_tasks.py](../backend/service/watcher_tasks.py) |
-| History backfill planning | [data_history_sync.py](../backend/service/data_history_sync.py) |
-| Window math | [data_timeframes.py](../backend/service/data_timeframes.py) |
+| History backfill planning | [marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py) |
+| Window math | [marketdata/data_timeframes.py](../backend/service/marketdata/data_timeframes.py) |
 | Live-candle snapshot seam | [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py) |
-| Chart payloads, resampling | [data_ohlcv.py](../backend/service/data_ohlcv.py) |
-| Retention | [housekeeper.py](../backend/service/housekeeper.py) |
+| Chart payloads, resampling | [marketdata/data_ohlcv.py](../backend/service/marketdata/data_ohlcv.py) |
+| Retention | [marketdata/housekeeper.py](../backend/service/marketdata/housekeeper.py) |
 | Replay archives | [replay_candles.py](../backend/service/replay_candles.py) |

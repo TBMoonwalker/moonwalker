@@ -1,24 +1,31 @@
-"""Structural guards for the service/marketdata/ package (Phase 5 prerequisite).
+"""Structural guards for the service/marketdata/ package (Phase 5b).
 
 Value: protects=the lazy public surface of the marketdata context:
     importing service.marketdata must load none of its member modules,
     every curated name resolves to its owner's own object on first
-    access, and names outside the curated surface fail like any missing
-    attribute;
+    access, and production code outside the context reaches market data
+    only through that surface (never through a marketdata member
+    module);
 fails_when=service/marketdata/__init__.py regrows an eager first-party
     import, a curated name stops resolving or resolves to a different
-    object than its owner exports, or the surface grows beyond the
-    curated list without an update here;
-why_new=the context guard pins the static import graph, but no test
-    pinned the marketdata package surface, mirroring the dedicated
-    guards for config, trading, and orders;
-seam=none (subprocess import probe with the venv interpreter, mirroring
-    test_trading_package_guards.py; identity checks in-process).
+    object than its owner exports, the surface grows beyond the
+    curated list without an update here, a deep
+    ``service.marketdata.<member>`` import reappears outside the
+    context, or a probe passes green under PYTHONOPTIMIZE;
+why_new=Phase 5b moved nine flat market-data modules into
+    service/marketdata/; the context guard pins the static import
+    graph, but no test pinned the package surface or the
+    public-surface-only boundary for cross-context callers, mirroring
+    the dedicated guards for config, trading, and orders;
+seam=none (subprocess import probes with the venv interpreter,
+    mirroring test_trading_package_guards.py; AST-only checks for the
+    import-shape rules);
 no_claim=runtime wiring, candle values, or economic results.
 """
 
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -26,34 +33,136 @@ from pathlib import Path
 
 import pytest
 import service.marketdata
-from service.marketdata import (
-    LiveCandleReader,
-)
 from service.marketdata import __all__ as PUBLIC_SURFACE
-from service.marketdata import (
-    bind_live_candle_reader,
-    get_live_candle_snapshot,
-    unbind_live_candle_reader,
-)
-from service.marketdata.live_candles import LiveCandleReader as OwnerLiveCandleReader
-from service.marketdata.live_candles import (
-    bind_live_candle_reader as owner_bind_live_candle_reader,
-)
-from service.marketdata.live_candles import (
-    get_live_candle_snapshot as owner_get_live_candle_snapshot,
-)
-from service.marketdata.live_candles import (
-    unbind_live_candle_reader as owner_unbind_live_candle_reader,
-)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 CURATED_SURFACE = [
+    "AthService",
+    "CMC_MAP_URL",
+    "CoinMarketCapRankService",
+    "CompletedHistoryWindows",
+    "Data",
+    "ExternalVolume",
+    "ExternalVolumeParseResult",
+    "HistorySyncState",
+    "HistorySyncWindow",
+    "Housekeeper",
+    "INDICATOR_CALCULATION_EXCEPTIONS",
+    "Indicators",
     "LiveCandleReader",
+    "MarketCapRankLookup",
+    "MarketCapRankSnapshot",
+    "NORMALIZED_TICKER_TIMESTAMP_SQL",
+    "RECOVERABLE_HOUSEKEEPER_EXCEPTIONS",
+    "REQUEST_ATTEMPTS",
+    "REQUEST_TIMEOUT_SECONDS",
+    "RETRY_DELAY_SECONDS",
+    "SNAPSHOT_MAX_STALE_SECONDS",
+    "SNAPSHOT_REFRESH_SECONDS",
+    "align_timestamp_to_bucket_ceil",
+    "align_timestamp_to_bucket_floor",
+    "append_live_candle",
     "bind_live_candle_reader",
+    "build_archived_ohlcv_payload",
+    "build_live_candle_payload",
+    "build_pair_ohlcv_payload",
+    "build_required_timestamps",
+    "build_resampled_ohlcv_payload",
+    "calculate_min_candle_date",
+    "coin_market_cap_rank_service",
+    "completed_history_window",
     "get_live_candle_snapshot",
+    "is_complete_since_first_available_candle",
+    "parse_external_volume",
+    "plan_boundary_fetch_starts",
+    "resample_ohlcv_data",
+    "resolve_required_history_window",
+    "rows_to_dataframe",
+    "serialize_ohlcv_dataframe",
+    "timeframe_bucket_origin_milliseconds",
+    "timeframe_to_milliseconds",
+    "timeframe_to_seconds",
+    "timestamp_to_unix_seconds",
     "unbind_live_candle_reader",
 ]
+
+# Classes and functions carry __module__, so they resolve by identity
+# and by owner module; the identity leg catches a same-module
+# substitution that __module__ alone cannot distinguish.
+EXPECTED_OWNERS = {
+    "AthService": "service.marketdata.ath",
+    "CoinMarketCapRankService": "service.marketdata.coin_market_cap",
+    "CompletedHistoryWindows": "service.marketdata.data_history_sync",
+    "Data": "service.marketdata.data",
+    "ExternalVolume": "service.marketdata.external_volume",
+    "ExternalVolumeParseResult": "service.marketdata.external_volume",
+    "HistorySyncState": "service.marketdata.data_history_sync",
+    "HistorySyncWindow": "service.marketdata.data_history_sync",
+    "Housekeeper": "service.marketdata.housekeeper",
+    "Indicators": "service.marketdata.indicators",
+    "MarketCapRankLookup": "service.marketdata.coin_market_cap",
+    "MarketCapRankSnapshot": "service.marketdata.coin_market_cap",
+    "align_timestamp_to_bucket_ceil": "service.marketdata.data_timeframes",
+    "align_timestamp_to_bucket_floor": "service.marketdata.data_timeframes",
+    "append_live_candle": "service.marketdata.data_ohlcv",
+    "bind_live_candle_reader": "service.marketdata.live_candles",
+    "build_archived_ohlcv_payload": "service.marketdata.data_ohlcv",
+    "build_live_candle_payload": "service.marketdata.data_ohlcv",
+    "build_pair_ohlcv_payload": "service.marketdata.data_ohlcv",
+    "build_required_timestamps": "service.marketdata.data_history_sync",
+    "build_resampled_ohlcv_payload": "service.marketdata.data_ohlcv",
+    "calculate_min_candle_date": "service.marketdata.data_timeframes",
+    "completed_history_window": "service.marketdata.data_history_sync",
+    "get_live_candle_snapshot": "service.marketdata.live_candles",
+    "is_complete_since_first_available_candle": "service.marketdata.data_history_sync",
+    "parse_external_volume": "service.marketdata.external_volume",
+    "plan_boundary_fetch_starts": "service.marketdata.data_history_sync",
+    "resample_ohlcv_data": "service.marketdata.data_ohlcv",
+    "resolve_required_history_window": "service.marketdata.data_timeframes",
+    "rows_to_dataframe": "service.marketdata.data_ohlcv",
+    "serialize_ohlcv_dataframe": "service.marketdata.data_ohlcv",
+    "timeframe_bucket_origin_milliseconds": "service.marketdata.data_timeframes",
+    "timeframe_to_milliseconds": "service.marketdata.data_timeframes",
+    "timeframe_to_seconds": "service.marketdata.data_timeframes",
+    "timestamp_to_unix_seconds": "service.marketdata.data_ohlcv",
+    "unbind_live_candle_reader": "service.marketdata.live_candles",
+}
+
+# Constants, plain data, the singleton instance, and the Callable
+# alias carry no usable owner __module__, so they resolve by identity
+# alone (the singleton's identity also pins the shared instance).
+EXPECTED_CONSTANT_OWNERS = {
+    "CMC_MAP_URL": "service.marketdata.coin_market_cap",
+    "INDICATOR_CALCULATION_EXCEPTIONS": "service.marketdata.indicators",
+    "LiveCandleReader": "service.marketdata.live_candles",
+    "NORMALIZED_TICKER_TIMESTAMP_SQL": "service.marketdata.housekeeper",
+    "RECOVERABLE_HOUSEKEEPER_EXCEPTIONS": "service.marketdata.housekeeper",
+    "REQUEST_ATTEMPTS": "service.marketdata.coin_market_cap",
+    "REQUEST_TIMEOUT_SECONDS": "service.marketdata.coin_market_cap",
+    "RETRY_DELAY_SECONDS": "service.marketdata.coin_market_cap",
+    "SNAPSHOT_MAX_STALE_SECONDS": "service.marketdata.coin_market_cap",
+    "SNAPSHOT_REFRESH_SECONDS": "service.marketdata.coin_market_cap",
+    "coin_market_cap_rank_service": "service.marketdata.coin_market_cap",
+}
+
+# Member modules of the marketdata package; importing one by name from
+# the package itself (``from service.marketdata import data``) is a
+# deep import.
+_MARKETDATA_MEMBERS = frozenset(
+    {
+        "ath",
+        "coin_market_cap",
+        "data",
+        "data_history_sync",
+        "data_ohlcv",
+        "data_timeframes",
+        "external_volume",
+        "housekeeper",
+        "indicators",
+        "live_candles",
+    }
+)
 
 
 def _run_probe(probe: str, tmp_path: Path) -> str:
@@ -77,47 +186,324 @@ def _run_probe(probe: str, tmp_path: Path) -> str:
     return result.stdout.strip()
 
 
-# Value: protects=every curated marketdata export resolves through the
-#     lazy surface to its owner module's own object, the surface is
-#     exactly the curated list, and unknown names raise AttributeError;
-#     fails_when=an export is dropped, re-exported from the wrong owner,
-#     __all__ gains or loses a name, or __getattr__ stops rejecting
-#     unknown names;
-#     why_new=existing tests import bind/unbind/get through the surface
-#     but never assert LiveCandleReader identity, __all__, or the
-#     unknown-attribute branch;
-#     seam=none (in-process surface access);
-#     no_claim=runtime wiring or candle values.
-def test_public_surface_resolves_to_owner_objects_and_is_curated() -> None:
-    assert PUBLIC_SURFACE == CURATED_SURFACE
-    assert LiveCandleReader is OwnerLiveCandleReader
-    assert bind_live_candle_reader is owner_bind_live_candle_reader
-    assert get_live_candle_snapshot is owner_get_live_candle_snapshot
-    assert unbind_live_candle_reader is owner_unbind_live_candle_reader
-    with pytest.raises(AttributeError, match="has no attribute"):
-        service.marketdata.MissingCuratedName
+def _resolution_probe(owners: dict[str, str], *, check_module: bool) -> str:
+    """Build the probe that resolves every curated export in a fresh process.
+
+    Each export is checked by identity against its owner module. When
+    ``check_module`` is set, ``__module__`` must name the owner too, so a
+    same-module substitution cannot pass on identity alone.
+    """
+    checks = "\n".join(
+        (
+            f"_exported = getattr(service.marketdata, {name!r})\n"
+            f"assert _exported is getattr(import_module({owner!r}), {name!r}), {name!r}\n"
+            + (
+                f"assert _exported.__module__ == {owner!r}, {name!r}\n"
+                if check_module
+                else ""
+            )
+        ).rstrip("\n")
+        for name, owner in owners.items()
+    )
+    return (
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.marketdata\n"
+        "assert not [n for n in sys.modules if n.startswith('service.marketdata.')]\n"
+        f"{checks}\n"
+        "print('resolved')\n"
+    )
 
 
-# Value: protects=importing service.marketdata loads no member module
-#     until a curated name is accessed;
-#     fails_when=the package regrows an eager import of live_candles;
-#     why_new=in-process imports are already loaded by the time any
-#     test could observe sys.modules, so only a fresh interpreter pins
-#     laziness;
-#     seam=none (subprocess import probe);
-#     no_claim=runtime wiring or candle values.
 def test_importing_service_marketdata_loads_no_member_module(
     tmp_path: Path,
 ) -> None:
+    """The context surface must not pull its member modules at import."""
     stdout = _run_probe(
         "import sys\n"
         "import service.marketdata\n"
         "loaded = sorted(\n"
         "    name for name in sys.modules if name.startswith('service.marketdata.')\n"
         ")\n"
-        "print(loaded)\n"
-        "from service.marketdata import get_live_candle_snapshot\n"
-        "print('service.marketdata.live_candles' in sys.modules)\n",
+        "print(loaded)\n",
         tmp_path,
     )
-    assert stdout == "[]\nTrue"
+    assert stdout == "[]"
+
+
+def test_public_surface_access_loads_only_the_owner_module(tmp_path: Path) -> None:
+    """Accessing one export loads its owner module and nothing else.
+
+    Value: protects=the lazy surface against an eager cascade from one
+        export to the whole package (for example a data helper pulling
+        in the exchange transport through a shared import); the leaf
+        ``timeframe_to_seconds`` owner imports only the standard
+        library, so exactly one member module may appear;
+        fails_when=accessing the export loads additional member modules
+        or the value stops resolving; seam=none (fresh-process probe);
+        no_claim=runtime behavior beyond the import inventory.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.marketdata\n"
+        "assert not [n for n in sys.modules if n.startswith('service.marketdata.')]\n"
+        "assert service.marketdata.timeframe_to_seconds('4h') == 14400\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.marketdata.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.marketdata.data_timeframes']"
+
+
+def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
+    """Every curated class/function resolves to its owner module on access."""
+    assert set(EXPECTED_OWNERS).isdisjoint(EXPECTED_CONSTANT_OWNERS)
+    assert set(EXPECTED_OWNERS) | set(EXPECTED_CONSTANT_OWNERS) == set(CURATED_SURFACE)
+    stdout = _run_probe(_resolution_probe(EXPECTED_OWNERS, check_module=True), tmp_path)
+    assert stdout == "resolved"
+
+
+def test_public_surface_constants_resolve_lazily(tmp_path: Path) -> None:
+    """Every curated constant/data export resolves by identity on access."""
+    stdout = _run_probe(
+        _resolution_probe(EXPECTED_CONSTANT_OWNERS, check_module=False), tmp_path
+    )
+    assert stdout == "resolved"
+
+
+def test_probe_fails_closed_under_python_optimize(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken export must fail the probe even with PYTHONOPTIMIZE set.
+
+    Value: protects=every subprocess probe against an optimized
+        interpreter silently stripping their assert checks;
+        fails_when=_run_probe stops scrubbing PYTHONOPTIMIZE from the
+        probe environment, letting a green probe pass over a broken
+        surface; why_new=the Phase 5a/2 guards reproduced a resolution
+        probe passing over a wrong export mapping under
+        PYTHONOPTIMIZE=2 because the asserts were compiled out;
+        seam=none (fresh-process probe under a monkeypatched
+        environment); no_claim=anything beyond the probe's own failure
+        behavior.
+    """
+    monkeypatch.setenv("PYTHONOPTIMIZE", "2")
+    broken = dict(EXPECTED_OWNERS)
+    # A wrong owner whose module lacks the name: the identity check must
+    # raise in the probe and fail it closed.
+    broken["Data"] = "service.marketdata.data_timeframes"
+    with pytest.raises(AssertionError):
+        _run_probe(_resolution_probe(broken, check_module=True), tmp_path)
+
+
+def test_public_surface_is_curated() -> None:
+    """The surface exports the market-data API, nothing else."""
+    assert PUBLIC_SURFACE == CURATED_SURFACE
+
+
+def test_type_checking_imports_match_curated_surface() -> None:
+    """TYPE_CHECKING imports name exactly the curated exports, from their owners.
+
+    Value: protects=the static typing surface from drifting from the
+        runtime lazy surface (mypy only sees the TYPE_CHECKING block);
+        fails_when=a TYPE_CHECKING import is added, dropped, or pointed
+        at a different owner module than _LAZY_EXPORTS resolves;
+        why_new=the curated-surface test reads __all__ at runtime, which
+        never imports the TYPE_CHECKING block; seam=none (AST only);
+        no_claim=runtime resolution (the fresh-process probes pin that).
+    """
+    tree = ast.parse(
+        (BACKEND_DIR / "service" / "marketdata" / "__init__.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    imports: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "TYPE_CHECKING"
+        ):
+            for stmt in ast.walk(node):
+                if isinstance(stmt, ast.ImportFrom) and stmt.module:
+                    for alias in stmt.names:
+                        imports[alias.asname or alias.name] = stmt.module
+    owners = EXPECTED_OWNERS | EXPECTED_CONSTANT_OWNERS
+    assert set(imports) == set(CURATED_SURFACE)
+    assert imports == owners
+
+
+def test_resolved_import_module_edge_cases() -> None:
+    """Relative resolution returns None for bare and overflowing imports.
+
+    Value: protects=_deep_marketdata_imports from crashing or misjudging
+        imports that resolve to no dotted module; fails_when=the
+        level-overflow guard or the bare ``from . import`` fallback is
+        dropped; why_new=the synthetic relative cases covered only
+        resolvable member imports; seam=none (synthetic AST);
+        no_claim=dynamic import access (no production caller).
+    """
+    top_level = ast.parse("from . import name\n").body[0]
+    assert isinstance(top_level, ast.ImportFrom)
+    assert _resolved_import_module(top_level, BACKEND_DIR / "app.py") is None
+
+    overflowing = ast.parse("from ....marketdata.data import Data\n").body[0]
+    assert isinstance(overflowing, ast.ImportFrom)
+    assert (
+        _resolved_import_module(
+            overflowing, BACKEND_DIR / "service" / "dca" / "synthetic.py"
+        )
+        is None
+    )
+
+
+def test_unknown_attribute_raises_attribute_error() -> None:
+    """Names outside the curated surface fail like any missing attribute.
+
+    Value: protects=service.marketdata raises AttributeError for names
+        outside the curated surface, keeping hasattr() and introspection
+        honest; fails_when=__getattr__ returns None, raises a
+        non-AttributeError, or defaults unknown names to an import;
+        seam=none (in-process attribute probe); no_claim=runtime
+        import isolation (the fresh-process guards pin that separately).
+    """
+    with pytest.raises(AttributeError, match="has no attribute"):
+        service.marketdata.MissingCuratedName
+
+
+def _production_paths():
+    """Yield production modules outside the marketdata context and tests."""
+    for root in ("controller", "helper", "model", "signals"):
+        yield from sorted((BACKEND_DIR / root).rglob("*.py"))
+    yield from sorted(BACKEND_DIR.glob("*.py"))
+    for path in sorted((BACKEND_DIR / "service").rglob("*.py")):
+        # Exclude only the marketdata context itself, by repo-relative
+        # path: matching "marketdata" anywhere in the absolute path
+        # would silently skip every nested module when the checkout
+        # sits under a directory named marketdata.
+        if path.relative_to(BACKEND_DIR).parts[:2] != ("service", "marketdata"):
+            yield path
+
+
+def _resolved_import_module(node: ast.ImportFrom, path: Path) -> str | None:
+    """Resolve an ``ImportFrom`` to its absolute dotted module name.
+
+    Relative imports (``level > 0``) resolve against the importing
+    file's package; absolute imports return ``node.module`` as written.
+    Returns ``None`` for a bare ``from . import name`` with no module
+    part.
+    """
+    if node.level == 0:
+        return node.module
+    package_parts = path.parent.relative_to(BACKEND_DIR).parts
+    if node.level - 1 > len(package_parts):
+        return None
+    base = package_parts[: len(package_parts) - (node.level - 1)]
+    if node.module:
+        return ".".join((*base, *node.module.split(".")))
+    return ".".join(base) or None
+
+
+def _deep_marketdata_imports(path: Path, tree: ast.Module) -> list[str]:
+    """List ``service.marketdata.<member>`` imports in one parsed file.
+
+    The public surface itself (``service.marketdata``) is allowed; only
+    member modules count, including importing a member by name from
+    the package. Relative imports are resolved, so a
+    ``from ..marketdata.data import ...`` from a sibling package is
+    caught the same way as the absolute form.
+    """
+    offenders: list[str] = []
+    relative = path.relative_to(BACKEND_DIR).as_posix()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = _resolved_import_module(node, path)
+            if module and module.startswith("service.marketdata."):
+                offenders.append(f"{relative}: from {module} import ...")
+            elif module == "service.marketdata":
+                # ``from service.marketdata import data`` imports a member
+                # module by name; the public names themselves are allowed.
+                for alias in node.names:
+                    if alias.name in _MARKETDATA_MEMBERS:
+                        offenders.append(
+                            f"{relative}: from service.marketdata import {alias.name} ..."
+                        )
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("service.marketdata."):
+                    offenders.append(f"{relative}: import {alias.name}")
+    return offenders
+
+
+def test_production_code_imports_marketdata_only_through_the_public_surface() -> None:
+    """No cross-context caller may import a ``service.marketdata.<member>`` path.
+
+    Value: protects=the Phase 5b public-surface boundary against a
+        silent revert to deep imports (the static context guard
+        resolves lazy surface imports to their owners, so a deep revert
+        would pass it); fails_when=any production module outside
+        service/marketdata imports a member module directly, absolutely
+        or relatively; why_new=the flat-to-package move created the
+        deep paths this test pins; seam=none (AST only); no_claim=
+        runtime import behavior (the fresh-process probes pin that
+        separately).
+    """
+    offenders: list[str] = []
+    for path in _production_paths():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        offenders.extend(_deep_marketdata_imports(path, tree))
+    assert not offenders, (
+        "production code must use the service.marketdata public surface: "
+        + "; ".join(offenders)
+    )
+
+
+def test_deep_marketdata_imports_catches_relative_member_imports() -> None:
+    """A relative member import from a sibling package must be flagged.
+
+    Value: protects=the public-surface AST guard against a
+        relative-import bypass (``from ..marketdata.data import ...``
+        from ``service/dca/`` resolves to the same member path the
+        absolute form is caught for); fails_when=
+        _deep_marketdata_imports ignores ``ImportFrom`` level; why_new=
+        the config guard shipped matching only the absolute prefix, so
+        a relative deep import evaded it while the context guard still
+        passed; seam=none (synthetic AST, no file on disk);
+        no_claim=dynamic importlib/__import__ access (no production
+        caller).
+    """
+    path = BACKEND_DIR / "service" / "dca" / "synthetic.py"
+    offenders = _deep_marketdata_imports(
+        path, ast.parse("from ..marketdata.data import Data\n")
+    )
+    assert offenders == [
+        "service/dca/synthetic.py: from service.marketdata.data import ..."
+    ]
+    # The public surface itself, even relatively, is allowed.
+    assert (
+        _deep_marketdata_imports(path, ast.parse("from ..marketdata import Data\n"))
+        == []
+    )
+    assert (
+        _deep_marketdata_imports(
+            path, ast.parse("from service.marketdata import Data\n")
+        )
+        == []
+    )
+    # Importing a member by name from the package itself is a deep import,
+    # absolutely and relatively.
+    assert _deep_marketdata_imports(
+        path, ast.parse("from service.marketdata import data\n")
+    ) == ["service/dca/synthetic.py: from service.marketdata import data ..."]
+    assert _deep_marketdata_imports(
+        path, ast.parse("from ..marketdata import indicators\n")
+    ) == ["service/dca/synthetic.py: from service.marketdata import indicators ..."]
+    # A bare package import is not a member import.
+    assert (
+        _deep_marketdata_imports(path, ast.parse("import service.marketdata\n")) == []
+    )
+    assert _deep_marketdata_imports(
+        path, ast.parse("import service.marketdata.data\n")
+    ) == ["service/dca/synthetic.py: import service.marketdata.data"]

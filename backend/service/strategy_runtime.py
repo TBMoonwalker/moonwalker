@@ -20,7 +20,7 @@ from service.accumulation.strategy import (
     parse_accumulation_strategy_document,
 )
 from service.database import run_sqlite_write_with_retry
-from service.indicators import Indicators
+from service.marketdata import Indicators
 from tortoise.exceptions import BaseORMException, ConfigurationError
 
 logging = helper.LoggerFactory.get_logger("logs/strategies.log", "strategy_runtime")
@@ -635,7 +635,7 @@ async def _resolve_value_node(
 async def _condition_frame(context: EvaluationContext, length: int) -> Any:
     """Align both replay and live graph evaluation to closed base candles only."""
     import pandas as pd
-    from service.data_timeframes import timeframe_to_milliseconds
+    from service.marketdata import timeframe_to_milliseconds
 
     key = ("condition_frame", length)
     if key not in context.memo:

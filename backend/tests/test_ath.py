@@ -1,6 +1,6 @@
 import ccxt.async_support as ccxt
 import pytest
-from service.ath import AthService
+from service.marketdata.ath import AthService
 
 
 @pytest.mark.asyncio

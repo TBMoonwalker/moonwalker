@@ -16,10 +16,9 @@ from service.config import (
     resolve_history_lookback_days,
     resolve_timeframe,
 )
-from service.data import Data
-from service.data_timeframes import timeframe_to_seconds
 from service.database import run_sqlite_write_with_retry
 from service.dca import Dca
+from service.marketdata import Data, timeframe_to_seconds
 from service.strategy_capability import (
     get_configured_strategy_history_lookback_days,
     get_configured_strategy_min_history_candles,

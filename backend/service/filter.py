@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from service.coin_market_cap import (
+from service.marketdata import (
     CoinMarketCapRankService,
     MarketCapRankLookup,
     coin_market_cap_rank_service,

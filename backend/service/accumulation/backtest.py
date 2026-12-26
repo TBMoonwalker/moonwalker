@@ -127,7 +127,7 @@ async def run_accumulation_backtest(
     chart_indicators = []
     graph = getattr(parameters, "condition_graph", None)
     if graph:
-        from service.indicators import Indicators
+        from service.marketdata import Indicators
         from service.strategy_chart_indicators import StrategyChartIndicatorBuilder
 
         builder = StrategyChartIndicatorBuilder(symbol, parameters.timeframe)
