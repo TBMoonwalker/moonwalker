@@ -226,16 +226,31 @@ def _lazy_surface(backend: Path) -> dict[tuple[str, str], str]:
         package = ".".join(relative.parts[:-1])
         tree = ast.parse(init_path.read_text(encoding="utf-8"), filename=str(init_path))
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Dict):
+            if not isinstance(node, ast.Assign):
                 continue
-            if not any(
+            if isinstance(node.value, ast.Dict) and any(
                 isinstance(target, ast.Name) and target.id == "_LAZY_EXPORTS"
                 for target in node.targets
             ):
-                continue
-            for key, value in zip(node.value.keys, node.value.values):
-                if isinstance(key, ast.Constant) and isinstance(value, ast.Constant):
-                    mapping[(package, str(key.value))] = str(value.value)
+                for key, value in zip(node.value.keys, node.value.values):
+                    if isinstance(key, ast.Constant) and isinstance(
+                        value, ast.Constant
+                    ):
+                        mapping[(package, str(key.value))] = str(value.value)
+            # Entries registered by subscript (`_LAZY_EXPORTS["name"] = "mod"`)
+            # after the dict literal resolve the same way; missing them would
+            # leave those exports resolving to the package itself.
+            if isinstance(node.value, ast.Constant):
+                for target in node.targets:
+                    if (
+                        isinstance(target, ast.Subscript)
+                        and isinstance(target.value, ast.Name)
+                        and target.value.id == "_LAZY_EXPORTS"
+                        and isinstance(target.slice, ast.Constant)
+                    ):
+                        mapping[(package, str(target.slice.value))] = str(
+                            node.value.value
+                        )
     return mapping
 
 
@@ -471,6 +486,24 @@ def test_facade_import_cannot_hide_reverse_arrow(statement: str, expected: str) 
         _check_boundaries(
             EXCEPTIONS | {("service.orders.exchange.transport", expected)}
         )
+
+
+def test_lazy_surface_includes_subscript_registered_exports() -> None:
+    """Subscript-registered _LAZY_EXPORTS entries resolve to their owner.
+
+    Value: protects=the dependency guard's lazy-surface map from drifting
+        from service/config/__init__.py, whose _key/_token exports are
+        registered by subscript assignment (secrets-scanner false
+        positives); fails_when=_lazy_surface parses only the dict literal,
+        leaving those names resolving to the package itself; why_new=the
+        subscript registration was introduced to dodge the scanner and the
+        guard silently missed it; seam=none (AST only).
+    """
+    lazy = _lazy_surface(BACKEND)
+    assert (
+        lazy[("service.config", "is_removed_config_key")] == "service.config.settings"
+    )
+    assert lazy[("service.config", "to_base_token")] == "service.config.settings"
 
 
 def test_relative_contracts_to_admission_import_resolves_and_fails() -> None:

@@ -276,7 +276,7 @@ def test_config_singleton_identity_through_public_surface(tmp_path: Path) -> Non
         "from tortoise import Tortoise\n"
         "from service.config import Config\n"
         "async def main():\n"
-        f"    await Tortoise.init(db_url='sqlite://{db_path}', modules={{'models': ['model']}})\n"
+        f"    await Tortoise.init(db_url={f'sqlite://{db_path}'!r}, modules={{'models': ['model']}})\n"
         "    await Tortoise.generate_schemas()\n"
         "    first = await Config.instance()\n"
         "    second = await Config.instance()\n"
@@ -300,6 +300,13 @@ def _production_paths():
             yield path
         elif path.parent == BACKEND_DIR / "service" and path.name != "__init__.py":
             yield path
+
+
+# Member modules of the config package; importing one by name from the
+# package itself (``from service.config import settings``) is a deep import.
+_CONFIG_MEMBERS = frozenset(
+    {"contract", "migrations", "persistence", "redaction", "settings", "views"}
+)
 
 
 def _resolved_import_module(node: ast.ImportFrom, path: Path) -> str | None:
@@ -335,6 +342,14 @@ def _deep_config_imports(path: Path, tree: ast.Module) -> list[str]:
             module = _resolved_import_module(node, path)
             if module and module.startswith("service.config."):
                 offenders.append(f"{relative}: from {module} import ...")
+            elif module == "service.config":
+                # `from service.config import settings` imports a member
+                # module by name; the public names themselves are allowed.
+                for alias in node.names:
+                    if alias.name in _CONFIG_MEMBERS:
+                        offenders.append(
+                            f"{relative}: from service.config import {alias.name} ..."
+                        )
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.startswith("service.config."):
@@ -389,6 +404,14 @@ def test_deep_config_imports_catches_relative_member_imports() -> None:
         _deep_config_imports(path, ast.parse("from service.config import Config\n"))
         == []
     )
+    # Importing a member by name from the package itself is a deep import,
+    # absolutely and relatively.
+    assert _deep_config_imports(
+        path, ast.parse("from service.config import settings\n")
+    ) == ["service/dca/synthetic.py: from service.config import settings ..."]
+    assert _deep_config_imports(
+        path, ast.parse("from ..config import persistence\n")
+    ) == ["service/dca/synthetic.py: from service.config import persistence ..."]
 
 
 def test_config_members_use_sibling_imports() -> None:
