@@ -4,10 +4,12 @@
 
 ### Phase 5 prerequisite — live candle snapshots
 
-**Ready for implementation (P2)** — [Execution plan](#live-candle-snapshot-execution-plan)
-for `codex/phase-5-live-candle-snapshots`. Complete this wiring change in
-one PR before Phase 5b. Leave the nine existing market data modules, replay
-and watcher files in place. Keep their packaging and consolidation separate.
+**Implemented on `codex/phase-5-live-candle-snapshots` (pending shipment)** —
+[Execution plan](#live-candle-snapshot-execution-plan) for this branch.
+The wiring change is complete in one PR before Phase 5b. The nine existing
+market data modules, replay and watcher files stay in place. Keep their
+packaging and consolidation separate. Remaining sign-off: E2E CI on the PR
+and recording the green merge commit before starting Phase 5b (step 6).
 
 **Goal** — Follow the [D5 design](docs/designs/backend-target-architecture.md#serviceorchestration-phase-5-d5-answered-2026-12-19-option-a).
 Charts (`service/data.py`) and replay (`service/replay_candles.py`) must read
@@ -17,20 +19,20 @@ may import orchestration, even lazily.
 
 #### Live candle snapshot execution plan
 
-1. [ ] **Pin the baseline.** Run the focused command below. Trace
+1. [x] **Pin the baseline.** Run the focused command below. Trace
    `Watcher.__init__`, `set_active_runtime_state` and
    `WatcherRuntimeState.get_live_candle` through both consumers.
    Preserve the distinct timestamp rules in the acceptance cases below.
    Record the two direct imports of `service.watcher_runtime` and the
    current dependency matrix.
-2. [ ] **Introduce the market-data API.** Proposed placement:
+2. [x] **Introduce the market-data API.** Proposed placement:
    `backend/service/marketdata/live_candles.py` with a minimal lazy
    `service.marketdata` public surface. Expose a synchronous
    `get_live_candle_snapshot(symbol)` and a typed way for the composition
    root to bind and unbind a reader. Store only the callback. Do not copy
    the watcher state into another cache or create a watcher during import.
    Return `None` if no reader is bound.
-3. [ ] **Wire the application lifecycle.** In `backend/app.py`, bind
+3. [x] **Wire the application lifecycle.** In `backend/app.py`, bind
    `Watcher.get_live_candle_snapshot` when the watcher is constructed,
    before its asynchronous initialization. Resolve the active state on
    every read. Capturing a particular runtime instance or its candle
@@ -38,13 +40,13 @@ may import orchestration, even lazily.
    binding on shutdown and failed startup. Verify that early reconciliation
    and repair-only startup work without a watcher or a previous session's
    candles.
-4. [ ] **Switch both consumers together.** Replace the watcher imports
+4. [x] **Switch both consumers together.** Replace the watcher imports
    in `data.py` and `replay_candles.py` with the public reader. Preserve
    `build_live_candle_payload`, `_get_live_archive_row` and merge behavior.
    Review existing monkeypatches and add a shared integration test that
    exercises both consumers through the real binding without replacing
    their imported functions.
-5. [ ] **Enforce the boundary.** In `test_context_dependency_guards.py`,
+5. [x] **Enforce the boundary.** In `test_context_dependency_guards.py`,
    register the new module under `MEMBERS["marketdata"]`. Replace the
    two allowed watcher edges in `test_context_boundaries` with an assertion
    that no context outside entry and orchestration imports orchestration.
