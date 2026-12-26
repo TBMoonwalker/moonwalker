@@ -143,6 +143,10 @@ All notable changes to Moonwalker are documented in this file.
   cost when exchange rounding trimmed the reported amount, and refuses
   balance-capped or over-reported remainders instead of dropping
   inventory.
+- **A CSV import is never re-imported after its deal closes.** Each import
+  now records a durable identity that survives the close, including for
+  imports made before this change, so a restart cannot recreate closed
+  holdings as a fresh deal.
 - **Combined limit-plus-market partial sells recover after a restart.**
   When both legs of a sell fill and the process stops before the sale is
   recorded, startup recovery now books each leg exactly once instead of
