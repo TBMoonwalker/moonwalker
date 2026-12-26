@@ -101,6 +101,26 @@ otherwise double-count the effect on recovery. Recovery validation
 (`validate_repair_target_in_transaction`) blocks a repair from mutating a
 different deal or TP order.
 
+### TP arming and cancellation across a restart
+
+`persist_tp_limit_arming` and `persist_tp_limit_cancellation` commit the
+trade-row update (arming metadata, or clearing it with any partial-fill
+booking) and the `PERSISTED` marking in one transaction. An interruption
+after the persisted marker runs but before commit rolls both back, leaving
+the intent `ACCEPTED` and the trade unchanged. Startup reconciliation with
+a fresh lifecycle then applies verified exchange evidence exactly once to
+the original deal: an open `LIMIT_SELL` re-arms the TP (exact order id,
+price and amount, armed timestamp set, no sell execution or proceeds), and
+a confirmed `CANCEL` clears the TP metadata — a zero fill leaves totals and
+executions unchanged, while a partial fill books one sell execution and
+increases sold quantity and proceeds by the filled amount and cost. A
+second startup inspects nothing, and replaying the identical request
+through `PlacementWorkflow.begin` returns the completed intent unclaimed:
+no new intent, no second completion, and no further create or cancel call.
+An already `QUARANTINED` cancellation is never auto-resolved at startup —
+the summary reports `ready=False` with the operation in `action_required` —
+and only verified operator repair may apply its fill.
+
 ### Minimum-notional TP pre-arm rejections
 
 A proactive TP limit sell that the exchange would reject for
