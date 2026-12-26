@@ -6,6 +6,13 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Added
 
+- **Restart proof for take-profit arming and cancellation.** Tests now prove
+  that an interruption before a take-profit change is committed rolls the
+  trade and its journal back together, and that startup applies verified
+  exchange evidence exactly once — re-arming an open take-profit, clearing
+  a confirmed cancellation, and booking a partial fill once — without
+  placing or cancelling a second order. A quarantined cancellation stays
+  fail-closed until verified operator repair.
 - **A map of the Python backend for contributors.** A new architecture
   overview lays out the backend's layers, the trade-mode execution boundary,
   the key classes and coupling hotspots, and how to reproduce the measured

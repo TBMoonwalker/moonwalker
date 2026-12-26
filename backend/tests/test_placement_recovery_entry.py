@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock
 
 import model
 import pytest
+import service.orders.contracts.order_persistence as order_persistence_module
 import service.orders.placement.recovery_entry as entry_module
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.placement.intents import (
@@ -38,6 +39,11 @@ from service.orders.placement.reconciliation import (
 from service.orders.placement.recovery_entry import (
     PlacementRecoveryEntry,
     PlacementRecoveryLifecycle,
+)
+from service.orders.placement.repair import PlacementRepairConflict
+from service.orders.placement.workflow import (
+    PlacementStartStatus,
+    PlacementWorkflow,
 )
 from tortoise import Tortoise
 
@@ -306,6 +312,7 @@ class _TpCcxtStub:
         self.order = order
         self.fetch_calls: list[tuple[str, str]] = []
         self.create_calls: list[Any] = []
+        self.cancel_calls: list[Any] = []
         self.close_calls = 0
 
     def market(self, symbol: str) -> dict[str, Any]:
@@ -321,6 +328,10 @@ class _TpCcxtStub:
     async def create_order(self, *args: Any, **kwargs: Any) -> Any:
         self.create_calls.append((args, kwargs))
         raise AssertionError("startup recovery must never submit an order")
+
+    async def cancel_order(self, *args: Any, **kwargs: Any) -> Any:
+        self.cancel_calls.append((args, kwargs))
+        raise AssertionError("startup recovery must never cancel an order")
 
     async def close(self) -> None:
         self.close_calls += 1
@@ -431,6 +442,559 @@ async def test_entry_reconciles_open_tp_limit_sell_through_real_lifecycle(
         assert stub.fetch_calls == [("tp-1", "BTC/USDC")]
         assert stub.create_calls == []
         assert stub.close_calls == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+class _PreCommitInterruption(RuntimeError):
+    """Test-only interruption raised inside a persistence transaction."""
+
+
+def _tp_restart_config() -> dict[str, Any]:
+    """Return the one config used for seeding, recovery, and retry."""
+    return {"exchange": "binance", "market": "spot", "dry_run": False}
+
+
+async def _seed_tp_restart_history(*, deal_id: str = "tp-restart-deal") -> None:
+    """Seed one completed buy history row for the restart deal."""
+    await model.Trades.create(
+        timestamp="1778000000000",
+        ordersize=20.0,
+        fee=0.0,
+        precision=8,
+        amount=2.0,
+        amount_fee=0.0,
+        price=10.0,
+        symbol="BTC/USDC",
+        orderid="original-buy",
+        bot="test",
+        ordertype="market",
+        baseorder=True,
+        safetyorder=False,
+        order_count=0,
+        so_percentage=None,
+        direction="long",
+        side="buy",
+        deal_id=deal_id,
+    )
+
+
+async def _seed_tp_restart_open_trade(
+    *, deal_id: str = "tp-restart-deal", armed: bool
+) -> None:
+    """Seed the open deal, with TP metadata only when ``armed`` is set."""
+    tp_fields: dict[str, Any] = {}
+    if armed:
+        tp_fields = {
+            "tp_limit_order_id": "tp-1",
+            "tp_limit_order_price": 11.0,
+            "tp_limit_order_amount": 2.0,
+            "tp_limit_order_armed_at": "2026-12-26T00:00:00+00:00",
+        }
+    await model.OpenTrades.create(
+        symbol="BTC/USDC",
+        deal_id=deal_id,
+        amount=2.0,
+        cost=20.0,
+        current_price=10.0,
+        tp_price=11.0,
+        avg_price=10.0,
+        execution_history_complete=True,
+        **tp_fields,
+    )
+
+
+def _trade_snapshot(trade: Any) -> dict[str, Any]:
+    """Capture the trade fields a TP write may change, for exact comparison."""
+    return {
+        "tp_limit_order_id": trade.tp_limit_order_id,
+        "tp_limit_order_price": trade.tp_limit_order_price,
+        "tp_limit_order_amount": trade.tp_limit_order_amount,
+        "tp_limit_order_armed_at": trade.tp_limit_order_armed_at,
+        "sold_amount": trade.sold_amount,
+        "sold_proceeds": trade.sold_proceeds,
+        "amount": trade.amount,
+        "cost": trade.cost,
+    }
+
+
+async def _prepare_accepted_tp_intent(
+    order: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    exchange_order_id: str = "tp-1",
+    **begin_kwargs: Any,
+) -> Any:
+    """Prepare, claim, and accept one intent through the real intent service."""
+    service = PlacementIntentService()
+    preparation = await service.prepare(order, config, **begin_kwargs)
+    assert preparation.operation_id is not None
+    assert await service.claim_submission(preparation.operation_id) is True
+    await service.transition(
+        preparation.operation_id,
+        PlacementIntentState.ACCEPTED,
+        exchange_order_id=exchange_order_id,
+    )
+    intent = await model.PlacementIntent.get(operation_id=preparation.operation_id)
+    assert intent.state == PlacementIntentState.ACCEPTED.value
+    assert intent.exchange_order_id == exchange_order_id
+    return intent
+
+
+async def _assert_interrupted_before_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    operation_id: str,
+    invoke: Callable[[], Any],
+) -> None:
+    """Raise after the persisted marker runs, proving the write rolls back.
+
+    The patched marker first awaits the original marker on the live
+    transaction connection, so the trade update and the intent marking are
+    both in flight before the interruption; only a pre-commit rollback can
+    leave both uncommitted.
+    """
+    original_marker = order_persistence_module.mark_placement_persisted_in_transaction
+    hook_calls: list[str | None] = []
+
+    async def interrupted_marker(
+        operation_id_arg: str | None, connection: Any, **kwargs: Any
+    ) -> None:
+        hook_calls.append(operation_id_arg)
+        await original_marker(operation_id_arg, connection, **kwargs)
+        raise _PreCommitInterruption("interrupted before commit")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            order_persistence_module,
+            "mark_placement_persisted_in_transaction",
+            interrupted_marker,
+        )
+        with pytest.raises(_PreCommitInterruption, match="interrupted before commit"):
+            await invoke()
+    assert hook_calls == [operation_id]
+
+
+async def _assert_startup_recovers_exactly_once(
+    monkeypatch: pytest.MonkeyPatch,
+    stub: _TpCcxtStub,
+    config: dict[str, Any],
+    *,
+    operation_id: str,
+    order_factory: Callable[[], dict[str, Any]],
+    begin_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    """Run startup twice and retry the identical request through the workflow.
+
+    The first fresh lifecycle must complete the original intent from verified
+    exchange evidence; the second must inspect nothing and the workflow retry
+    must return the completed intent unclaimed, with no new intent, no
+    exchange submission or cancellation, and unchanged trade state.
+    """
+    first_lifecycle = _lifecycle_with_ccxt_stub(stub, monkeypatch)
+    summary = await PlacementRecoveryEntry(
+        lifecycle=first_lifecycle
+    ).reconcile_placement_intents(config)
+    assert summary.ready is True
+    assert summary.inspected == 1
+    assert summary.completed == 1
+    assert summary.rejected == 0
+    assert summary.quarantined == 0
+    assert summary.action_required == ()
+    assert summary.remaining == 0
+
+    intent = await model.PlacementIntent.get(operation_id=operation_id)
+    assert intent.state == PlacementIntentState.COMPLETED.value
+    assert intent.exchange_order_id == "tp-1"
+    snapshot = _trade_snapshot(await model.OpenTrades.get(symbol="BTC/USDC"))
+    assert stub.fetch_calls == [("tp-1", "BTC/USDC")]
+    assert stub.create_calls == []
+    assert stub.cancel_calls == []
+    assert stub.close_calls == 1
+
+    second_lifecycle = _lifecycle_with_ccxt_stub(stub, monkeypatch)
+    second_summary = await PlacementRecoveryEntry(
+        lifecycle=second_lifecycle
+    ).reconcile_placement_intents(config)
+    assert second_summary.ready is True
+    assert second_summary.inspected == 0
+    assert second_summary.completed == 0
+    assert second_summary.action_required == ()
+    assert second_summary.remaining == 0
+    assert stub.fetch_calls == [("tp-1", "BTC/USDC")]
+    assert stub.create_calls == []
+    assert stub.cancel_calls == []
+    assert stub.close_calls == 2
+
+    start = await PlacementWorkflow().begin(order_factory(), config, **begin_kwargs)
+    assert start.status == PlacementStartStatus.COMPLETED
+    assert start.completed is True
+    assert start.claimed is False
+    assert start.operation_id == operation_id
+    assert start.state == PlacementIntentState.COMPLETED.value
+    assert await model.PlacementIntent.all().count() == 1
+    assert _trade_snapshot(await model.OpenTrades.get(symbol="BTC/USDC")) == snapshot
+    assert stub.create_calls == []
+    assert stub.cancel_calls == []
+    return snapshot
+
+
+def _arming_order() -> dict[str, Any]:
+    """Return a fresh arming request for the original TP limit sell."""
+    return {
+        "operation_id": "tp-arm-restart",
+        "symbol": "BTC/USDC",
+        "deal_id": "tp-restart-deal",
+        "limit_price": 11.0,
+        "total_amount": 2.0,
+    }
+
+
+def _cancel_order() -> dict[str, Any]:
+    """Return a fresh cancellation request for the original armed TP order."""
+    return {
+        "operation_id": "tp-cancel-restart",
+        "symbol": "BTC/USDC",
+        "deal_id": "tp-restart-deal",
+    }
+
+
+# Value: protects=TP arming rolls back trade and journal together when
+#     interrupted inside the persistence transaction, then startup recovery
+#     re-arms the original order exactly once from verified evidence;
+#     fails_when=the arming write commits partially, startup resubmits or
+#     books a sell, or a workflow retry claims a second submission;
+#     why_new=existing persistence tests retry within one session and the
+#     existing recovery test starts from an un-interrupted accepted intent;
+#     seam=CCXT boundary only; reconciler, persistence and transitions are real.
+@pytest.mark.asyncio
+async def test_tp_arming_rollback_recovers_once_through_startup_after_restart(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupted arming write rolls back, then startup re-arms once."""
+    database_path = tmp_path / "tp-arming-restart.sqlite"
+    await Tortoise.init(
+        db_url=f"sqlite://{database_path}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        config = _tp_restart_config()
+        operation_id = "tp-arm-restart"
+        begin_kwargs: dict[str, Any] = {
+            "action": PlacementAction.LIMIT_SELL,
+            "side": "sell",
+            "order_type": "limit",
+            "requested_quote": 22.0,
+            "requested_amount": 2.0,
+        }
+        await _seed_tp_restart_history()
+        await _seed_tp_restart_open_trade(armed=False)
+        initial_snapshot = _trade_snapshot(
+            await model.OpenTrades.get(symbol="BTC/USDC")
+        )
+        assert initial_snapshot["tp_limit_order_id"] is None
+        assert initial_snapshot["tp_limit_order_armed_at"] is None
+
+        intent = await _prepare_accepted_tp_intent(
+            _arming_order(), config, **begin_kwargs
+        )
+        assert intent.requested_amount == pytest.approx(2.0)
+        assert intent.deal_id == "tp-restart-deal"
+
+        async def invoke_arming() -> bool:
+            return await order_persistence_module.persist_tp_limit_arming(
+                "BTC/USDC",
+                order_id="tp-1",
+                price=11.0,
+                amount=2.0,
+                placement_operation_id=operation_id,
+            )
+
+        await _assert_interrupted_before_commit(
+            monkeypatch, operation_id, invoke_arming
+        )
+
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.ACCEPTED.value
+        assert (
+            _trade_snapshot(await model.OpenTrades.get(symbol="BTC/USDC"))
+            == initial_snapshot
+        )
+        assert await model.TradeExecutions.all().count() == 0
+
+        open_order = {
+            "id": "tp-1",
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "type": "limit",
+            "status": "open",
+            "filled": 0.0,
+            "amount": 2.0,
+            "price": 11.0,
+            "average": 0.0,
+            "cost": 0.0,
+        }
+        stub = _TpCcxtStub(open_order)
+        snapshot = await _assert_startup_recovers_exactly_once(
+            monkeypatch,
+            stub,
+            config,
+            operation_id=operation_id,
+            order_factory=_arming_order,
+            begin_kwargs=begin_kwargs,
+        )
+
+        assert snapshot["tp_limit_order_id"] == "tp-1"
+        assert snapshot["tp_limit_order_price"] == pytest.approx(11.0)
+        assert snapshot["tp_limit_order_amount"] == pytest.approx(2.0)
+        assert snapshot["tp_limit_order_armed_at"] is not None
+        assert snapshot["sold_amount"] == pytest.approx(0.0)
+        assert snapshot["sold_proceeds"] == pytest.approx(0.0)
+        assert await model.TradeExecutions.all().count() == 0
+        assert await model.Trades.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=TP cancellation rolls back trade, executions and journal
+#     together when interrupted inside the persistence transaction, then
+#     startup recovery clears the TP exactly once (zero fill unchanged;
+#     partial fill booked once) from verified cancellation evidence;
+#     fails_when=the cancellation write commits partially, startup
+#     resubmits or cancels, or a workflow retry double-books the fill;
+#     why_new=existing cancellation restart coverage goes through operator
+#     repair, never the full rollback-to-startup sequence;
+#     seam=CCXT boundary only; reconciler, persistence and transitions are real.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filled", "average", "cost", "expected_sold", "expected_proceeds"),
+    [
+        pytest.param(0.0, 0.0, 0.0, 0.0, 0.0, id="zero-fill"),
+        pytest.param(0.4, 11.0, 4.4, 0.4, 4.4, id="partial-fill"),
+    ],
+)
+async def test_tp_cancellation_rollback_recovers_once_through_startup_after_restart(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    filled: float,
+    average: float,
+    cost: float,
+    expected_sold: float,
+    expected_proceeds: float,
+) -> None:
+    """An interrupted cancellation write rolls back, then startup clears once."""
+    database_path = tmp_path / "tp-cancellation-restart.sqlite"
+    await Tortoise.init(
+        db_url=f"sqlite://{database_path}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        config = _tp_restart_config()
+        operation_id = "tp-cancel-restart"
+        begin_kwargs: dict[str, Any] = {
+            "action": PlacementAction.CANCEL,
+            "side": "sell",
+            "order_type": "limit",
+            "requested_amount": 2.0,
+            "exchange_order_id": "tp-1",
+        }
+
+        def canceled_evidence() -> dict[str, Any]:
+            return {
+                "id": "tp-1",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "status": "canceled",
+                "filled": filled,
+                "amount": 2.0,
+                "price": 11.0,
+                "average": average,
+                "cost": cost,
+                "timestamp": 1742000000123,
+            }
+
+        await _seed_tp_restart_history()
+        await _seed_tp_restart_open_trade(armed=True)
+        initial_snapshot = _trade_snapshot(
+            await model.OpenTrades.get(symbol="BTC/USDC")
+        )
+        assert initial_snapshot["tp_limit_order_id"] == "tp-1"
+        assert initial_snapshot["sold_amount"] == pytest.approx(0.0)
+
+        intent = await _prepare_accepted_tp_intent(
+            _cancel_order(), config, **begin_kwargs
+        )
+        assert intent.requested_amount == pytest.approx(2.0)
+        assert intent.deal_id == "tp-restart-deal"
+
+        async def invoke_cancellation() -> bool:
+            return await order_persistence_module.persist_tp_limit_cancellation(
+                "BTC/USDC",
+                canceled_evidence(),
+                placement_operation_id=operation_id,
+            )
+
+        await _assert_interrupted_before_commit(
+            monkeypatch, operation_id, invoke_cancellation
+        )
+
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.ACCEPTED.value
+        assert (
+            _trade_snapshot(await model.OpenTrades.get(symbol="BTC/USDC"))
+            == initial_snapshot
+        )
+        assert await model.TradeExecutions.all().count() == 0
+
+        stub = _TpCcxtStub(canceled_evidence())
+        snapshot = await _assert_startup_recovers_exactly_once(
+            monkeypatch,
+            stub,
+            config,
+            operation_id=operation_id,
+            order_factory=_cancel_order,
+            begin_kwargs=begin_kwargs,
+        )
+
+        assert snapshot["tp_limit_order_id"] is None
+        assert snapshot["tp_limit_order_price"] is None
+        assert snapshot["tp_limit_order_amount"] is None
+        assert snapshot["tp_limit_order_armed_at"] is None
+        assert snapshot["sold_amount"] == pytest.approx(expected_sold)
+        assert snapshot["sold_proceeds"] == pytest.approx(expected_proceeds)
+        assert await model.Trades.all().count() == 1
+        if filled == 0.0:
+            assert await model.TradeExecutions.all().count() == 0
+        else:
+            assert await model.TradeExecutions.all().count() == 1
+            execution = await model.TradeExecutions.first()
+            assert execution is not None
+            assert execution.deal_id == "tp-restart-deal"
+            assert execution.symbol == "BTC/USDC"
+            assert execution.side == "sell"
+            assert execution.role == "partial_sell"
+            assert execution.price == pytest.approx(11.0)
+            assert execution.amount == pytest.approx(0.4)
+            assert execution.ordersize == pytest.approx(4.4)
+            assert execution.order_id == "tp-1"
+            assert execution.order_type == "limit"
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=an already quarantined TP cancellation stays fail-closed
+#     at startup (ready=False, operation in action_required, no lookup or
+#     accounting) and only verified operator repair applies the fill once;
+#     fails_when=startup auto-resolves a quarantined row, resets its journal
+#     state to force a retry, or repair double-books the fill;
+#     why_new=the handled-failure repair restart proof lives in
+#     test_placement_repair.py; no proof pinned the startup gate for an
+#     already-quarantined row through the real entry;
+#     seam=CCXT boundary only; reconciler, repair and persistence are real.
+@pytest.mark.asyncio
+async def test_quarantined_tp_cancel_stays_fail_closed_until_verified_repair(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Startup must not move a quarantined cancel; verified repair books it once."""
+    database_path = tmp_path / "tp-cancel-quarantined.sqlite"
+    await Tortoise.init(
+        db_url=f"sqlite://{database_path}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        config = _tp_restart_config()
+        operation_id = "tp-cancel-restart"
+        begin_kwargs: dict[str, Any] = {
+            "action": PlacementAction.CANCEL,
+            "side": "sell",
+            "order_type": "limit",
+            "requested_amount": 2.0,
+            "exchange_order_id": "tp-1",
+        }
+        canceled_evidence = {
+            "id": "tp-1",
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "status": "canceled",
+            "filled": 0.4,
+            "amount": 2.0,
+            "price": 11.0,
+            "average": 11.0,
+            "cost": 4.4,
+            "timestamp": 1742000000123,
+        }
+        await _seed_tp_restart_history()
+        await _seed_tp_restart_open_trade(armed=True)
+        initial_snapshot = _trade_snapshot(
+            await model.OpenTrades.get(symbol="BTC/USDC")
+        )
+        intent = await _prepare_accepted_tp_intent(
+            _cancel_order(), config, **begin_kwargs
+        )
+        await PlacementIntentService().transition(
+            operation_id,
+            PlacementIntentState.QUARANTINED,
+            reason_code="tp_cancellation_persistence_failed",
+        )
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.QUARANTINED.value
+
+        stub = _TpCcxtStub(canceled_evidence)
+        for _ in range(2):
+            lifecycle = _lifecycle_with_ccxt_stub(stub, monkeypatch)
+            summary = await PlacementRecoveryEntry(
+                lifecycle=lifecycle
+            ).reconcile_placement_intents(config)
+            assert summary.ready is False
+            assert summary.inspected == 0
+            assert summary.completed == 0
+            assert summary.rejected == 0
+            assert summary.quarantined == 1
+            assert summary.action_required == (operation_id,)
+            assert summary.remaining == 0
+            await intent.refresh_from_db()
+            assert intent.state == PlacementIntentState.QUARANTINED.value
+            assert (
+                _trade_snapshot(await model.OpenTrades.get(symbol="BTC/USDC"))
+                == initial_snapshot
+            )
+            assert await model.TradeExecutions.all().count() == 0
+            assert stub.fetch_calls == []
+            assert stub.create_calls == []
+            assert stub.cancel_calls == []
+
+        repair_lifecycle = _lifecycle_with_ccxt_stub(stub, monkeypatch)
+        repair = PlacementRecoveryEntry(
+            lifecycle=repair_lifecycle
+        ).build_placement_repair()
+        result = await repair.repair(operation_id, config)
+        assert result["status"] == "completed"
+        assert stub.fetch_calls == [("tp-1", "BTC/USDC")]
+        assert stub.create_calls == []
+        assert stub.cancel_calls == []
+
+        await intent.refresh_from_db()
+        assert intent.state == PlacementIntentState.COMPLETED.value
+        snapshot = _trade_snapshot(await model.OpenTrades.get(symbol="BTC/USDC"))
+        assert snapshot["tp_limit_order_id"] is None
+        assert snapshot["tp_limit_order_price"] is None
+        assert snapshot["tp_limit_order_amount"] is None
+        assert snapshot["tp_limit_order_armed_at"] is None
+        assert snapshot["sold_amount"] == pytest.approx(0.4)
+        assert snapshot["sold_proceeds"] == pytest.approx(4.4)
+        assert await model.TradeExecutions.all().count() == 1
+        execution = await model.TradeExecutions.first()
+        assert execution is not None
+        assert execution.price == pytest.approx(11.0)
+        assert execution.amount == pytest.approx(0.4)
+        assert execution.ordersize == pytest.approx(4.4)
+        assert execution.order_id == "tp-1"
+
+        with pytest.raises(PlacementRepairConflict):
+            await repair.repair(operation_id, config)
+        assert await model.TradeExecutions.all().count() == 1
     finally:
         await Tortoise.close_connections()
 
