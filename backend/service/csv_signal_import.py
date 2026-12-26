@@ -39,6 +39,32 @@ class CSVSignalImportService:
         """Return a stable identity for a CSV payload, ignoring outer whitespace."""
         return hashlib.sha256((csv_content or "").strip().encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _legacy_fingerprint(symbol: str, first_entry: dict[str, Any]) -> str:
+        """Identity for a pre-identity import, from its first trade row.
+
+        Imports made before CsvImportIdentity existed stored no content
+        hash, so the migration seeds an identity from the earliest Trades
+        row per symbol. This reproduces that seed from a parsed CSV.
+        """
+        material = (
+            f"legacy:{symbol}:{int(first_entry['timestamp'])}"
+            f":{float(first_entry['amount'])!r}:{float(first_entry['price'])!r}"
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def _identity_hashes(
+        cls, rows_by_symbol: dict[str, list[dict[str, Any]]], content_hash: str
+    ) -> set[str]:
+        """Content hash plus one legacy fingerprint per symbol."""
+        hashes = {content_hash}
+        for symbol, entries in rows_by_symbol.items():
+            if entries:
+                first = sorted(entries, key=lambda row: row["timestamp"])[0]
+                hashes.add(cls._legacy_fingerprint(symbol, first))
+        return hashes
+
     async def is_content_imported(self, csv_content: str, quote_currency: str) -> bool:
         """Return True when this exact CSV content was already imported.
 
@@ -49,9 +75,11 @@ class CSVSignalImportService:
         rows_by_symbol = self._parse_csv_rows(csv_content, quote_currency)
         if not rows_by_symbol:
             return False
-        content_hash = self._content_hash(csv_content)
         return await model.CsvImportIdentity.filter(
-            symbol__in=list(rows_by_symbol.keys()), content_hash=content_hash
+            symbol__in=list(rows_by_symbol.keys()),
+            content_hash__in=self._identity_hashes(
+                rows_by_symbol, self._content_hash(csv_content)
+            ),
         ).exists()
 
     async def import_from_csv(
@@ -182,7 +210,10 @@ class CSVSignalImportService:
                 # after a restart is blocked even when no trade rows remain.
                 if (
                     await model.CsvImportIdentity.filter(
-                        symbol__in=symbols, content_hash=content_hash
+                        symbol__in=symbols,
+                        content_hash__in=self._identity_hashes(
+                            rows_by_symbol, content_hash
+                        ),
                     )
                     .using_db(conn)
                     .exists()

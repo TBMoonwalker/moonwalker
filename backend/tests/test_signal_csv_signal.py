@@ -341,6 +341,86 @@ async def test_csv_signal_restart_after_close_does_not_reimport(
 
 
 @pytest.mark.asyncio
+async def test_csv_signal_upgrade_seeds_legacy_import_identity(
+    tmp_path, monkeypatch
+) -> None:
+    # Value: protects=a pre-upgrade CSV import still blocks re-import
+    # after its deal closes; fails_when=the migration seeds no legacy
+    # identity (empty table); why_new=only post-upgrade imports were
+    # proven; seam=none (real DB + real migration)
+    monkeypatch.chdir(os.path.join(os.path.dirname(__file__), ".."))
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+
+    import model
+    from service.csv_signal_import import CSVSignalImportService
+    from service.database import Database
+
+    csv_content = (
+        "date;symbol;price;amount\n"
+        "18/08/2025 19:32:00;BTC/USDC;117644.41;0.00099153\n"
+        "24/08/2025 15:04:00;BTC/USDC;112170.19;0.03863000\n"
+    )
+    first = sorted(
+        CSVSignalImportService()._parse_csv_rows(csv_content, "USDC")["BTC/USDC"],
+        key=lambda row: row["timestamp"],
+    )[0]
+    # A pre-upgrade import: Trades row present, no identity record yet.
+    await model.Trades.create(
+        timestamp=str(first["timestamp"]),
+        ordersize=first["price"] * first["amount"],
+        fee=0,
+        amount=first["amount"],
+        amount_fee=0,
+        price=first["price"],
+        symbol="BTC/USDC",
+        orderid="legacy-1",
+        bot="bot",
+        ordertype="baseorder",
+        direction="buy",
+        side="buy",
+    )
+
+    database = Database()
+    database.db_url = f"sqlite://{db_path}"
+    await database._ensure_csv_import_identity()
+    await database._ensure_csv_import_identity()  # idempotent
+    assert await model.CsvImportIdentity.all().count() == 1
+
+    # Deal closes after upgrade: Trades deleted, identity must block.
+    await model.Trades.all().delete()
+    plugin = SignalPlugin(asyncio.Queue())
+    plugin.config = {
+        "currency": "USDC",
+        "tp": 1.0,
+        "timeframe": "5m",
+        "signal_settings": '{"csv_source":"/tmp/trades.csv"}',
+    }
+
+    async def fake_load_csv_content(_source: str) -> str:
+        return csv_content
+
+    async def fake_add_history_data_for_symbol(**_kwargs):
+        return True
+
+    async def fake_close() -> None:
+        return None
+
+    monkeypatch.setattr(plugin, "_load_csv_content", fake_load_csv_content)
+    plugin.data = types.SimpleNamespace(
+        add_history_data_for_symbol=fake_add_history_data_for_symbol,
+        close=fake_close,
+    )
+    try:
+        assert await plugin._import_once() is True
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.Trades.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_csv_signal_blocks_import_when_history_prefill_fails(
     tmp_path, monkeypatch
 ) -> None:

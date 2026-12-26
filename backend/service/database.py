@@ -1,6 +1,7 @@
 """Database lifecycle and SQLite resilience helpers."""
 
 import asyncio
+import hashlib
 import os
 import random
 import re
@@ -1274,7 +1275,13 @@ class Database:
         )
 
     async def _ensure_csv_import_identity(self) -> None:
-        """Create the CSV import identity table on existing SQLite databases."""
+        """Create the CSV import identity table and seed legacy imports.
+
+        Pre-identity imports stored no content hash, so seed one legacy
+        fingerprint per symbol from its earliest Trades row. The format
+        mirrors CSVSignalImportService._legacy_fingerprint so a restart
+        after a close still recognizes the CSV as already imported.
+        """
         if not self.db_url.startswith("sqlite://"):
             return
         connection = Tortoise.get_connection("default")
@@ -1288,6 +1295,29 @@ class Database:
             "UNIQUE (symbol, content_hash)"
             ");"
         )
+        _, rows = await connection.execute_query(
+            "SELECT symbol, timestamp, amount, price FROM trades "
+            "ORDER BY CAST(timestamp AS INTEGER) ASC"
+        )
+        seen: set[str] = set()
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        for row in rows:
+            symbol = str(row["symbol"])
+            if symbol in seen:
+                continue
+            seen.add(symbol)
+            first_timestamp = int(row["timestamp"])
+            material = (
+                f"legacy:{symbol}:{first_timestamp}"
+                f":{float(row['amount'])!r}:{float(row['price'])!r}"
+            )
+            content_hash = hashlib.sha256(material.encode("utf-8")).hexdigest()
+            await connection.execute_query(
+                "INSERT OR IGNORE INTO csv_import_identity "
+                "(symbol, content_hash, first_timestamp, imported_at) "
+                "VALUES (?, ?, ?, ?)",
+                [symbol, content_hash, first_timestamp, now_ms],
+            )
 
     async def _ensure_accumulation_custody_columns(self) -> None:
         """Ensure additive custody columns exist on existing SQLite databases."""
