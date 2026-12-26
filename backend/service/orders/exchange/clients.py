@@ -4,7 +4,7 @@ import asyncio
 from typing import Any
 
 import ccxt.async_support as ccxt
-from service.config_views import ExchangeConnectionConfigView
+from service.config import ExchangeConnectionConfigView
 
 
 class ExchangeClientManager:

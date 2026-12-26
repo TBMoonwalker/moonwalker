@@ -74,7 +74,7 @@ import ccxt.async_support as ccxt
 import model
 import pytest
 import pytest_asyncio
-import service.config as config_module
+import service.config.settings as config_module
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.admission.capital_budget import CapitalBudgetService

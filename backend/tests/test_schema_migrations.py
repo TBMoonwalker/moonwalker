@@ -13,7 +13,7 @@ import model
 import pytest
 import pytest_asyncio
 from model import ConfigMigration, SchemaMigration, UnsellableTrades
-from service.config_migrations import SIGNAL_SETTINGS_MIGRATION_VERSION
+from service.config.migrations import SIGNAL_SETTINGS_MIGRATION_VERSION
 from service.database import INERT_CONFIG_MIGRATION_ROW, Database, _is_provably_pre_era
 from service.msv import FLOOR_CONFIG_MIGRATION_ROW
 from service.schema_migrations import (

@@ -7,8 +7,7 @@ from typing import Any, Protocol, cast
 
 import helper
 from service.accumulation.entry import AccumulationEntryService
-from service.config import Config
-from service.config_views import SignalPluginConfigView
+from service.config import Config, SignalPluginConfigView
 
 logging = helper.LoggerFactory.get_logger("logs/signal.log", "signal")
 

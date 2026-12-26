@@ -57,7 +57,7 @@ from typing import Any
 import model
 import pytest
 import pytest_asyncio
-import service.config as config_module
+import service.config.settings as config_module
 from controller import orders as orders_controller
 from httpx import ASGITransport, AsyncClient
 from litestar import Litestar

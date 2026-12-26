@@ -13,21 +13,22 @@ from model import AppConfig, ConfigRevision
 from redis.exceptions import AuthenticationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from service.config_contract import config_contract_defaults
-from service.config_migrations import run_config_migrations
-from service.config_persistence import should_persist_config_value
-from service.config_redaction import redact_config_snapshot
-from service.config_runtime_store import (
-    ConfigEntry,
-    ConfigRuntimeStore,
-    ConfigUpdateAction,
-)
 from service.redis import CONFIG_CHANNEL, redis_client
 from service.signal_settings import serialize_signal_settings
 from service.strategy_capability import filter_supported_strategies
 from service.strategy_catalog import PUBLIC_BUILTIN_SLUGS
 from tortoise.expressions import F
 from tortoise.transactions import in_transaction
+
+from .contract import config_contract_defaults
+from .migrations import run_config_migrations
+from .persistence import (
+    ConfigEntry,
+    ConfigRuntimeStore,
+    ConfigUpdateAction,
+    should_persist_config_value,
+)
+from .redaction import redact_config_snapshot
 
 logging = helper.LoggerFactory.get_logger("logs/config.log", "config")
 RUNTIME_STATUS_KEYS = frozenset(
@@ -58,7 +59,7 @@ async def bump_config_revision(conn: Any, expected: int | None = None) -> int:
     return int(row.revision)
 
 
-BACKEND_ROOT = Path(__file__).resolve().parent.parent
+BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
 # The pre-4.9 trade-mode bridge keys are rejected with the canonical
 # trade_mode replacement: the 4.8.x-and-earlier trade-mode era is no longer a
 # supported restore source, so pre-4.9 backups naming them are refused on

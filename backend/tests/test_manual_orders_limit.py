@@ -57,7 +57,7 @@ import ccxt.async_support as ccxt
 import model
 import pytest
 import pytest_asyncio
-import service.config as config_module
+import service.config.settings as config_module
 from controller import orders as orders_controller
 from service.autopilot import ResolvedTradingPolicy
 from service.config import Config, parse_denylist_tokens

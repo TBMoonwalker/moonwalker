@@ -6,8 +6,7 @@ from litestar.connection import Request
 from litestar.exceptions import SerializationException
 from litestar.handlers import get, post
 from litestar.params import FromPath
-from service.config import Config
-from service.config_redaction import merge_redacted_config_overrides
+from service.config import Config, merge_redacted_config_overrides
 from service.runtime_services import runtime_service_proxy
 
 data = runtime_service_proxy("data")

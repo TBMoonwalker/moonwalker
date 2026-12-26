@@ -1,4 +1,4 @@
-from service.config_views import (
+from service.config.views import (
     DcaRuntimeConfigView,
     ExchangeConnectionConfigView,
     SignalPluginConfigView,

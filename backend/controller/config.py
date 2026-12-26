@@ -13,14 +13,14 @@ from litestar.handlers import get, post, put
 from litestar.params import FromPath, FromQuery, JSONBody
 from model import AppConfig, OpenTrades
 from service.accumulation.config import accumulation_available, configuration_mode_guard
-from service.config import Config
-from service.config_contract import public_config_contract
-from service.config_persistence import should_persist_config_value
-from service.config_redaction import (
+from service.config import (
     REDACTED_SECRET_VALUE,
     SENSITIVE_CONFIG_KEYS,
+    Config,
+    public_config_contract,
     redact_config_value,
     restore_redacted_config_value,
+    should_persist_config_value,
 )
 from service.orders.admission.trading_controls import GLOBAL_TRADING_PAUSED_KEY
 from service.orders.maintenance import trading_maintenance_barrier

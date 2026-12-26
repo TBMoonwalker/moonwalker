@@ -4,7 +4,7 @@ import asyncio
 import os
 
 import pytest
-import service.config as config_module
+import service.config.settings as config_module
 from controller.config import DenySymbolRequest, deny_symbol
 from service.config import Config
 from tortoise import Tortoise

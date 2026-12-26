@@ -30,7 +30,7 @@ async def selection(tmp_path, monkeypatch):
     )
     await Tortoise.generate_schemas()
     monkeypatch.setattr(
-        "service.config.redis_client.publish", AsyncMock(return_value=1)
+        "service.config.settings.redis_client.publish", AsyncMock(return_value=1)
     )
     barrier = TradingMaintenanceBarrier()
     monkeypatch.setattr(accumulation_config, "trading_maintenance_barrier", barrier)

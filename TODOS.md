@@ -2,120 +2,108 @@
 
 ## Next up
 
-### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
+### Backend refactor Phase 5a — configuration package
 
-**Status** — All seven dependency slices have merged. Phase 4 remains
-open for the checks and fixes below. [PR #243](https://github.com/TBMoonwalker/moonwalker/pull/243)
-merged slice #6 at `35924cc9`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51387865530)
-and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51387865118)
-passed on `main`.
+**Implemented on `codex/phase-5a-config` (pending shipment)** — One
+behavior-preserving PR. Follow the [module mapping](docs/designs/backend-target-architecture.md#module-mapping)
+and [migration plan](docs/designs/backend-target-architecture.md#migration-phases).
+Move the seven sources under `backend/service/` into six modules plus a
+lazy `config/__init__.py`. Leave the split of mode validation and
+signal/strategy serialization for Phase 6.
 
-**Next up** — [TP arming and cancellation restart proof](#tp-arming-and-cancellation-restart-proof).
-All three trading P1s and the internal orders guards have merged.
-Keep Phase 4 open until both restart proofs pass and the final architecture
-review is recorded. Keep the local Firefox P1 in its own dependency change.
+| Current source | Target under `backend/service/` |
+| --- | --- |
+| `config.py` | `config/settings.py` |
+| `config_contract.py` | `config/contract.py` |
+| `config_views.py` | `config/views.py` |
+| `config_persistence.py` and `config_runtime_store.py` | `config/persistence.py` |
+| `config_redaction.py` | `config/redaction.py` |
+| `config_migrations.py` | `config/migrations.py` |
 
-#### TP arming and cancellation restart proof
+**Invariant** — Keep one `Config` singleton. Preserve stored keys, types,
+defaults, migration order, revision conflicts, Redis notifications and
+runtime snapshots. Preserve secret masking and restoration, API payloads
+and plugin discovery. No database or configuration format changes.
 
-**Status** — Implemented on `codex/phase-4-tp-restart-proof` (test-only; no
-production changes). Focused verification passed locally on 2026-12-26
-(558 tests, see below). Shipment gate and merge commit pending
-`/gstack-ship`; the final architecture review remains open.
+#### Phase 5a execution plan
 
-**Execution plan** — One test-only PR for both take-profit
-(TP) paths. Start in `backend/tests/test_placement_recovery_entry.py` so
-both tests can reuse `_TpCcxtStub` and `_lifecycle_with_ccxt_stub`.
-Keep production changes separate if a test exposes a defect.
+1. [x] **Inventory and baseline.** Run the focused command below. Search
+   production code, tests, scripts, string patch targets and documentation
+   for all seven paths. Record the current consumers and dependency matrix.
+   Check the configuration imports in startup, controllers and plugins.
+2. [x] **Move the modules together.** Replace the flat `config.py` with
+   the package in the same change. Combine `should_persist_config_value`
+   and the runtime store definitions in `persistence.py` without changing
+   their behavior. Adjust `BACKEND_ROOT` in `settings.py` so directory
+   discovery still starts at `backend/` from any working directory.
+3. [x] **Wire the public API.** Use the lazy export pattern in
+   `service.trading`. Preserve `from service.config import Config` and
+   the helpers, views and contracts used by external callers. Use direct
+   sibling imports internally, including `views` → `settings` for
+   `resolve_timeframe`. Update test patches where names are looked up,
+   including the Redis publisher in `test_accumulation_configuration.py`.
+4. [x] **Pin the boundaries.** Replace the flat module entries in
+   `MEMBERS["config"]` in `test_context_dependency_guards.py` with the six
+   new owners. Compare the before/after graph. Preserve the existing
+   two-way pairs with accumulation, DCA and signals. Keep Phase 4
+   `EXCEPTIONS` empty. Add `backend/tests/test_config_package_guards.py`
+   for lazy imports, curated exports, singleton identity, import order
+   and rejection of cross-context imports of config internals.
+5. [x] **Verify behavior and coverage.** Move the 72% branch threshold
+   from `backend/service/config.py` to `backend/service/config/settings.py`
+   in `scripts/check_coverage_thresholds.py`. Exercise startup, migrations,
+   persisted updates, stale revisions, Redis publication, snapshot
+   isolation, redaction round trips and directory discovery. Check the
+   merged persistence helpers against their existing tests.
+6. [ ] **Sync and ship.** Update `AGENTS.md`, [development](docs/development.md),
+   the [current architecture](docs/explanation-backend-architecture.md)
+   and the target mapping. Check for stale imports, paths and broken links.
+   Rerun the focused command, backend mypy and `git diff --check`. Run
+   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
+   results and merge commit before starting the next slice.
 
-**Invariant** — An interruption before commit must roll back the trade and
-journal together. On startup, verified exchange evidence must be applied
-exactly once to the original deal. Replaying the same operation must never
-place or cancel another exchange order.
-
-1. [x] **Establish the baseline.** Run the focused command below. Read
-   `test_entry_reconciles_open_tp_limit_sell_through_real_lifecycle` for
-   the open-order fixture and `test_manual_orders_proof.py` for the restart
-   pattern. The existing persistence tests retry within one session.
-   `test_failed_tp_cancel_replays_once_through_repair_after_restart` in
-   `test_placement_repair.py` exercises operator repair. Neither covers
-   the full rollback-to-startup sequence.
-2. [x] **Prepare independent cases.** Use a temporary file-backed SQLite
-   database per case. Seed the open deal and buy history, then use
-   `PlacementIntentService.prepare`, `claim_submission` and `transition`
-   to reach `ACCEPTED` with the original exchange order ID. Match symbol,
-   deal, account scope, action and requested amount. Use the same config
-   and operation ID throughout each case. Record the initial trade fields,
-   execution rows and intent state.
-3. [x] **Prove rollback inside the transaction.** Call the relevant real
-   persistence function below. In a scoped patch of
-   `service.orders.contracts.order_persistence.mark_placement_persisted_in_transaction`,
-   await the original marker on its transaction connection, then raise a
-   test exception before commit. Assert the hook ran for the intended
-   operation. Remove the patch and reload rows from SQLite. The journal
-   must still be `ACCEPTED`, with no committed trade or execution changes.
-   A failure before entering the write cannot prove rollback.
-4. [x] **Recover arming.** For `LIMIT_SELL`, start with empty TP fields
-   and interrupt `persist_tp_limit_arming`. Perform the startup sequence
-   below with a verified open sell for the same ID. Assert the exact ID,
-   price and amount are restored, the armed timestamp is set, and no
-   sell execution or proceeds are added.
-5. [x] **Recover cancellation.** For `CANCEL`, start with an armed TP and
-   interrupt `persist_tp_limit_cancellation`. Confirm the original TP
-   fields survive rollback. Run the startup sequence with confirmed
-   cancellation evidence for both zero fill and a partial fill. Verify
-   TP fields clear. Zero fill leaves totals and executions unchanged.
-   For a fill of 0.4 at 11 on an order of 2, assert one new sell execution,
-   a sold quantity increase of 0.4 and a proceeds increase of 4.4.
-6. [x] **Check the quarantine boundary.** Preserve the handled failure
-   case in `test_placement_repair.py`. For an already quarantined intent,
-   verify startup reports `ready=False` and lists the operation in
-   `action_required`. Only verified repair may apply the fill in this
-   scenario. Never reset journal state to force an automatic retry.
-7. [ ] **Record evidence and close out.** Run the focused suites and
-   shipment gate below. Record the new test names, results and merge
-   commit against the two checklist items. Check the
-   [guard requirements](docs/designs/backend-target-architecture.md#guard-tests-per-phase)
-   and migration plan against the final matrix before closing Phase 4.
-
-**Startup sequence for steps 4 and 5** — Construct a fresh
-`DcaOrderLifecycle` on the same database. Stub only the CCXT boundary.
-Extend `_TpCcxtStub` to record and reject `cancel_order` calls just as it
-does for `create_order`.
-Call `PlacementRecoveryEntry(lifecycle=lifecycle).reconcile_placement_intents(config)`.
-Check `ready=True`, one completed intent, no outstanding action and
-`COMPLETED` for the original ID. Verify exchange cleanup. Repeat startup
-with another fresh lifecycle and retry the identical request through
-`PlacementWorkflow.begin`. Assert the result is completed and unclaimed.
-Confirm no second completion, no new intent, unchanged
-metadata and totals, and zero create or cancel calls across recovery runs.
-Do not mock the reconciler, persistence callbacks or intent transitions.
-
-**Focused verification** — Run from the repository root. The merged
-baseline passed 554 tests before adding the restart cases.
-
-**Evidence (2026-12-26, pre-merge)** — New tests in
-`backend/tests/test_placement_recovery_entry.py`:
-`test_tp_arming_rollback_recovers_once_through_startup_after_restart`,
-`test_tp_cancellation_rollback_recovers_once_through_startup_after_restart`
-(zero-fill and partial-fill cases), and
-`test_quarantined_tp_cancel_stays_fail_closed_until_verified_repair`.
-Focused suite: **558 passed**; dependency-guard matrix script clean;
-`git diff --check` clean. No production changes. Shipment gate
-(`cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`) and merge commit pending.
+**Focused verification** — Run from the repository root. The baseline
+passed 127 tests at `92a8dc2f`. The glob also picks up the new package guards.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q backend/tests/test_placement_recovery_entry.py \
-    backend/tests/test_placement_reconciliation.py backend/tests/test_placement_repair.py \
-    backend/tests/test_order_persistence.py backend/tests/test_orders_tp_limit_prearm.py \
-    backend/tests/test_manual_orders_proof.py backend/tests/test_orders_durable_placement.py \
-    backend/tests/test_context_dependency_guards.py backend/tests/test_orders_package_guards.py \
-    backend/tests/test_orders_split_guards.py
+    -p pytest_asyncio.plugin -q backend/tests/test_config*.py \
+    backend/tests/test_accumulation_configuration.py backend/tests/test_app_startup.py \
+    backend/tests/test_context_dependency_guards.py backend/tests/test_trading_package_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
-git diff --check
+env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 ```
+
+**After 5a** — Resolve the [live candle snapshot prerequisite](#phase-5-prerequisite--live-candle-snapshots)
+before moving market data in Phase 5b. Keep the two reader exceptions
+unchanged during the configuration move.
+
+### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
+
+**Complete** — All seven dependency slices, three trading P1s, internal
+orders guards and take-profit (TP) restart tests have merged.
+[PR #248](https://github.com/TBMoonwalker/moonwalker/pull/248) landed
+at `92a8dc2f`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51967415987)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51967415857)
+passed on `main`.
+
+#### TP arming and cancellation restart proof
+
+**Verified** — The ten focused suites passed all 558 tests on the merged
+tree. `backend/tests/test_placement_recovery_entry.py` covers rollback,
+startup recovery with a fresh lifecycle and retry of the same operation.
+Arming restores the original order once. Cancellation clears TP metadata
+and accounts for zero or partial fills exactly once. Repeating startup
+does not submit or cancel another order. Quarantined cancellations keep
+readiness blocked until verified repair.
+
+**Final architecture check** — The dependency matrix and
+[guard requirements](docs/designs/backend-target-architecture.md#guard-tests-per-phase)
+agree. Orders imports neither mode engine. The ledger has no orders
+imports. Placement → exchange remains one-way and `EXCEPTIONS` is empty.
+The two live-candle readers remain a Phase 5 prerequisite for market data.
 
 #### Phase 4 internal orders dependency guards
 
@@ -136,7 +124,7 @@ directions. The exception set remains empty.
   and manual-order restart scenarios.
 - [x] Verify TP accounting rollback and fresh-lifecycle operator repair
   in `test_order_persistence.py`, `test_orders_tp_limit_prearm.py` and
-  `test_placement_repair.py`. The startup replay checks below remain open.
+  `test_placement_repair.py`.
 - [x] Verify acknowledged TP sells stay quarantined on lookup misses
   (`tp_limit_sell_guard_evidence` in `intents.py`, wired into
   `reconciliation.py` and `repair.py`; fresh-lifecycle proof in
@@ -145,8 +133,7 @@ directions. The exception set remains empty.
 - [x] Verify minimum-notional archival and retry after restart
   (`test_orders_tp_limit_prearm.py`,
   `test_orders_unsellable_archive.py`, `test_order_persistence.py`,
-  `test_dca_finalization.py`). The separate TP arming and cancellation
-  startup-replay checks below remain open.
+  `test_dca_finalization.py`).
 - [x] Enforce both internal orders rules and verify both valid reverse imports.
 - [x] Prove TP arming rollback, startup recovery and idempotent retry
   (`test_tp_arming_rollback_recovers_once_through_startup_after_restart`).
@@ -154,15 +141,8 @@ directions. The exception set remains empty.
   (`test_tp_cancellation_rollback_recovers_once_through_startup_after_restart`,
   zero-fill and partial-fill; quarantine boundary in
   `test_quarantined_tp_cancel_stays_fail_closed_until_verified_repair`).
-- [ ] Review the final dependency graph and recovery evidence against the
-  [migration plan](docs/designs/backend-target-architecture.md#migration-phases)
-  before marking Phase 4 complete.
-
-For each PR run the focused tests above, `test_context_dependency_guards.py`,
-`test_orders_package_guards.py` and `test_orders_split_guards.py`. Keep the
-[module mapping](docs/designs/backend-target-architecture.md#module-mapping)
-and coverage thresholds aligned with any moves. Run
-`cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
+- [x] Review the final dependency graph and recovery evidence against the
+  [migration plan](docs/designs/backend-target-architecture.md#migration-phases).
 
 #### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
 
@@ -243,6 +223,10 @@ Regression proof: retryable-write-failure rollback and replay in
 handling in `test_orders_tp_limit_prearm.py`, and the fresh-lifecycle
 repair restart proof `test_failed_tp_cancel_replays_once_through_repair_after_restart`
 in `test_placement_repair.py`.
+
+### Separate follow-ups from Phase 4
+
+These items remain open outside the Phase 4 completion criteria.
 
 #### #7 follow-up — order_persistence.log visibility in the monitoring viewer
 
@@ -375,8 +359,8 @@ ledger ↔ orders cycle.
 
 `test_order_persistence.py`, `test_orders_tp_limit_prearm.py` and
 `test_placement_repair.py` cover transaction rollback, retries and repair.
-The [Phase 4 completion checks](#phase-4-completion-checks) track the
-remaining failure and restart cases.
+The [Phase 4 completion checks](#phase-4-completion-checks) record the
+verified failure and restart cases.
 
 #### Phase 3 baseline
 
@@ -390,7 +374,7 @@ thresholds resolve.
 
 ### Phase 5 prerequisite — live candle snapshots
 
-**Status:** Deferred until Phase 5. Separate from Wave 1.
+**Status** — Scheduled after Phase 5a and before the Phase 5b market data move.
 
 **Seam:** `data.py` and `replay_candles.py` both call
 `watcher_runtime.get_live_candle_snapshot`. Resolve the reader interface

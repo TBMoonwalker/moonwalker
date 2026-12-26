@@ -8,11 +8,13 @@ import ccxt.pro as ccxtpro
 import helper
 import model
 from service.accumulation.notifications import accumulation_input_notifications
-from service.config import Config, resolve_history_lookback_days, resolve_timeframe
-from service.config_views import (
+from service.config import (
+    Config,
     DcaRuntimeConfigView,
     ExchangeConnectionConfigView,
     WatcherRuntimeConfigView,
+    resolve_history_lookback_days,
+    resolve_timeframe,
 )
 from service.data import Data
 from service.data_timeframes import timeframe_to_seconds

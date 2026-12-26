@@ -3,7 +3,7 @@
 import json
 
 from service.config import Config
-from service.config_redaction import (
+from service.config.redaction import (
     REDACTED_SECRET_VALUE,
     merge_redacted_config_overrides,
     redact_config_value,

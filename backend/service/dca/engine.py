@@ -12,8 +12,7 @@ import ccxt.async_support as ccxt
 import helper
 from service.ath import AthService
 from service.autopilot import Autopilot, ResolvedTradingPolicy
-from service.config import resolve_timeframe
-from service.config_views import DcaRuntimeConfigView
+from service.config import DcaRuntimeConfigView, resolve_timeframe
 from service.dca.decision import (
     DcaAction,
     DcaEvaluationContext,

@@ -89,10 +89,11 @@ They are persisted in condensed form in [AGENTS.md](../../AGENTS.md).
    import-site updates + coverage-floor migration + guard tests) — **with one
    audited exception class (outside-voice review, 2026-12-19):** a moved file
    that derives runtime paths from its own module depth (`Path(__file__)`)
-   changes its anchors. Exactly two such files exist today — `config.py:61`
-   (`BACKEND_ROOT`, used for signal-plugin discovery at `:496`/`:814`) and
-   `log_viewer.py:13` (`ROOT_DIR`, the repo-root `run.log` anchor at `:85`) —
-   both Phase 5. Every move slice must grep the moved files for `Path(__file__)`
+   changes its anchors. One such file remains — `log_viewer.py:13` (`ROOT_DIR`,
+   the repo-root `run.log` anchor at `:85`); the other, `config.py:61`
+   (`BACKEND_ROOT`, used for signal-plugin discovery), was re-anchored to
+   `config/settings.py:62` (`parent.parent.parent`) in Phase 5a. Every move
+   slice must grep the moved files for `Path(__file__)`
    derivations first; affected files re-anchor to a stable owner location in
    the same changeset (the `helper/logger.py` `LOG_DIR` anchor pattern) and
    runtime discovery (plugin listing, log sources) is verified before and
@@ -131,7 +132,7 @@ backend/
   service/
     __init__.py  runtime_services.py    composition root (unchanged location)
     trading/                            Shared trading definitions and calculations (7 files + lazy surface, 603 LOC)
-    config/                             configuration (7 files → 6 modules)
+    config/                             configuration (6 modules + lazy surface, Phase 5a)
     marketdata/                         market data (9 files → 4 modules)
       data.py  indicators.py  enrichment.py  housekeeper.py
     orchestration/                      market-event → trade-action loop (4 files; D5)
@@ -203,7 +204,23 @@ decimal validator, so both decimal wrappers and the capital-budget gate
 read it from here instead of `accumulation.contracts`); the fresh-process
 probe lives in `backend/tests/test_trading_package_guards.py`.
 
-### `service/config/` (Phase 5)
+### `service/config/` (Phase 5a)
+
+**Landed 2026-12-26 on `codex/phase-5a-config`**: the seven flat sources
+moved into the six modules below (the source column records the pre-move
+flat name; the ★72 branch floor migrated from `backend/service/config.py`
+to `backend/service/config/settings.py`). The lazy `service.config` public
+surface (38 curated names: the `Config` singleton and settings helpers,
+contract, views, persistence types, redaction helpers, and the migration
+entry point) is the only import path production code outside the context
+may use — the fresh-process probe and the public-surface-only / sibling-
+import AST checks live in `backend/tests/test_config_package_guards.py`.
+`BACKEND_ROOT` in `settings.py` was re-anchored one level deeper
+(`parent.parent.parent`) so signal-plugin discovery still starts at
+`backend/`. The two-way pairs with `accumulation`, `dca` (via
+`views` → `dca.recovery_sizing`) and `signals` are preserved; `EXCEPTIONS`
+stays empty. The mode-validation and signal/strategy-serialization splits
+remain Phase 6.
 
 | Source (LOC) | Target |
 |---|---|
@@ -588,7 +605,7 @@ between contexts and need not be a Python import cycle.
   state or an explicit interface. Review `database` → `replay_candles` in
   the Phase 6 database split.
 - **Configuration.** Phase 6 separates mode validation and strategy/signal
-  serialization. Include `config_views` → `dca.recovery_sizing` in that review.
+  serialization. Include `config/views.py` → `dca.recovery_sizing` in that review.
 
 ## Guard tests (per phase)
 
@@ -608,7 +625,10 @@ wiring parity, logger ownership).
   acyclic; internal `orders` guards (`contracts` ↛ `admission`,
   `capital_budget_logic` ↛ `capital_budget`, with the reverse directions
   allowed); production-composition proof for the recovery-path wiring.
-- **Phase 5:** per-context arrow guards as each context lands.
+- **Phase 5:** per-context arrow guards as each context lands (5a: the
+  `config` lazy-surface, singleton-identity, import-order, and
+  public-surface-only guards in `backend/tests/test_config_package_guards.py`;
+  the context matrix and two-way pairs are unchanged).
 - **Phase 6:** god-class split guards (wiring parity, single log-file handler
   ownership — the `dca/` guard pattern).
 
@@ -654,7 +674,9 @@ contain multiple slices; the TODO entries schedule them.
   resolve ledger → orders (#7); land the zero-exception guard. Behavior-
   preserving wiring changes; production-composition bar (recovery path).
 - **Phase 5 — remaining contexts.** Resolve the live snapshot boundary
-  before moving market data. Planned order: `config` (7, ★72) →
+  before moving market data. Slice 5a (`config`, 7 files → 6 modules + lazy
+  surface, ★72 floor migrated to `config/settings.py`) implemented
+  2026-12-26 on `codex/phase-5a-config`. Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →
   `analytics` (6) → `operations` (3) → `infra` (8, ★85). One slice per

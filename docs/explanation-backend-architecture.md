@@ -41,12 +41,15 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~84 flat
-        |                                |                       service/*.py (config,
-        |                                |                        watcher, market data,
+        |                                |                       + ~59 flat
+        |                                |                       service/*.py (watcher,
+        |                                |                        market data,
         |                                |                        strategies, ...)
         |                                |                       + service/trading/
         |                                |                         (stdlib-only leaf,
+        |                                |                          lazy public surface)
+        |                                |                       + service/config/
+        |                                |                         (Phase 5a package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -90,7 +93,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split five ways:
+This is where the weight is, and it is split six ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -128,12 +131,22 @@ This is where the weight is, and it is split five ways:
   surface (`from service.trading import ...`). It imports no other
   first-party context, and it is the only service context `model/` may import.
   See the [backend target architecture](designs/backend-target-architecture.md).
-- **~66 flat `service/*.py` modules** — everything else, organized by name
+- **`service/config/`** — the DB-persisted configuration context, packaged by
+  backend refactor Phase 5a: `settings` (`Config` singleton, helpers, and
+  `BACKEND_ROOT` directory discovery), `contract` (high-risk field contract),
+  `views` (typed runtime views), `persistence` (persist decisions and the
+  runtime store, consolidated from two flat modules), `redaction` (secret
+  masking and restoration), and `migrations` (versioned config migrations),
+  with a lazy public surface (`from service.config import ...`). Members
+  import siblings directly; production code outside the context uses only the
+  public surface. See the
+  [backend target architecture](designs/backend-target-architecture.md).
+- **~59 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `strategy_*` (8),
-  `config_*` (6), `ai_*` (5), `data_*` (3), `watcher_*` (3). Each domain's
-  god class is the unpinned base module (`config.py`, `data.py`, `watcher.py`,
-  `trades.py`) sitting alongside its prefixed helpers. This flat namespace is
-  the backend's main structural pressure point (see
+  `ai_*` (5), `data_*` (3), `watcher_*` (3). Each domain's god class is the
+  unpinned base module (`data.py`, `watcher.py`, `trades.py`) sitting
+  alongside its prefixed helpers. This flat namespace is the backend's main
+  structural pressure point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
   orders cluster was its first packaged slice.
 
@@ -205,7 +218,7 @@ have blast radius:
 | `Database` | `service/database.py` | 46 | 2,059 | Init + schema migration + residue gates |
 | `Trades` | `service/trades.py` | 41 | 1,078 | Trade queries/pagination |
 | `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
-| `Config` | `service/config.py` | 33 | 844 | DB-persisted config singleton |
+| `Config` | `service/config/settings.py` | 33 | 845 | DB-persisted config singleton |
 | `Statistic` | `service/statistic.py` | 31 | 898 | Analytics/timeline |
 
 Market data flows through the watcher into candles and tickers — see
@@ -257,8 +270,10 @@ moved the eleven order-contract and persistence modules into
 `service/orders/admission/`, bringing the flat count to 69. Phase 3c
 (2026-12-20) moved the manual-order service, the maintenance barrier
 (`trading_maintenance` → `maintenance`) and the monitoring service into the
-`service/orders/` root, bringing the flat count to 66. Re-run the
-scan before citing current coupling counts.
+`service/orders/` root, bringing the flat count to 66. Phase 5a
+(2026-12-26) moved the seven flat configuration modules into
+`service/config/` (six modules + lazy surface), bringing the flat count
+to 59. Re-run the scan before citing current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
 
