@@ -118,8 +118,9 @@ This is where the weight is, and it is split five ways:
   maintenance, and the Telegram trade-monitoring service). The package
   carries a lazy public surface
   (`from service.orders import PlacementWorkflow`); deep paths serve
-  internal arrows, tests, and guards, and the one-way placement → exchange
-  arrow is guard-tested. See the
+  internal arrows, tests, and guards, and the one-way placement → exchange,
+  admission → contracts, and capital_budget → capital_budget_logic arrows
+  are guard-tested. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/trading/`** — the shared trading vocabulary, packaged by backend
   refactor Phase 2 (2026-12-20): lifecycle states, order intents, calculations,

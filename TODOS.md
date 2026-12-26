@@ -10,17 +10,82 @@ merged slice #6 at `35924cc9`. [CI](https://github.com/TBMoonwalker/moonwalker/a
 and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51387865118)
 passed on `main`.
 
-**Next P1** — Minimum-notional TP archival is implemented (see the #7
-follow-up below); the remaining Phase 4 work is the internal orders guards
-and the TP arming/cancellation startup-restart proof. Startup
-reconciliation merged in
-[PR #245](https://github.com/TBMoonwalker/moonwalker/pull/245) at `40bc1085`.
-[CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51558667682)
-and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51558666552)
+**Next up** — All three trading P1s have merged. Minimum-notional archival
+landed in [PR #246](https://github.com/TBMoonwalker/moonwalker/pull/246)
+at `2d32e409`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51920301897)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51920301809)
 passed on `main`.
 
-Keep the internal orders guards in a test-only PR and the local Firefox P1
-in a dedicated dependency change.
+**Start here** — [Phase 4 internal orders dependency guards](#phase-4-internal-orders-dependency-guards).
+Keep the take-profit (TP) restart tests in a separate PR and the local
+Firefox P1 in its own dependency change.
+
+#### Phase 4 internal orders dependency guards
+
+**Execution plan** — Ready for implementation (P3). One test-only PR on
+`codex/phase-4-completion-checks`. Limit implementation to
+`backend/tests/test_context_dependency_guards.py`. Track progress here.
+No production imports, module moves or coverage changes are needed.
+
+1. [x] **Establish the baseline.** Run the focused command below before
+   editing. Read `_owner`, `_contexts`, `_targets` and `_check_boundaries`.
+   Both subpackages collapse to `orders` in `_contexts`, so a rule in the
+   top-level context table cannot distinguish them.
+2. [x] **Write the regression tests first.** Add each reject row below to
+   the existing parametrized `test_forbidden_edge`. Add a positive test
+   that passes each allow row independently to `_check_boundaries`.
+   Run the focused command again. Both new rejection cases should fail
+   because no assertion is raised. Both allowed cases should pass.
+3. [x] **Enforce the package boundary.** In `_check_boundaries`, compare
+   the two values returned by `_owner` for each edge. Add every
+   `orders.contracts` → `orders.admission` edge to `violations`, including
+   imports of the package itself. Follow the existing exchange → placement
+   check. Leave `_contexts` and the context matrix unchanged.
+4. [x] **Keep budget calculations independent of state.** Both budget
+   modules have the same owner. Match the exact forbidden module pair
+   below using the original edge and add it to `violations`. Keep the
+   existing `Unexpected dependencies` diagnostic with both module names.
+5. [x] **Exercise the import resolver.** Parse
+   `from ..admission import trading_controls` inside
+   `service.orders.contracts` with `ast.parse` and `_targets`, using the
+   real module inventory and lazy exports. Assert the target resolves to
+   `service.orders.admission.trading_controls` and the resulting edge from
+   `order_requests` fails. Retain the existing lazy facade tests.
+6. [ ] **Verify and close this item.** Run the focused command and inspect
+   the matrix below. Confirm the production graph passes, both prohibited
+   directions raise and both valid imports pass. Keep `EXCEPTIONS` empty,
+   `BIDIRECTIONAL` unchanged and the two Phase 5 live readers intact.
+   Run the shipment gate listed under Phase 4 completion checks. Record
+   the results and mark only the internal guard item complete after merge.
+   **Focused verification (2026-12-26, pre-merge):** baseline 26 passed;
+   after the tests were added, the 3 new reject cases (including the
+   package itself) and the relative-import resolver test failed with
+   `DID NOT RAISE` while the 2 allow cases passed; after enforcement, the
+   focused command passes 32 tests, the matrix script runs clean, and
+   `EXCEPTIONS`/`BIDIRECTIONAL` are unchanged. The shipment gate
+   (`cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`) and merge remain open.
+
+**Test cases** — Prefix every module below with `service.orders.`.
+
+| Source | Imported module | Expected |
+| --- | --- | --- |
+| `contracts.order_requests` | `admission.trading_controls` | Reject |
+| `admission.trading_controls` | `contracts.order_requests` | Allow |
+| `admission.capital_budget_logic` | `admission.capital_budget` | Reject |
+| `admission.capital_budget` | `admission.capital_budget_logic` | Allow |
+
+**Focused verification** — Run from the repository root. The matrix lists
+cross-context imports only. The tests verify the internal directions.
+
+```bash
+T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
+  env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
+    -p pytest_asyncio.plugin -q backend/tests/test_context_dependency_guards.py \
+    backend/tests/test_orders_package_guards.py backend/tests/test_orders_split_guards.py
+./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
+git diff --check
+```
 
 #### Phase 4 completion checks
 
@@ -30,17 +95,9 @@ in a dedicated dependency change.
 - [x] Verify production recovery wiring in `test_placement_reconciliation.py`
   and `test_manual_orders_proof.py`. These cover the real recovery entry
   and manual-order restart scenarios.
-- [ ] Enforce the two internal orders rules below and rerun the dependency,
-  orders package and split guards.
-- [ ] Prove rollback and restart for **both TP arming and cancellation**.
-  Start a fresh `DcaOrderLifecycle` on the same temporary SQLite database,
-  call `PlacementRecoveryEntry.reconcile_placement_intents` with only the
-  exchange boundary stubbed, and retry the same operation. Verify durable
-  trade and intent state and no duplicate exchange effect. A same-session
-  retry or the crash worker alone cannot establish this.
 - [x] Verify TP accounting rollback and fresh-lifecycle operator repair
   in `test_order_persistence.py`, `test_orders_tp_limit_prearm.py` and
-  `test_placement_repair.py`. The startup replay check above remains open.
+  `test_placement_repair.py`. The startup replay checks below remain open.
 - [x] Verify acknowledged TP sells stay quarantined on lookup misses
   (`tp_limit_sell_guard_evidence` in `intents.py`, wired into
   `reconciliation.py` and `repair.py`; fresh-lifecycle proof in
@@ -50,8 +107,12 @@ in a dedicated dependency change.
   (`test_orders_tp_limit_prearm.py`,
   `test_orders_unsellable_archive.py`, `test_order_persistence.py`,
   `test_dca_finalization.py`). The separate TP arming and cancellation
-  startup-replay check above remains open.
-- [ ] Recheck the
+  startup-replay checks below remain open.
+- [ ] Enforce both internal orders rules and prove the valid direction
+  still passes.
+- [ ] Prove TP arming rollback, startup recovery and idempotent retry.
+- [ ] Prove TP cancellation rollback, startup recovery and idempotent retry.
+- [ ] Review the final dependency graph and recovery evidence against the
   [migration plan](docs/designs/backend-target-architecture.md#migration-phases)
   before marking Phase 4 complete.
 
@@ -61,12 +122,41 @@ For each PR run the focused tests below, `test_context_dependency_guards.py`,
 and coverage thresholds aligned with any moves. Run
 `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
 
+#### Prove TP startup recovery after rollback
+
+**Scope** — Extend the production wiring tests using the pattern in
+`test_manual_orders_proof.py`. For each path, interrupt the database write
+before commit and verify rollback. Start a fresh `DcaOrderLifecycle` on
+the same temporary SQLite database, stub only the exchange boundary during
+recovery and call `PlacementRecoveryEntry.reconcile_placement_intents`.
+Retry the same operation and repeat startup. Inspect persisted state and
+exchange calls across both runs. Do not manually advance the journal to
+make the retry succeed.
+
+- **Arming** — Extend the open TP case in `test_placement_recovery_entry.py`
+  and the rollback case in `test_order_persistence.py`. After rollback,
+  verify there is no partial TP metadata or premature persistence marker.
+  For a recoverable intent with verified open-order evidence, restore the
+  original order ID, price and amount once. Assert no second placement.
+- **Cancellation** — Extend `test_placement_reconciliation.py` and
+  `test_placement_repair.py`. Verify rollback preserves the original
+  metadata and totals. For confirmed cancellation, clear metadata and
+  apply any partial fill once. Check execution rows, sold quantity and
+  proceeds after replay. Assert no duplicate cancel or sell. If the intent
+  is quarantined, startup must keep readiness blocked until verified
+  repair. Keep operator repair distinct from automatic recovery.
+
+**Closeout** — Record the passing tests for each path. Check the
+[Phase 4 guard requirements](docs/designs/backend-target-architecture.md#guard-tests-per-phase)
+against the final matrix. Confirm orders imports neither mode engine,
+ledger does not import orders and placement → exchange remains one-way.
+Keep any behavior fixes discovered by these tests in separate PRs.
+
 #### #7 follow-up — minimum-notional dust archival must not mark REJECTED persisted
 
-**Status** — Implemented (pending shipment gate).
+**Status** — Merged in PR #246. The rejected intent remains terminal.
 
-**Deferred follow-up (P1, from review 2026-12-24) — implemented
-2026-12-26:** Durable `CsvImportIdentity` (symbol + CSV content hash)
+**CSV restart protection** — Durable `CsvImportIdentity` (symbol + CSV content hash)
 records each import inside the import transaction and survives
 `OpenTrades`/`Trades` deletion on close or dust archival; `_import_once`
 and `import_from_csv` both consult it, so a restart cannot re-import the
@@ -85,47 +175,14 @@ restart-is-noop archival in `test_orders_unsellable_archive.py`,
 pre-commit failure + fresh-lifecycle retry in `test_order_persistence.py`,
 and audit forwarding in `test_dca_finalization.py`. Behavior documented
 in [docs/reference-placement-recovery.md](docs/reference-placement-recovery.md).
-The separate TP arming and cancellation restart check remains open.
 
-**Failure** — In `dca/order_lifecycle.py`, `_arm_tp_limit_order` records a
-`minimum_notional` fallback as `REJECTED`, then passes that operation ID
-to `handle_partial_sell_status`. Finalization forwards it through
-`dca/dust.py` to `persist_unsellable_remainder`. The archive transaction
-tries to mark the rejected placement `PERSISTED`, raises `ValueError` and
-rolls back. The open trade remains eligible for repeated attempts.
-
-**Scope** — Separate the rejected placement's audit record from the IDs
-representing executed orders in the archive transaction. Keep the original
-intent terminal with its rejection reason. Preserve the state checks in
-`orders/placement/intents.py` and the existing handling of accepted, filled
-and quarantined placements. Leave other fallback reasons unchanged.
-
-**Invariant** — Archive the remainder once for the original deal. Commit
-the archive, any real partial-fill accounting and removal of the open trade
-together. A zero-fill rejection must never create a sell execution, book
-proceeds or trigger a replacement sell.
-
-**Acceptance tests**
-
-- In `test_orders_tp_limit_prearm.py`, reproduce the failure through
-  `DcaOrderLifecycle.arm_tp_limit_order` with temporary SQLite and an
-  exchange stub. The existing test replaces `handle_partial_sell_status`.
-  Exercise real finalization, dust handling and persistence in the new test.
-- In `test_orders_unsellable_archive.py`, assert arming returns false,
-  the intent remains `REJECTED`, one `UnsellableTrades` record retains
-  the deal ID, amount and reason, and the deal's `Trades` and `OpenTrades`
-  rows are gone. Verify a restart cannot archive or sell it again.
-- In `test_order_persistence.py`, inject a failure before archive commit.
-  Assert the open trade survives with no partial writes. Restart with a
-  fresh lifecycle on the same database and prove retry completes archival
-  exactly once without resubmitting the sell. Retain the successful
-  accepted/filled placement and invalid-transition checks.
-- Run `test_dca_finalization.py` and the shared checks above. Keep the
-  separate TP arming and cancellation restart check open until proven.
 
 #### #7 follow-up — startup reconciliation must not retire acknowledged TP sells
 
-**Status** — Merged in PR #245.
+**Status** — Merged in [PR #245](https://github.com/TBMoonwalker/moonwalker/pull/245)
+at `40bc1085`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51558667682)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51558666552)
+passed on `main`.
 
 **Outcome (2026-12-24):** `tp_limit_sell_guard_evidence` in
 `orders/placement/intents.py` distinguishes TP from ordinary limit sells
@@ -146,22 +203,6 @@ exchange evidence or explicit dismissal. Regression proof: fresh
 retry-once proof in `test_placement_repair.py`, and the predicate unit
 test. Behavior documented in
 [docs/reference-placement-recovery.md](docs/reference-placement-recovery.md).
-
-#### Enforce the contracts → admission layering in the dependency guards
-
-**Status** — Open (P3). The current graph passes, but
-`backend/tests/test_context_dependency_guards.py` treats both packages
-as orders. Add two explicit checks in `_check_boundaries` and a negative
-test for each of the following imports that currently pass.
-
-- Reject contracts → admission, including `orders.contracts.order_requests`
-  → `orders.admission.trading_controls`. Preserve admission → contracts.
-- Reject `orders.admission.capital_budget_logic` →
-  `orders.admission.capital_budget` so pure calculations stay independent
-  of reservation state.
-
-Verify the real graph passes with an empty `EXCEPTIONS` set and that both
-synthetic imports fail. Keep the existing lazy and facade import checks.
 
 #### #7 follow-up — TP failure-path accounting (both take-profit paths)
 

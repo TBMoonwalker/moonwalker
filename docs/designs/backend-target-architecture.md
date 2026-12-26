@@ -20,8 +20,8 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `codex/phase-4-recovery-sizing` (PR #239, merged into `main` at
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
-PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) is
-implemented (pending the shipment gate); Phases 5–6 are still the approved
+PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
+in PR #243 at `35924cc9`; Phases 5–6 are still the approved
 target, not yet implemented. The backend is mid-transition: today the business layer is
 mostly a flat `service/` namespace; this document is the approved target
 and the migration plan toward it. Shipped behavior is described by the
@@ -451,7 +451,7 @@ Target rules. Phase 1a enforces the subset listed under [matrix results](#phase-
 | `controller/` | context public surfaces (via runtime proxies) |
 | any context except `trading` and `model` | `trading`, `model`, `helper`, `infra` |
 | `dca/`, `accumulation/` | `orders` public, `trading`, `model`; **never each other** (0 edges today, verified) |
-| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (0 edges today — Phase 4 #6 resolved the last edge 2026-12-23, below); `placement → exchange` one-way (verified: zero reverse imports) |
+| `orders` | `trading`, `model`; **never `dca/`/`accumulation/`** (0 edges today — Phase 4 #6 resolved the last edge 2026-12-23, below); `placement → exchange` one-way (verified: zero reverse imports); `admission → contracts` one-way and `capital_budget → capital_budget_logic` one-way (Phase 4 internal guards, 2026-12-26 — `contracts` never imports `admission`, and budget calculations never import budget state) |
 | `signals` (intake) | `trading`, `orders` (admission), `model` |
 | `strategies` | `marketdata` (read), `trading`, `model`, `accumulation.strategy` (presets bridge) |
 | `marketdata` | `trading`, `model`, `infra` |
@@ -514,7 +514,12 @@ counts in [Baseline](#baseline-and-reproduction).
 The guard rejects missing mapped files, unmapped service modules, reverse
 exchange → placement dependencies, cross-mode imports, dependencies from
 `trading` to other contexts and imports from `model` into any service context
-other than `trading`. It compares the (now empty) exception set against
+other than `trading`. It also enforces the internal `orders` boundaries that
+the cross-context matrix cannot see (both collapse to `orders` in `_contexts`):
+`orders.contracts` never imports `orders.admission` (including the package
+itself, by owner rather than by context), and
+`orders.admission.capital_budget_logic` never imports
+`orders.admission.capital_budget`; the reverse directions are allowed. It compares the (now empty) exception set against
 `EXCEPTIONS`. Removing a pair also requires deleting its exception. A
 replacement with the same count fails. The check covers all files, including
 files outside Wave 1. (The four `ledger → orders` pairs of violation #7 were
@@ -600,7 +605,9 @@ wiring parity, logger ownership).
   `backend/tests/test_trading_package_guards.py`).
 - **Phase 3:** contracts/admission layering; all 10 `orders` floors migrated.
 - **Phase 4:** zero-exception `orders →` mode-engine guard; ledger↔orders
-  acyclic; production-composition proof for the recovery-path wiring.
+  acyclic; internal `orders` guards (`contracts` ↛ `admission`,
+  `capital_budget_logic` ↛ `capital_budget`, with the reverse directions
+  allowed); production-composition proof for the recovery-path wiring.
 - **Phase 5:** per-context arrow guards as each context lands.
 - **Phase 6:** god-class split guards (wiring parity, single log-file handler
   ownership — the `dca/` guard pattern).
