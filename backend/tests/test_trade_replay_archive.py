@@ -274,6 +274,108 @@ async def test_archive_replay_candles_persists_live_close_candle(
     await Tortoise.close_connections()
 
 
+@pytest.mark.parametrize(
+    ("live_candle", "start_ms", "end_ms", "expected"),
+    [
+        # Both interval endpoints are inclusive.
+        (
+            [60_000, 1.0, 2.0, 0.5, 1.5, 10.0],
+            60_000,
+            240_000,
+            {
+                "timestamp": "60000",
+                "open": 1.0,
+                "high": 2.0,
+                "low": 0.5,
+                "close": 1.5,
+                "volume": 10.0,
+            },
+        ),
+        (
+            [240_000, 1.0, 2.0, 0.5, 1.5, 10.0],
+            60_000,
+            240_000,
+            {
+                "timestamp": "240000",
+                "open": 1.0,
+                "high": 2.0,
+                "low": 0.5,
+                "close": 1.5,
+                "volume": 10.0,
+            },
+        ),
+        # Out-of-range timestamps are excluded.
+        ([59_999, 1.0, 2.0, 0.5, 1.5, 10.0], 60_000, 240_000, None),
+        ([240_001, 1.0, 2.0, 0.5, 1.5, 10.0], 60_000, 240_000, None),
+        # Short rows are excluded even when their timestamp is in range.
+        ([120_000, 1.0, 2.0], 60_000, 240_000, None),
+    ],
+)
+def test_get_live_archive_row_enforces_inclusive_bounds_and_shape(
+    monkeypatch: pytest.MonkeyPatch,
+    live_candle: list,
+    start_ms: int,
+    end_ms: int,
+    expected: dict | None,
+) -> None:
+    import service.replay_candles as replay_module
+
+    monkeypatch.setattr(
+        replay_module, "get_live_candle_snapshot", lambda _symbol: live_candle
+    )
+
+    assert (
+        replay_module._get_live_archive_row(
+            "ABC/USDT", start_ms=start_ms, end_ms=end_ms
+        )
+        == expected
+    )
+
+
+def test_merge_archive_source_rows_prefers_live_row_and_sorts() -> None:
+    from service.replay_candles import _merge_archive_source_rows
+
+    rows = _merge_archive_source_rows(
+        [
+            {
+                "timestamp": "180000",
+                "open": 1.0,
+                "high": 2.0,
+                "low": 0.5,
+                "close": 1.5,
+                "volume": 10.0,
+            },
+            {
+                "timestamp": "60000",
+                "open": 1.0,
+                "high": 2.0,
+                "low": 0.5,
+                "close": 1.5,
+                "volume": 10.0,
+            },
+            {
+                "timestamp": "120000",
+                "open": 9.0,
+                "high": 9.2,
+                "low": 8.8,
+                "close": 9.1,
+                "volume": 90.0,
+            },
+        ],
+        {
+            "timestamp": "120000",
+            "open": 1.0,
+            "high": 1.2,
+            "low": 0.8,
+            "close": 1.1,
+            "volume": 10.0,
+        },
+    )
+
+    assert [row["timestamp"] for row in rows] == ["60000", "120000", "180000"]
+    assert rows[1]["close"] == 1.1
+
+
 @pytest.mark.asyncio
 async def test_archive_replay_candles_repairs_existing_incomplete_archive(
     tmp_path,

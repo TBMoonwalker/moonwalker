@@ -36,6 +36,7 @@ from service.database import Database
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.green_phase import GreenPhaseService
 from service.housekeeper import Housekeeper
+from service.marketdata import bind_live_candle_reader, unbind_live_candle_reader
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.origin_policy import (
@@ -324,6 +325,7 @@ async def startup() -> None:
             )
 
         runtime_state.watcher = Watcher()
+        bind_live_candle_reader(Watcher.get_live_candle_snapshot)
         await _run_startup_step("watcher init", runtime_state.watcher.init)
 
         runtime_state.housekeeper = Housekeeper()
@@ -399,6 +401,7 @@ async def startup() -> None:
         )
 
     except Exception:
+        unbind_live_candle_reader()
         logging.exception(
             "Moonwalker startup sequence failed after %.3fs",
             time.perf_counter() - started_at,
@@ -413,6 +416,10 @@ async def startup() -> None:
 
 async def shutdown() -> None:
     """Gracefully stop background services and close external connections."""
+    # Drop the market-data live-candle binding first so no consumer can
+    # read a previous session's candles while services stop. A failed
+    # watcher shutdown below must not leave the binding in place.
+    unbind_live_candle_reader()
     failures: list[Exception] = []
 
     async def attempt(

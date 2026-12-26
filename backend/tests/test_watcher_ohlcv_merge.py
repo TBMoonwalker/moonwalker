@@ -2,7 +2,16 @@ import asyncio
 
 import pytest
 import service.watcher as watcher_module
+import service.watcher_runtime as watcher_runtime_module
+from service.data import Data
+from service.marketdata import (
+    bind_live_candle_reader,
+    get_live_candle_snapshot,
+    unbind_live_candle_reader,
+)
+from service.replay_candles import _get_live_archive_row
 from service.watcher import Watcher
+from service.watcher_runtime import WatcherRuntimeState, set_active_runtime_state
 
 
 def test_prepare_ohlcv_write_merges_same_timestamp() -> None:
@@ -57,6 +66,129 @@ def test_get_live_candle_snapshot_returns_a_copy() -> None:
 
     assert snapshot == [1_000, 1, 2, 0.5, 1.5, 7]
     assert snapshot is not watcher.runtime_state.candles["BTC/USDC"]
+
+
+def test_unbound_marketdata_snapshot_returns_none() -> None:
+    unbind_live_candle_reader()
+
+    assert get_live_candle_snapshot("BTC/USDC") is None
+
+
+def test_marketdata_snapshot_copies_and_survives_active_state_replacement() -> None:
+    """Both readers see the new state after replacement, without rebinding."""
+    previous_state = watcher_runtime_module._active_runtime_state
+    previous_watcher_state = Watcher._runtime_state
+    state_a = WatcherRuntimeState()
+    state_a.candles["BTC/USDC"] = [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+    state_b = WatcherRuntimeState()
+    state_b.candles["BTC/USDC"] = [2_000, 3.0, 4.0, 2.5, 3.5, 8.0]
+    try:
+        unbind_live_candle_reader()
+        bind_live_candle_reader(Watcher.get_live_candle_snapshot)
+
+        set_active_runtime_state(state_a)
+        snapshot = get_live_candle_snapshot("BTC/USDC")
+        assert snapshot == [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+        assert snapshot is not state_a.candles["BTC/USDC"]
+        snapshot[0] = -1
+        # Mutating the returned list changes neither storage nor the
+        # other reader.
+        assert state_a.candles["BTC/USDC"][0] == 1_000
+        assert Watcher.get_live_candle_snapshot("BTC/USDC")[0] == 1_000
+
+        set_active_runtime_state(state_b)
+        assert get_live_candle_snapshot("BTC/USDC") == [
+            2_000,
+            3.0,
+            4.0,
+            2.5,
+            3.5,
+            8.0,
+        ]
+        assert Watcher.get_live_candle_snapshot("BTC/USDC") == [
+            2_000,
+            3.0,
+            4.0,
+            2.5,
+            3.5,
+            8.0,
+        ]
+        assert get_live_candle_snapshot("ETH/USDC") is None
+        assert Watcher.get_live_candle_snapshot("ETH/USDC") is None
+    finally:
+        unbind_live_candle_reader()
+        if previous_state is None:
+            watcher_runtime_module._active_runtime_state = None
+        else:
+            set_active_runtime_state(previous_state)
+        Watcher._runtime_state = previous_watcher_state
+
+
+# Value: protects=the marketdata seam copies the reader's own list and a
+#     second bind replaces the first without an unbind;
+#     fails_when=list(snapshot) is dropped from get_live_candle_snapshot
+#     (a shared reader list leaks mutations) or bind stops replacing
+#     _reader unconditionally;
+#     why_new=existing copy/replacement tests bind Watcher, whose
+#     get_live_candle already copies, so they pass even if the seam
+#     drops its own copy;
+#     seam=none (bind a reader returning one shared list);
+#     no_claim=none beyond protects.
+def test_marketdata_snapshot_copies_reader_list_and_bind_overwrites() -> None:
+    shared = [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+    try:
+        bind_live_candle_reader(lambda _symbol: shared)
+        snapshot = get_live_candle_snapshot("BTC/USDC")
+        assert snapshot == shared
+        assert snapshot is not shared
+        snapshot[0] = -1
+        assert shared[0] == 1_000
+        assert get_live_candle_snapshot("BTC/USDC")[0] == 1_000
+
+        bind_live_candle_reader(lambda _symbol: None)
+        assert get_live_candle_snapshot("BTC/USDC") is None
+    finally:
+        unbind_live_candle_reader()
+
+
+def test_both_consumers_read_through_the_real_binding() -> None:
+    """Charts and replay share one live candle without patched imports."""
+    previous_state = watcher_runtime_module._active_runtime_state
+    previous_watcher_state = Watcher._runtime_state
+    state = WatcherRuntimeState()
+    state.candles["BTC/USDT"] = [1_700_000_120_000, 1.0, 1.2, 0.8, 1.1, 10.0]
+    try:
+        bind_live_candle_reader(Watcher.get_live_candle_snapshot)
+        set_active_runtime_state(state)
+
+        assert Data()._Data__get_live_candle_for_symbol(
+            "BTC/USDT", 1_700_000_000_000
+        ) == {
+            "timestamp": 1_700_000_120_000.0,
+            "symbol": "BTC/USDT",
+            "open": 1.0,
+            "high": 1.2,
+            "low": 0.8,
+            "close": 1.1,
+            "volume": 10.0,
+        }
+        assert _get_live_archive_row(
+            "BTC/USDT", start_ms=1_700_000_000_000, end_ms=1_700_000_120_000
+        ) == {
+            "timestamp": "1700000120000",
+            "open": 1.0,
+            "high": 1.2,
+            "low": 0.8,
+            "close": 1.1,
+            "volume": 10.0,
+        }
+    finally:
+        unbind_live_candle_reader()
+        if previous_state is None:
+            watcher_runtime_module._active_runtime_state = None
+        else:
+            set_active_runtime_state(previous_state)
+        Watcher._runtime_state = previous_watcher_state
 
 
 @pytest.mark.asyncio

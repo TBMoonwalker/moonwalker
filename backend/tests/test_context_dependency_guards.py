@@ -51,6 +51,7 @@ MEMBERS = {
         "ath",
         "external_volume",
         "housekeeper",
+        "marketdata.live_candles",
     ],
     "orchestration": ["watcher", "watcher_queue", "watcher_runtime", "watcher_tasks"],
     "signals": [
@@ -189,7 +190,6 @@ BIDIRECTIONAL = {
     ("config", "dca"),
     ("config", "signals"),
     ("controller", "entry"),
-    ("marketdata", "orchestration"),
     ("marketdata", "strategies"),
     ("orders", "signals"),
 }
@@ -346,6 +346,11 @@ def _check_boundaries(edges: set[Edge]) -> None:
                 "service.orders.admission.capital_budget_logic",
                 "service.orders.admission.capital_budget",
             )
+            # D5: only the composition root (entry) and orchestration
+            # itself may import orchestration. The live-candle readers
+            # reach the watcher through the marketdata snapshot seam.
+            or target == "orchestration"
+            and source not in {"entry", "orchestration"}
         ):
             violations.add(edge)
     assert not violations - EXCEPTIONS, (
@@ -362,16 +367,15 @@ def test_context_boundaries() -> None:
     _check_boundaries(edges)
     pairs = set(map(_contexts, edges))
     assert {(a, b) for a, b in pairs if a < b and (b, a) in pairs} == BIDIRECTIONAL
-    # D5 keeps the engine private. Only these live readers await a Phase 5 seam.
+    # D5: orchestration is private to the composition root. The former
+    # live-candle readers now go through the marketdata snapshot seam,
+    # so no other context imports orchestration at all.
     assert {
         edge
         for edge in edges
         if _contexts(edge)[1] == "orchestration"
         and _contexts(edge)[0] not in {"entry", "orchestration"}
-    } == {
-        ("service.data", "service.watcher_runtime"),
-        ("service.replay_candles", "service.watcher_runtime"),
-    }
+    } == set()
 
 
 @pytest.mark.parametrize(
@@ -426,6 +430,13 @@ def test_context_boundaries() -> None:
             "service.orders.admission.capital_budget_logic",
             "service.orders.admission.capital_budget",
         ),
+        # Phase 5 prerequisite: the marketdata snapshot seam replaced
+        # both live-candle readers' watcher_runtime imports; they must
+        # stay rejected.
+        ("service.data", "service.watcher_runtime"),
+        ("service.replay_candles", "service.watcher_runtime"),
+        # The snapshot seam itself must not reach back into orchestration.
+        ("service.marketdata.live_candles", "service.watcher_runtime"),
     ],
 )
 def test_forbidden_edge(edge: Edge) -> None:
@@ -607,6 +618,29 @@ def test_nested_relative_imports() -> None:
             _check_boundaries(
                 EXCEPTIONS | {("service.orders.exchange.clients", target)}
             )
+
+
+def test_lazy_watcher_runtime_import_is_rejected() -> None:
+    """A function-local watcher_runtime import must not bypass D5.
+
+    Value: protects=the marketdata snapshot seam against a lazy-import
+    revival of either former reader; fails_when=_targets stops seeing
+    function-local imports or _check_boundaries stops rejecting
+    non-entry imports of orchestration; why_new=the seam replaces two
+    top-level imports and a lazy import would keep the same reverse
+    dependency hidden from a top-level scan; seam=none (AST only).
+    """
+    tree = ast.parse(
+        "def _read_live_candle(symbol):\n"
+        "    from service.watcher_runtime import get_live_candle_snapshot\n"
+        "    return get_live_candle_snapshot(symbol)\n"
+    )
+    modules = {"service.watcher_runtime"}
+    for source in ("service.data", "service.replay_candles"):
+        targets = _targets(tree, source, modules)
+        assert targets == {"service.watcher_runtime"}
+        with pytest.raises(AssertionError, match="Unexpected dependencies"):
+            _check_boundaries(EXCEPTIONS | {(source, targets.pop())})
 
 
 def test_relative_mode_dependency() -> None:

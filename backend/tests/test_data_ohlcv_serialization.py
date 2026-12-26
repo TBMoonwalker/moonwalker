@@ -93,6 +93,39 @@ def test_get_live_candle_for_symbol_uses_watcher_snapshot_api(
     }
 
 
+@pytest.mark.parametrize(
+    ("live_candle", "start_timestamp", "end_timestamp"),
+    [
+        # Equal timestamps are excluded: the rule is strictly after start.
+        ([1_700_000_000_000, 1.0, 1.2, 0.8, 1.1, 10.0], 1_700_000_000_000, None),
+        # Short rows are excluded even when their timestamp is in range.
+        ([1_700_000_120_000, 1.0, 1.2], 1_700_000_000_000, None),
+        # Bounded requests never include the live candle.
+        (
+            [1_700_000_120_000, 1.0, 1.2, 0.8, 1.1, 10.0],
+            1_700_000_000_000,
+            1_700_000_060_000,
+        ),
+    ],
+)
+def test_get_live_candle_for_symbol_excludes_out_of_rule_snapshots(
+    monkeypatch: pytest.MonkeyPatch,
+    live_candle: list[float],
+    start_timestamp: float,
+    end_timestamp: float | None,
+) -> None:
+    monkeypatch.setattr(
+        data_module, "get_live_candle_snapshot", lambda _symbol: live_candle
+    )
+
+    assert (
+        Data()._Data__get_live_candle_for_symbol(
+            "BTC/USDT", start_timestamp, end_timestamp=end_timestamp
+        )
+        is None
+    )
+
+
 def test_build_live_candle_payload_filters_outdated_snapshot() -> None:
     payload = build_live_candle_payload(
         [1_700_000_000_000, 1.0, 1.2, 0.8, 1.1, 10.0],

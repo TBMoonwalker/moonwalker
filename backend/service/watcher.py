@@ -35,11 +35,6 @@ from service.watcher_runtime import (
     WatcherRuntimeState,
     compose_ticker_symbols,
     get_active_runtime_state,
-)
-from service.watcher_runtime import (
-    get_live_candle_snapshot as get_runtime_live_candle_snapshot,
-)
-from service.watcher_runtime import (
     get_mandatory_symbols,
     normalize_symbols,
     prepare_ohlcv_write,
@@ -95,8 +90,13 @@ class Watcher:
 
     @classmethod
     def get_live_candle_snapshot(cls, symbol: str) -> list[Any] | None:
-        """Return the latest in-memory candle snapshot for a symbol."""
-        return get_runtime_live_candle_snapshot(symbol)
+        """Return the latest in-memory candle snapshot for a symbol.
+
+        The active runtime state is resolved on every read, so replacing
+        the active state (for example by constructing a new watcher)
+        takes effect without rebinding the market-data reader.
+        """
+        return get_active_runtime_state().get_live_candle(symbol)
 
     @property
     def runtime_state(self) -> WatcherRuntimeState:
