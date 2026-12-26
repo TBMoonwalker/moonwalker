@@ -48,6 +48,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                       + service/trading/
         |                                |                         (stdlib-only leaf,
         |                                |                          lazy public surface)
+        |                                |                       + service/config/
+        |                                |                         (Phase 5a package,
+        |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
                                   model/  (Tortoise ORM, 24 modules)
@@ -267,8 +270,10 @@ moved the eleven order-contract and persistence modules into
 `service/orders/admission/`, bringing the flat count to 69. Phase 3c
 (2026-12-20) moved the manual-order service, the maintenance barrier
 (`trading_maintenance` → `maintenance`) and the monitoring service into the
-`service/orders/` root, bringing the flat count to 66. Re-run the
-scan before citing current coupling counts.
+`service/orders/` root, bringing the flat count to 66. Phase 5a
+(2026-12-26) moved the seven flat configuration modules into
+`service/config/` (six modules + lazy surface), bringing the flat count
+to 59. Re-run the scan before citing current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
 
