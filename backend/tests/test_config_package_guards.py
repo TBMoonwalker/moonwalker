@@ -443,6 +443,12 @@ def _sibling_import_offenders(path: Path, tree: ast.Module) -> list[str]:
                 or (node.level == 0 and module.startswith("service.config."))
             ):
                 offenders.append(f"{path.name}: from {module} import ...")
+            elif module == "service" and any(
+                alias.name == "config" for alias in node.names
+            ):
+                # ``from service import config`` / ``from .. import config``
+                # reach the package surface through its parent.
+                offenders.append(f"{path.name}: from {module} import config ...")
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if _is_config_package_module(alias.name):
@@ -496,3 +502,10 @@ def test_sibling_import_offenders_catch_package_itself() -> None:
     assert _sibling_import_offenders(
         path, ast.parse("from ..config import resolve_timeframe\n")
     ) == ["views.py: from service.config import ..."]
+    # Importing the package through its parent reaches the same surface.
+    assert _sibling_import_offenders(
+        path, ast.parse("from service import config\n")
+    ) == ["views.py: from service import config ..."]
+    assert _sibling_import_offenders(path, ast.parse("from .. import config\n")) == [
+        "views.py: from service import config ..."
+    ]

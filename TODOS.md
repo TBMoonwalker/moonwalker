@@ -4,8 +4,8 @@
 
 ### Backend refactor Phase 5a — configuration package
 
-**Ready for implementation (P2)** — One behavior-preserving PR on
-`codex/phase-5a-config`. Follow the [module mapping](docs/designs/backend-target-architecture.md#module-mapping)
+**Implemented on `codex/phase-5a-config` (pending shipment)** — One
+behavior-preserving PR. Follow the [module mapping](docs/designs/backend-target-architecture.md#module-mapping)
 and [migration plan](docs/designs/backend-target-architecture.md#migration-phases).
 Move the seven sources under `backend/service/` into six modules plus a
 lazy `config/__init__.py`. Leave the split of mode validation and
