@@ -302,6 +302,46 @@ def _production_paths():
             yield path
 
 
+def _resolved_import_module(node: ast.ImportFrom, path: Path) -> str | None:
+    """Resolve an ``ImportFrom`` to its absolute dotted module name.
+
+    Relative imports (``level > 0``) resolve against the importing file's
+    package; absolute imports return ``node.module`` as written. Returns
+    ``None`` for a bare ``from . import name`` with no module part.
+    """
+    if node.level == 0:
+        return node.module
+    package_parts = path.parent.relative_to(BACKEND_DIR).parts
+    if node.level - 1 > len(package_parts):
+        return None
+    base = package_parts[: len(package_parts) - (node.level - 1)]
+    if node.module:
+        return ".".join((*base, *node.module.split(".")))
+    return ".".join(base) or None
+
+
+def _deep_config_imports(path: Path, tree: ast.Module) -> list[str]:
+    """List ``service.config.<member>`` imports in one parsed production file.
+
+    The public surface itself (``service.config``) is allowed; only member
+    modules count. Relative imports are resolved, so a
+    ``from ..config.settings import ...`` from a sibling package is caught
+    the same way as the absolute form.
+    """
+    offenders: list[str] = []
+    relative = path.relative_to(BACKEND_DIR)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = _resolved_import_module(node, path)
+            if module and module.startswith("service.config."):
+                offenders.append(f"{relative}: from {module} import ...")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("service.config."):
+                    offenders.append(f"{relative}: import {alias.name}")
+    return offenders
+
+
 def test_production_code_imports_config_only_through_the_public_surface() -> None:
     """No cross-context caller may import a ``service.config.<member>`` path.
 
@@ -309,26 +349,45 @@ def test_production_code_imports_config_only_through_the_public_surface() -> Non
         revert to deep imports (the static context guard resolves lazy
         surface imports to their owners, so a deep revert would pass it);
         fails_when=any production module outside service/config imports a
-        member module directly; why_new=the flat-to-package move created
-        the deep paths this test pins; seam=none (AST only); no_claim=runtime
-        import behavior (the fresh-process probes pin that separately).
+        member module directly, absolutely or relatively; why_new=the
+        flat-to-package move created the deep paths this test pins;
+        seam=none (AST only); no_claim=runtime import behavior (the
+        fresh-process probes pin that separately).
     """
     offenders: list[str] = []
     for path in _production_paths():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        relative = path.relative_to(BACKEND_DIR)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
-                "service.config."
-            ):
-                offenders.append(f"{relative}: from {node.module} import ...")
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.startswith("service.config."):
-                        offenders.append(f"{relative}: import {alias.name}")
+        offenders.extend(_deep_config_imports(path, tree))
     assert not offenders, (
         "production code must use the service.config public surface: "
         + "; ".join(offenders)
+    )
+
+
+def test_deep_config_imports_catches_relative_member_imports() -> None:
+    """A relative member import from a sibling package must be flagged.
+
+    Value: protects=the public-surface AST guard against a relative-import
+        bypass (``from ..config.settings import ...`` from ``service/dca/``
+        resolves to the same member path the absolute form is caught for);
+        fails_when=_deep_config_imports ignores ``ImportFrom`` level; why_new=
+        the guard shipped matching only the absolute prefix, so a relative
+        deep import evaded it while the context guard still passed;
+        seam=none (synthetic AST, no file on disk); no_claim=dynamic
+        importlib/__import__ access (no production caller).
+    """
+    path = BACKEND_DIR / "service" / "dca" / "synthetic.py"
+    offenders = _deep_config_imports(
+        path, ast.parse("from ..config.settings import Config\n")
+    )
+    assert offenders == [
+        "service/dca/synthetic.py: from service.config.settings import ..."
+    ]
+    # The public surface itself, even relatively, is allowed.
+    assert _deep_config_imports(path, ast.parse("from ..config import Config\n")) == []
+    assert (
+        _deep_config_imports(path, ast.parse("from service.config import Config\n"))
+        == []
     )
 
 

@@ -95,6 +95,24 @@ def test_bounded_decimal_branch_floor_is_100() -> None:
     )
 
 
+# Value: protects=the 72.0% branch floor for the Phase 5a settings module
+# from being lowered, dropped, or pointed back at the pre-move flat path;
+# fails_when=backend/service/config/settings.py is removed from
+# CRITICAL_MODULE_BRANCH_FLOORS, its floor drops below 72.0, or the entry
+# reverts to backend/service/config.py; why_new=the generic ratchet tests
+# iterate the dict's first entry / build their payload from the current
+# dict, so a removed or lowered renamed entry passed green; seam=none
+# (loaded script constants only); no_claim=actual coverage, which the
+# full-suite ratchet measures.
+def test_config_settings_branch_floor_is_72() -> None:
+    assert (
+        coverage_module.CRITICAL_MODULE_BRANCH_FLOORS[
+            "backend/service/config/settings.py"
+        ]
+        == 72.0
+    )
+
+
 def test_missing_critical_module_fails_the_ratchet() -> None:
     payload = _passing_payload()
     missing_module = next(iter(coverage_module.CRITICAL_MODULE_BRANCH_FLOORS))
