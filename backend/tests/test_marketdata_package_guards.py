@@ -303,6 +303,62 @@ def test_public_surface_is_curated() -> None:
     assert PUBLIC_SURFACE == CURATED_SURFACE
 
 
+def test_type_checking_imports_match_curated_surface() -> None:
+    """TYPE_CHECKING imports name exactly the curated exports, from their owners.
+
+    Value: protects=the static typing surface from drifting from the
+        runtime lazy surface (mypy only sees the TYPE_CHECKING block);
+        fails_when=a TYPE_CHECKING import is added, dropped, or pointed
+        at a different owner module than _LAZY_EXPORTS resolves;
+        why_new=the curated-surface test reads __all__ at runtime, which
+        never imports the TYPE_CHECKING block; seam=none (AST only);
+        no_claim=runtime resolution (the fresh-process probes pin that).
+    """
+    tree = ast.parse(
+        (BACKEND_DIR / "service" / "marketdata" / "__init__.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    imports: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "TYPE_CHECKING"
+        ):
+            for stmt in ast.walk(node):
+                if isinstance(stmt, ast.ImportFrom) and stmt.module:
+                    for alias in stmt.names:
+                        imports[alias.asname or alias.name] = stmt.module
+    owners = EXPECTED_OWNERS | EXPECTED_CONSTANT_OWNERS
+    assert set(imports) == set(CURATED_SURFACE)
+    assert imports == owners
+
+
+def test_resolved_import_module_edge_cases() -> None:
+    """Relative resolution returns None for bare and overflowing imports.
+
+    Value: protects=_deep_marketdata_imports from crashing or misjudging
+        imports that resolve to no dotted module; fails_when=the
+        level-overflow guard or the bare ``from . import`` fallback is
+        dropped; why_new=the synthetic relative cases covered only
+        resolvable member imports; seam=none (synthetic AST);
+        no_claim=dynamic import access (no production caller).
+    """
+    top_level = ast.parse("from . import name\n").body[0]
+    assert isinstance(top_level, ast.ImportFrom)
+    assert _resolved_import_module(top_level, BACKEND_DIR / "app.py") is None
+
+    overflowing = ast.parse("from ....marketdata.data import Data\n").body[0]
+    assert isinstance(overflowing, ast.ImportFrom)
+    assert (
+        _resolved_import_module(
+            overflowing, BACKEND_DIR / "service" / "dca" / "synthetic.py"
+        )
+        is None
+    )
+
+
 def test_unknown_attribute_raises_attribute_error() -> None:
     """Names outside the curated surface fail like any missing attribute.
 
