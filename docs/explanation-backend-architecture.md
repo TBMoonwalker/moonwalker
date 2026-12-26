@@ -41,9 +41,9 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~84 flat
-        |                                |                       service/*.py (config,
-        |                                |                        watcher, market data,
+        |                                |                       + ~59 flat
+        |                                |                       service/*.py (watcher,
+        |                                |                        market data,
         |                                |                        strategies, ...)
         |                                |                       + service/trading/
         |                                |                         (stdlib-only leaf,

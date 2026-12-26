@@ -338,7 +338,7 @@ def _deep_config_imports(path: Path, tree: ast.Module) -> list[str]:
     the same way as the absolute form.
     """
     offenders: list[str] = []
-    relative = path.relative_to(BACKEND_DIR)
+    relative = path.relative_to(BACKEND_DIR).as_posix()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             module = _resolved_import_module(node, path)
