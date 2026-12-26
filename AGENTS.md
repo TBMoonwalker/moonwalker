@@ -299,7 +299,11 @@ target placement; refactor slices follow the migration plan.
   intents, calculations, and trade-mode configuration errors, with a lazy
   public surface), the packaged `config/` context (Phase 5a: `settings`,
   `contract`, `views`, `persistence`, `redaction`, and `migrations`, with a
-  lazy public surface), the packaged mode engines `dca/` and `accumulation/`,
+  lazy public surface), the packaged `marketdata/` context (Phase 5
+  prerequisite: `live_candles.py`, the live-candle snapshot seam bound by
+  `app.py`, with a lazy public surface; the nine pre-existing market-data
+  modules stay flat until Phase 5b), the packaged mode engines `dca/` and
+  `accumulation/`,
   and the packaged `orders/` context
   (Wave 1: `orders/placement/` durability + `orders/exchange/` transport;
   Phase 3a: `orders/contracts/` order contracts and persistence;

@@ -141,6 +141,16 @@ This is where the weight is, and it is split six ways:
   import siblings directly; production code outside the context uses only the
   public surface. See the
   [backend target architecture](designs/backend-target-architecture.md).
+- **`service/marketdata/`** — the market-data context, seeded by the Phase 5
+  prerequisite (2026-12-26): `live_candles.py` is the live-candle snapshot
+  seam (`get_live_candle_snapshot`, `bind_live_candle_reader`,
+  `unbind_live_candle_reader`), bound by `app.py` to
+  `Watcher.get_live_candle_snapshot` so chart data (`data.py`) and replay
+  archives (`replay_candles.py`) read the watcher's live candle without
+  importing orchestration. The package carries a lazy public surface
+  (`from service.marketdata import ...`); the nine pre-existing market-data
+  modules stay flat until the Phase 5b package move. See the
+  [backend target architecture](designs/backend-target-architecture.md).
 - **~59 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `strategy_*` (8),
   `ai_*` (5), `data_*` (3), `watcher_*` (3). Each domain's god class is the
