@@ -296,9 +296,11 @@ def _production_paths():
         yield from sorted((BACKEND_DIR / root).rglob("*.py"))
     yield from sorted(BACKEND_DIR.glob("*.py"))
     for path in sorted((BACKEND_DIR / "service").rglob("*.py")):
-        if path.parent != BACKEND_DIR / "service" and "config" not in path.parts:
-            yield path
-        elif path.parent == BACKEND_DIR / "service" and path.name != "__init__.py":
+        # Exclude only the config context itself, by repo-relative path:
+        # matching "config" anywhere in the absolute path would silently
+        # skip every nested module when the checkout sits under a
+        # directory named config.
+        if path.relative_to(BACKEND_DIR).parts[:2] != ("service", "config"):
             yield path
 
 
@@ -414,8 +416,28 @@ def test_deep_config_imports_catches_relative_member_imports() -> None:
     ) == ["service/dca/synthetic.py: from service.config import persistence ..."]
 
 
+def _is_config_package_module(module: str) -> bool:
+    """True for ``service.config`` itself and any member module under it."""
+    return module == "service.config" or module.startswith("service.config.")
+
+
+def _sibling_import_offenders(path: Path, tree: ast.Module) -> list[str]:
+    """List absolute config-package imports in one parsed config member."""
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and _is_config_package_module(
+            node.module or ""
+        ):
+            offenders.append(f"{path.name}: from {node.module} import ...")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if _is_config_package_module(alias.name):
+                    offenders.append(f"{path.name}: import {alias.name}")
+    return offenders
+
+
 def test_config_members_use_sibling_imports() -> None:
-    """Internal config modules import siblings relatively, not absolutely."""
+    """Internal config members import siblings relatively, not absolutely."""
     offenders: list[str] = []
     for path in sorted((BACKEND_DIR / "service" / "config").glob("*.py")):
         if path.name == "__init__.py":
@@ -423,15 +445,32 @@ def test_config_members_use_sibling_imports() -> None:
             # that is the sanctioned PEP 562 mechanism.
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(
-                "service.config."
-            ):
-                offenders.append(f"{path.name}: from {node.module} import ...")
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.startswith("service.config."):
-                        offenders.append(f"{path.name}: import {alias.name}")
+        offenders.extend(_sibling_import_offenders(path, tree))
     assert not offenders, "config members must use sibling imports: " + "; ".join(
         offenders
     )
+
+
+def test_sibling_import_offenders_catch_package_itself() -> None:
+    """``from service.config import ...`` inside a member is an offender.
+
+    Value: protects=config members from going through the package surface,
+        which would reintroduce circular initialization dependencies;
+        fails_when=_sibling_import_offenders matches only the
+        ``service.config.`` prefix and misses the bare package name;
+        why_new=the guard shipped with that prefix-only check; seam=none
+        (synthetic AST); no_claim=runtime import behavior.
+    """
+    path = BACKEND_DIR / "service" / "config" / "views.py"
+    assert _sibling_import_offenders(
+        path, ast.parse("from service.config import resolve_timeframe\n")
+    ) == ["views.py: from service.config import ..."]
+    assert (
+        _sibling_import_offenders(
+            path, ast.parse("from .settings import resolve_timeframe\n")
+        )
+        == []
+    )
+    assert _sibling_import_offenders(path, ast.parse("import service.config\n")) == [
+        "views.py: import service.config"
+    ]
