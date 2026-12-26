@@ -39,6 +39,11 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Configuration lives in one package with a single public door.** The
+  scattered configuration modules are now a single package with one lazy
+  public surface, so callers reach configuration through one import path
+  and the boundaries between contexts are enforced by tests. Behavior,
+  stored keys, migrations, and secret masking are unchanged.
 - **The trading stack no longer ships a JSON parser with unpatched advisories.**
   The exchange library upgrade drops its hard orjson dependency, clearing the
   dependency-audit gate.
