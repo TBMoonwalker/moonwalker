@@ -292,7 +292,10 @@ moved the eleven order-contract and persistence modules into
 `service/orders/` root, bringing the flat count to 66. Phase 5a
 (2026-12-26) moved the seven flat configuration modules into
 `service/config/` (six modules + lazy surface), bringing the flat count
-to 59. Re-run the scan before citing current coupling counts.
+to 59. Phase 5b (2026-12-26) moved the nine flat market-data modules into
+`service/marketdata/` (10 modules + lazy surface, including the pre-existing
+`live_candles.py`), bringing the flat count to 50. Re-run the scan before citing
+current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
 
