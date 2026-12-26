@@ -10,7 +10,6 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.ath import AthService
 from service.autopilot import Autopilot, ResolvedTradingPolicy
 from service.config import DcaRuntimeConfigView, resolve_timeframe
 from service.dca.decision import (
@@ -52,7 +51,7 @@ from service.dca.tp_state import (
     evaluate_tp_confirmation,
     get_tp_confirmation_ticks,
 )
-from service.indicators import Indicators
+from service.marketdata import AthService, Indicators
 from service.orders.admission.trading_controls import is_mission_automation_paused
 from service.orders.contracts.lifecycle_routing import (
     LifecycleRoute,

@@ -14,8 +14,6 @@ from typing import Any
 import helper
 import pandas as pd
 from service.analytics import compute_stats_from_trades
-from service.data_ohlcv import resample_ohlcv_data
-from service.data_timeframes import timeframe_bucket_origin_milliseconds
 from service.dca.math import (
     BacktestTradeState,
     calculate_actual_pnl_percent,
@@ -35,7 +33,11 @@ from service.dca.recovery_sizing import (
     calculate_recovery_spacing_percent,
     calculate_recovery_trigger_price,
 )
-from service.indicators import Indicators
+from service.marketdata import (
+    Indicators,
+    resample_ohlcv_data,
+    timeframe_bucket_origin_milliseconds,
+)
 from service.orders.exchange.transport import Exchange
 from service.strategy_capability import get_strategy_min_history_candles
 from service.strategy_chart_indicators import StrategyChartIndicatorBuilder

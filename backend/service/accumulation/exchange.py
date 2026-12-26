@@ -46,7 +46,7 @@ from service.accumulation.strategy import (
     calculate_accumulation_market,
     rebuild_accumulation_observations,
 )
-from service.data_history_sync import HistorySyncWindow, completed_history_window
+from service.marketdata import HistorySyncWindow, completed_history_window
 from service.orders.exchange.capabilities import (
     exchange_execution_scope,
     require_exchange_placement_capabilities,

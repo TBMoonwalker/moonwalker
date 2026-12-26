@@ -2,9 +2,9 @@ import os
 import types
 
 import pytest
-import service.data as data_module
-from service.data import Data
-from service.data_history_sync import (
+import service.marketdata.data as data_module
+from service.marketdata.data import Data
+from service.marketdata.data_history_sync import (
     HistorySyncState,
     HistorySyncWindow,
     plan_boundary_fetch_starts,
@@ -556,7 +556,7 @@ async def test_pair_age_without_old_history_remains_blocked(monkeypatch):
 async def test_completed_windows_share_concurrent_reads_and_isolate_sources():
     import asyncio
 
-    from service.data_history_sync import CompletedHistoryWindows
+    from service.marketdata.data_history_sync import CompletedHistoryWindows
 
     cache = CompletedHistoryWindows()
     window = HistorySyncWindow.build(
@@ -597,7 +597,7 @@ async def test_completed_windows_share_concurrent_reads_and_isolate_sources():
 async def test_completed_windows_retry_gaps_and_cancelled_fetches():
     import asyncio
 
-    from service.data_history_sync import CompletedHistoryWindows
+    from service.marketdata.data_history_sync import CompletedHistoryWindows
 
     cache = CompletedHistoryWindows()
     window = HistorySyncWindow.build(

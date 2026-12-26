@@ -3,12 +3,12 @@ import asyncio
 import pytest
 import service.watcher as watcher_module
 import service.watcher_runtime as watcher_runtime_module
-from service.data import Data
 from service.marketdata import (
     bind_live_candle_reader,
     get_live_candle_snapshot,
     unbind_live_candle_reader,
 )
+from service.marketdata.data import Data
 from service.replay_candles import _get_live_archive_row
 from service.watcher import Watcher
 from service.watcher_runtime import WatcherRuntimeState, set_active_runtime_state

@@ -10,7 +10,7 @@ import model
 from service.accumulation.entry import AccumulationEntryService
 from service.config import resolve_history_lookback_days, resolve_timeframe
 from service.csv_signal_import import CSVSignalImportService
-from service.data import Data
+from service.marketdata import Data
 from service.signal_runtime import parse_signal_settings
 
 logging = helper.LoggerFactory.get_logger("logs/signal.log", "signal")

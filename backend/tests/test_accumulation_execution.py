@@ -6202,7 +6202,7 @@ async def test_csv_origin_query_requires_exact_adopted_deal_not_substring_receip
 async def test_exchange_timeframe_drives_candles_rebase_and_priority_without_hourly_buys(
     env, monkeypatch
 ):
-    from service.data_timeframes import timeframe_to_milliseconds
+    from service.marketdata.data_timeframes import timeframe_to_milliseconds
 
     adapter, client, clock, config, *_ = env
     # Four-hour warmup needs more than the hourly fixture's 600-hour history.

@@ -2,12 +2,12 @@ import asyncio
 
 import httpx
 import pytest
-from service.coin_market_cap import (
+from service.filter import Filter
+from service.marketdata.coin_market_cap import (
     SNAPSHOT_MAX_STALE_SECONDS,
     SNAPSHOT_REFRESH_SECONDS,
     CoinMarketCapRankService,
 )
-from service.filter import Filter
 
 
 @pytest.mark.asyncio
@@ -196,7 +196,7 @@ async def test_cmc_snapshot_fails_closed_after_maximum_staleness(
             )
         return httpx.Response(503)
 
-    monkeypatch.setattr("service.coin_market_cap.RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr("service.marketdata.coin_market_cap.RETRY_DELAY_SECONDS", 0)
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     service = CoinMarketCapRankService(
         client_factory=lambda **_kwargs: client,

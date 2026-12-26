@@ -4,11 +4,11 @@ from datetime import UTC, datetime
 
 import pandas as pd
 import pytest
-import service.data as data_module
+import service.marketdata.data as data_module
 from dateutil import tz
 from pandas.errors import Pandas4Warning
-from service.data import Data
-from service.data_ohlcv import (
+from service.marketdata.data import Data
+from service.marketdata.data_ohlcv import (
     build_live_candle_payload,
     resample_ohlcv_data,
     rows_to_dataframe,

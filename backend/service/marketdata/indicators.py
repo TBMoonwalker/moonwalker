@@ -7,7 +7,7 @@ import helper
 import talib
 from cachetools import TTLCache
 from service.config import resolve_history_lookback_days
-from service.data import Data
+from service.marketdata.data import Data
 from tortoise.exceptions import BaseORMException
 
 logging = helper.LoggerFactory.get_logger("logs/indicators.log", "indicators")

@@ -143,7 +143,7 @@ def get_configured_strategy_history_lookback_days(
 
 def get_strategy_support_error(strategy_name: str) -> str | None:
     """Return a human-readable support error for a strategy, if any."""
-    from service.indicators import Indicators
+    from service.marketdata import Indicators
 
     normalized_name = str(strategy_name or "").strip()
     builtin = BUILTIN_STRATEGY_BY_SLUG.get(normalized_name)

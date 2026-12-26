@@ -8,7 +8,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
-from service.data_timeframes import timeframe_bucket_origin_milliseconds
+from service.marketdata.data_timeframes import timeframe_bucket_origin_milliseconds
 
 
 def rows_to_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:

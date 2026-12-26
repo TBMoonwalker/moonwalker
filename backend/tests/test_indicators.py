@@ -1,6 +1,6 @@
 import pandas as pd
 import pytest
-from service.indicators import Indicators
+from service.marketdata.indicators import Indicators
 from tortoise.exceptions import BaseORMException
 
 

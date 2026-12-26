@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
-from service.data_timeframes import (
+from service.marketdata import (
     align_timestamp_to_bucket_floor,
     timeframe_bucket_origin_milliseconds,
     timeframe_to_milliseconds,

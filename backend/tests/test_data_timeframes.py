@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from service.data_timeframes import (
+from service.marketdata.data_timeframes import (
     calculate_min_candle_date,
     resolve_required_history_window,
     timeframe_to_milliseconds,

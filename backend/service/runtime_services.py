@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 from service.accumulation.notifications import accumulation_input_notifications
 from service.analytics import Analytics
 from service.backup_restore import BackupService
-from service.data import Data
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.log_viewer import LogViewerService
+from service.marketdata import Data
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.admission.trading_controls import TradingControlsService
 from service.orders.exchange.transport import Exchange

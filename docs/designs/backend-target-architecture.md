@@ -133,8 +133,10 @@ backend/
     __init__.py  runtime_services.py    composition root (unchanged location)
     trading/                            Shared trading definitions and calculations (7 files + lazy surface, 603 LOC)
     config/                             configuration (6 modules + lazy surface, Phase 5a)
-    marketdata/                         market data (9 files → 4 modules)
-      data.py  indicators.py  enrichment.py  housekeeper.py
+    marketdata/                         market data (10 modules + lazy surface, Phase 5b; Phase 6 → 4 modules)
+      data.py  data_ohlcv.py  data_history_sync.py  data_timeframes.py
+      indicators.py  coin_market_cap.py  ath.py  external_volume.py
+      housekeeper.py  live_candles.py
     orchestration/                      market-event → trade-action loop (4 files; D5)
       engine.py  queue.py  runtime.py  tasks.py
     signals/                            signal intake (5 files → 5 modules)
@@ -231,16 +233,40 @@ remain Phase 6.
 | `config_redaction.py` (227) | `config/redaction.py` |
 | `config_migrations.py` (58) | `config/migrations.py` |
 
-### `service/marketdata/` (Phase 5)
+### `service/marketdata/` (Phase 5b)
 
 Pure data provision — the watcher is NOT here (D5 answered 2026-12-19:
 orchestration is its own context, below).
 
+**Landed on `codex/phase-5b-marketdata`**: the nine flat sources moved
+1:1 into the modules below (the source column records the pre-move flat
+name; the ★76 branch floor migrated from
+`backend/service/coin_market_cap.py` to
+`backend/service/marketdata/coin_market_cap.py`). The lazy
+`service.marketdata` public surface (47 curated names: the `Data` and
+`Indicators` services, the OHLCV/history/timeframe helpers, the
+CoinMarketCap/ATH/external-volume enrichment helpers, `Housekeeper`, and
+the live-candle snapshot seam) is the only import path production code
+outside the context may use — the fresh-process resolution probes and
+the public-surface-only AST check live in
+`backend/tests/test_marketdata_package_guards.py`. Member modules import
+siblings through deep `service.marketdata.<member>` paths. The
+dependency matrix and two-way pairs are unchanged: `marketdata` keeps
+its reads of the exchange (`data`, `ath`) and trades (`housekeeper`),
+the `marketdata` ↔ `strategies` pair, and neither `marketdata` nor
+`analytics` imports orchestration. Consolidation into `data.py` and
+`enrichment.py` remains Phase 6.
+
 | Source (LOC) | Target |
 |---|---|
-| `data.py` (788) + `data_ohlcv.py` (252) + `data_history_sync.py` (253) + `data_timeframes.py` (127) | `marketdata/data.py` (consolidated Phase 6) |
+| `data.py` (788) | `marketdata/data.py` (consolidates with the helpers below in Phase 6) |
+| `data_ohlcv.py` (252) | `marketdata/data_ohlcv.py` (chart payloads, resampling) |
+| `data_history_sync.py` (253) | `marketdata/data_history_sync.py` (history backfill planning) |
+| `data_timeframes.py` (127) | `marketdata/data_timeframes.py` (window math) |
 | `indicators.py` (614) | `marketdata/indicators.py` (shared read: signals, strategies, analytics, modes) |
-| `coin_market_cap.py` (284) ★76 + `ath.py` (137) + `external_volume.py` (72) | `marketdata/enrichment.py` (consolidated Phase 6) |
+| `coin_market_cap.py` (284) ★76 | `marketdata/coin_market_cap.py` (consolidates into `enrichment.py` in Phase 6) |
+| `ath.py` (137) | `marketdata/ath.py` (consolidates into `enrichment.py` in Phase 6) |
+| `external_volume.py` (72) | `marketdata/external_volume.py` (consolidates into `enrichment.py` in Phase 6) |
 | `housekeeper.py` (163) | `marketdata/housekeeper.py` (prunes ticker data — data-ownership) |
 | — (new, Phase 5 prerequisite) | `marketdata/live_candles.py` (live-candle snapshot seam; see orchestration below) |
 
@@ -279,8 +305,9 @@ takes effect without rebinding. The dependency guard now rejects any
 non-entry, non-orchestration import of orchestration, including lazy
 imports, and the marketdata ↔ orchestration and analytics → orchestration
 edges are gone from the matrix (orchestration → marketdata and analytics
-→ marketdata remain). The nine pre-existing market-data modules and the
-watcher files stay in place until the Phase 5b package move.
+→ marketdata remain). The nine pre-existing market-data modules landed
+in `service/marketdata/` in Phase 5b; the watcher files stay in place
+until the orchestration slice.
 
 ### `service/signals/` — intake (Phase 5; `signals/` plugins unchanged)
 
@@ -638,7 +665,10 @@ wiring parity, logger ownership).
 - **Phase 5:** per-context arrow guards as each context lands (5a: the
   `config` lazy-surface, singleton-identity, import-order, and
   public-surface-only guards in `backend/tests/test_config_package_guards.py`;
-  the context matrix and two-way pairs are unchanged).
+  5b: the `marketdata` lazy-surface resolution, cold-import, and
+  public-surface-only guards in
+  `backend/tests/test_marketdata_package_guards.py`; the context matrix
+  and two-way pairs are unchanged).
 - **Phase 6:** god-class split guards (wiring parity, single log-file handler
   ownership — the `dca/` guard pattern).
 
@@ -689,7 +719,10 @@ contain multiple slices; the TODO entries schedule them.
   imports, leaving the nine market-data modules and watcher files in
   place for the package moves. Slice 5a (`config`, 7 files → 6 modules + lazy
   surface, ★72 floor migrated to `config/settings.py`) implemented
-  2026-12-26 on `codex/phase-5a-config`. Planned order: `config` (7, ★72) →
+  2026-12-26 on `codex/phase-5a-config`. Slice 5b (`marketdata`, 9 files
+   moved 1:1 + `live_candles.py` + lazy surface, ★76 floor migrated to
+   `marketdata/coin_market_cap.py`) landed on `codex/phase-5b-marketdata`.
+   Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →
   `analytics` (6) → `operations` (3) → `infra` (8, ★85). One slice per

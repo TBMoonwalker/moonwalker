@@ -7,7 +7,7 @@ from typing import Any
 
 import model
 import pytest
-from service.housekeeper import Housekeeper
+from service.marketdata.housekeeper import Housekeeper
 from service.statistic import Statistic
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
