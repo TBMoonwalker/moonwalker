@@ -2,83 +2,102 @@
 
 ## Next up
 
-### Backend refactor Phase 5a — configuration package
+### Phase 5 prerequisite — live candle snapshots
 
-**Implemented on `codex/phase-5a-config` (pending shipment)** — One
-behavior-preserving PR. Follow the [module mapping](docs/designs/backend-target-architecture.md#module-mapping)
-and [migration plan](docs/designs/backend-target-architecture.md#migration-phases).
-Move the seven sources under `backend/service/` into six modules plus a
-lazy `config/__init__.py`. Leave the split of mode validation and
-signal/strategy serialization for Phase 6.
+**Ready for implementation (P2)** — [Execution plan](#live-candle-snapshot-execution-plan)
+for `codex/phase-5-live-candle-snapshots`. Complete this wiring change in
+one PR before Phase 5b. Leave the nine existing market data modules, replay
+and watcher files in place. Keep their packaging and consolidation separate.
 
-| Current source | Target under `backend/service/` |
-| --- | --- |
-| `config.py` | `config/settings.py` |
-| `config_contract.py` | `config/contract.py` |
-| `config_views.py` | `config/views.py` |
-| `config_persistence.py` and `config_runtime_store.py` | `config/persistence.py` |
-| `config_redaction.py` | `config/redaction.py` |
-| `config_migrations.py` | `config/migrations.py` |
+**Goal** — Follow the [D5 design](docs/designs/backend-target-architecture.md#serviceorchestration-phase-5-d5-answered-2026-12-19-option-a).
+Charts (`service/data.py`) and replay (`service/replay_candles.py`) must read
+the same active candle through a market-data API. Only the watcher owns the
+candles. Each read returns an independent list or `None`. Neither consumer
+may import orchestration, even lazily.
 
-**Invariant** — Keep one `Config` singleton. Preserve stored keys, types,
-defaults, migration order, revision conflicts, Redis notifications and
-runtime snapshots. Preserve secret masking and restoration, API payloads
-and plugin discovery. No database or configuration format changes.
+#### Live candle snapshot execution plan
 
-#### Phase 5a execution plan
-
-1. [x] **Inventory and baseline.** Run the focused command below. Search
-   production code, tests, scripts, string patch targets and documentation
-   for all seven paths. Record the current consumers and dependency matrix.
-   Check the configuration imports in startup, controllers and plugins.
-2. [x] **Move the modules together.** Replace the flat `config.py` with
-   the package in the same change. Combine `should_persist_config_value`
-   and the runtime store definitions in `persistence.py` without changing
-   their behavior. Adjust `BACKEND_ROOT` in `settings.py` so directory
-   discovery still starts at `backend/` from any working directory.
-3. [x] **Wire the public API.** Use the lazy export pattern in
-   `service.trading`. Preserve `from service.config import Config` and
-   the helpers, views and contracts used by external callers. Use direct
-   sibling imports internally, including `views` → `settings` for
-   `resolve_timeframe`. Update test patches where names are looked up,
-   including the Redis publisher in `test_accumulation_configuration.py`.
-4. [x] **Pin the boundaries.** Replace the flat module entries in
-   `MEMBERS["config"]` in `test_context_dependency_guards.py` with the six
-   new owners. Compare the before/after graph. Preserve the existing
-   two-way pairs with accumulation, DCA and signals. Keep Phase 4
-   `EXCEPTIONS` empty. Add `backend/tests/test_config_package_guards.py`
-   for lazy imports, curated exports, singleton identity, import order
-   and rejection of cross-context imports of config internals.
-5. [x] **Verify behavior and coverage.** Move the 72% branch threshold
-   from `backend/service/config.py` to `backend/service/config/settings.py`
-   in `scripts/check_coverage_thresholds.py`. Exercise startup, migrations,
-   persisted updates, stale revisions, Redis publication, snapshot
-   isolation, redaction round trips and directory discovery. Check the
-   merged persistence helpers against their existing tests.
-6. [ ] **Sync and ship.** Update `AGENTS.md`, [development](docs/development.md),
-   the [current architecture](docs/explanation-backend-architecture.md)
-   and the target mapping. Check for stale imports, paths and broken links.
-   Rerun the focused command, backend mypy and `git diff --check`. Run
+1. [ ] **Pin the baseline.** Run the focused command below. Trace
+   `Watcher.__init__`, `set_active_runtime_state` and
+   `WatcherRuntimeState.get_live_candle` through both consumers.
+   Preserve the distinct timestamp rules in the acceptance cases below.
+   Record the two direct imports of `service.watcher_runtime` and the
+   current dependency matrix.
+2. [ ] **Introduce the market-data API.** Proposed placement:
+   `backend/service/marketdata/live_candles.py` with a minimal lazy
+   `service.marketdata` public surface. Expose a synchronous
+   `get_live_candle_snapshot(symbol)` and a typed way for the composition
+   root to bind and unbind a reader. Store only the callback. Do not copy
+   the watcher state into another cache or create a watcher during import.
+   Return `None` if no reader is bound.
+3. [ ] **Wire the application lifecycle.** In `backend/app.py`, bind
+   `Watcher.get_live_candle_snapshot` when the watcher is constructed,
+   before its asynchronous initialization. Resolve the active state on
+   every read. Capturing a particular runtime instance or its candle
+   dictionary would return stale data after replacement. Clear the
+   binding on shutdown and failed startup. Verify that early reconciliation
+   and repair-only startup work without a watcher or a previous session's
+   candles.
+4. [ ] **Switch both consumers together.** Replace the watcher imports
+   in `data.py` and `replay_candles.py` with the public reader. Preserve
+   `build_live_candle_payload`, `_get_live_archive_row` and merge behavior.
+   Review existing monkeypatches and add a shared integration test that
+   exercises both consumers through the real binding without replacing
+   their imported functions.
+5. [ ] **Enforce the boundary.** In `test_context_dependency_guards.py`,
+   register the new module under `MEMBERS["marketdata"]`. Replace the
+   two allowed watcher edges in `test_context_boundaries` with an assertion
+   that no context outside entry and orchestration imports orchestration.
+   Add negative cases for both former reader imports, including a lazy
+   import. Remove only `("marketdata", "orchestration")` from
+   `BIDIRECTIONAL`. Keep `EXCEPTIONS` empty. Verify the matrix loses
+   marketdata → orchestration and analytics → orchestration while retaining
+   orchestration → marketdata and analytics → marketdata.
+6. [ ] **Verify and document.** Run the focused suites, dependency matrix,
+   backend mypy and `git diff --check`. Update the D5 decision, module map,
+   dependency counts and [market data guide](docs/explanation-market-data.md)
+   to describe the shipped wiring. Run
    `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   results and merge commit before starting the next slice.
+   PR, results and green merge commit before starting Phase 5b.
 
-**Focused verification** — Run from the repository root. The baseline
-passed 127 tests at `92a8dc2f`. The glob also picks up the new package guards.
+#### Snapshot acceptance cases
+
+| Test file under `backend/tests/` | Required evidence |
+| --- | --- |
+| `test_watcher_ohlcv_merge.py` | Read a symbol from state A, mutate the result and confirm storage and the other reader are unchanged. Replace A with B without rebinding. Both readers immediately see B, and an absent symbol returns `None`. |
+| `test_data_ohlcv_serialization.py` | Include a valid live row only for an unbounded request strictly after the start timestamp. Exclude equal timestamps, bounded requests and short rows. |
+| `test_trade_replay_archive.py` | Accept both interval endpoints. Exclude out-of-range and short rows. Prefer the live row at a duplicate timestamp and preserve sorted output. |
+| `test_app_startup.py` | Exercise binding, shutdown, failed initialization and a second lifespan. Restore bindings and active watcher state between tests. |
+| `test_context_dependency_guards.py` | Reject either reader importing watcher runtime and pass the real graph with no new exceptions. |
+
+**Focused verification** — Run from the repository root. The five suites
+passed 86 tests on the Phase 5a merge before this change.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q backend/tests/test_config*.py \
-    backend/tests/test_accumulation_configuration.py backend/tests/test_app_startup.py \
-    backend/tests/test_context_dependency_guards.py backend/tests/test_trading_package_guards.py
+    -p pytest_asyncio.plugin -q backend/tests/test_watcher_ohlcv_merge.py \
+    backend/tests/test_data_ohlcv_serialization.py backend/tests/test_trade_replay_archive.py \
+    backend/tests/test_app_startup.py backend/tests/test_context_dependency_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
+git diff --check
 ```
 
-**After 5a** — Resolve the [live candle snapshot prerequisite](#phase-5-prerequisite--live-candle-snapshots)
-before moving market data in Phase 5b. Keep the two reader exceptions
-unchanged during the configuration move.
+### Backend refactor Phase 5a — configuration package
+
+**Complete** — [PR #249](https://github.com/TBMoonwalker/moonwalker/pull/249)
+merged at `23d99c8e`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/51983778637)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/51983777956)
+passed on `main`.
+
+The seven configuration sources now live in six modules under
+`backend/service/config/` with lazy public exports. The 72% branch coverage
+threshold follows `config/settings.py`. See the
+[module mapping](docs/designs/backend-target-architecture.md#module-mapping)
+and `test_config_package_guards.py`. Mode validation and signal/strategy
+serialization remain scheduled for Phase 6.
 
 ### Backend refactor Phase 4 — decouple orders from the trading modes and ledger
 
@@ -371,25 +390,6 @@ merged into `main`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs
 and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/50664206086)
 passed at `6cd29822`. All 18 modules are in place and all ten orders coverage
 thresholds resolve.
-
-### Phase 5 prerequisite — live candle snapshots
-
-**Status** — Scheduled after Phase 5a and before the Phase 5b market data move.
-
-**Seam:** `data.py` and `replay_candles.py` both call
-`watcher_runtime.get_live_candle_snapshot`. Resolve the reader interface
-before moving market data. See the [D5 design](docs/designs/backend-target-architecture.md).
-
-**Invariant:** Keep a single active watcher state. Both readers must see
-the latest state, return independent copies or `None`, and avoid importing
-orchestration. Remove the two snapshot exceptions and update the
-bidirectional graph in the same change.
-
-**Verify:** Exercise state replacement, absent candles and copy isolation
-in `test_watcher_ohlcv_merge.py`, `test_data_ohlcv_serialization.py` and
-`test_trade_replay_archive.py`. Run `test_context_dependency_guards.py`.
-
-**Priority:** P2
 
 ### Upgrade to Litestar 3.x and pandas 4.x after release
 

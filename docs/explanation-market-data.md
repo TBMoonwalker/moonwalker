@@ -16,7 +16,8 @@ layer see [exchange reference](reference-exchange.md). Implementation:
 [watcher_runtime.py](../backend/service/watcher_runtime.py),
 [watcher_queue.py](../backend/service/watcher_queue.py),
 [data.py](../backend/service/data.py),
-[data_history_sync.py](../backend/service/data_history_sync.py).
+[data_history_sync.py](../backend/service/data_history_sync.py),
+[marketdata/live_candles.py](../backend/service/marketdata/live_candles.py).
 
 ## The problem
 
@@ -91,6 +92,19 @@ candles only; charts get the still-forming candle from the in-memory snapshot
 (`get_live_candle_snapshot`) for unbounded requests. This is why a chart can
 show a candle that is not in the `tickers` table yet — it is the live candle,
 not missing data.
+
+Both live-candle readers — chart data (`data.py`) and replay archives
+(`replay_candles.py`) — go through the market-data snapshot seam in
+[marketdata/live_candles.py](../backend/service/marketdata/live_candles.py),
+not through the watcher directly. The composition root (`app.py`) binds
+`Watcher.get_live_candle_snapshot` when the watcher is constructed, before
+watcher initialization, and unbinds it on shutdown or failed startup. Only
+the callback is stored, so the watcher remains the sole owner of live
+candles, every read resolves the currently active runtime state (replacing
+the active state takes effect without rebinding), and each read returns an
+independent copy or `None` when no reader is bound or the symbol has no live
+candle. Repair-only startup, which never constructs a watcher, therefore
+sees `None` rather than a previous session's candles.
 
 ## The stream watchdog
 
@@ -173,6 +187,7 @@ the operator view.
 | Worker/symbol task sync | [watcher_tasks.py](../backend/service/watcher_tasks.py) |
 | History backfill planning | [data_history_sync.py](../backend/service/data_history_sync.py) |
 | Window math | [data_timeframes.py](../backend/service/data_timeframes.py) |
+| Live-candle snapshot seam | [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py) |
 | Chart payloads, resampling | [data_ohlcv.py](../backend/service/data_ohlcv.py) |
 | Retention | [housekeeper.py](../backend/service/housekeeper.py) |
 | Replay archives | [replay_candles.py](../backend/service/replay_candles.py) |

@@ -9,12 +9,12 @@ import helper
 import model
 from service.config import Config, resolve_timeframe
 from service.data_timeframes import timeframe_to_milliseconds
+from service.marketdata import get_live_candle_snapshot
 from service.orders.exchange.transport import Exchange
 from service.sqlite_timestamps import (
     build_normalized_text_timestamp_sql,
     coerce_timestamp_like_to_ms,
 )
-from service.watcher_runtime import get_live_candle_snapshot
 from tortoise import Tortoise
 
 logging = helper.LoggerFactory.get_logger("logs/replay_candles.log", "replay_candles")

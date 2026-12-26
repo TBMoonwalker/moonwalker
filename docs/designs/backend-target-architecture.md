@@ -242,6 +242,7 @@ orchestration is its own context, below).
 | `indicators.py` (614) | `marketdata/indicators.py` (shared read: signals, strategies, analytics, modes) |
 | `coin_market_cap.py` (284) ★76 + `ath.py` (137) + `external_volume.py` (72) | `marketdata/enrichment.py` (consolidated Phase 6) |
 | `housekeeper.py` (163) | `marketdata/housekeeper.py` (prunes ticker data — data-ownership) |
+| — (new, Phase 5 prerequisite) | `marketdata/live_candles.py` (live-candle snapshot seam; see orchestration below) |
 
 ### `service/orchestration/` (Phase 5; D5 answered 2026-12-19, option A)
 
@@ -263,19 +264,23 @@ name confirmed at slice time or earlier by the user.
 **D5 target.** Only the composition root imports orchestration. The
 orchestrator reads market data and coordinates the trading contexts.
 
-**Current exception.** Only `app.py` imports the Watcher class, but
-`data.py:34,747` and `replay_candles.py:17,66` also import
-`watcher_runtime.get_live_candle_snapshot`. Moving those imports verbatim
-would create a marketdata ↔ orchestration cycle and a reverse dependency
-from analytics. The guard pins both readers separately from the one Phase 4
-exception.
-
-**Phase 5 prerequisite (proposed).** Before moving the readers, expose a
-marketdata-owned snapshot interface wired by the composition root to the
-active watcher. Keep one live state owner, return a copy or `None`, and
-resolve the current state after watcher replacement. Verify both readers
-against the same live state and remove the two exceptions with the wiring
-change. Keep that change separate from mechanical package moves.
+**Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
+`replay_candles.py` no longer import `watcher_runtime`. Both read through
+the marketdata-owned snapshot seam in `marketdata/live_candles.py`
+(`service.marketdata.get_live_candle_snapshot`, with
+`bind_live_candle_reader` / `unbind_live_candle_reader`), exposed through
+a lazy `service.marketdata` public surface. `app.py` binds
+`Watcher.get_live_candle_snapshot` immediately after constructing the
+watcher and before watcher initialization, and unbinds on shutdown and
+failed startup. Only the callback is stored: the watcher remains the
+sole live-state owner, each read resolves the active runtime state and
+returns an independent copy or `None`, and replacing the active state
+takes effect without rebinding. The dependency guard now rejects any
+non-entry, non-orchestration import of orchestration, including lazy
+imports, and the marketdata ↔ orchestration and analytics → orchestration
+edges are gone from the matrix (orchestration → marketdata and analytics
+→ marketdata remain). The nine pre-existing market-data modules and the
+watcher files stay in place until the Phase 5b package move.
 
 ### `service/signals/` — intake (Phase 5; `signals/` plugins unchanged)
 
@@ -564,11 +569,15 @@ context that `model` may import.
 
 ### Observed bidirectional dependencies
 
-The fixture pins these 15 pairs under the D5 mapping (baseline `c739bf73`;
+The fixture pins these 14 pairs under the D5 mapping (baseline `c739bf73`;
 the `ledger → orders` pair was removed 2026-12-20 when Phase 4 #7 made that
 edge one-way, the `accumulation ↔ orders` pair was removed 2026-12-22 when
-Phase 4 #5 made that edge one-way, and the `dca ↔ orders` pair was removed
-2026-12-23 when Phase 4 #6 injected the lifecycle protocol). Each row lists
+Phase 4 #5 made that edge one-way, the `dca ↔ orders` pair was removed
+2026-12-23 when Phase 4 #6 injected the lifecycle protocol, and the
+`marketdata ↔ orchestration` pair was removed 2026-12-26 when the
+live-candle snapshot seam removed the marketdata → orchestration edge;
+the analytics → orchestration edge from `replay_candles` left the matrix
+in the same change). Each row lists
 the partners that have not appeared in an earlier row. Review any added or
 removed pair when updating `BIDIRECTIONAL`. A pair describes dependencies
 between contexts and need not be a Python import cycle.
@@ -580,7 +589,7 @@ between contexts and need not be a Python import cycle.
 | autopilot | orders |
 | config | dca, signals |
 | controller | entry |
-| marketdata | orchestration, strategies |
+| marketdata | strategies |
 | orders | signals |
 
 ### Other migration work
@@ -597,9 +606,10 @@ between contexts and need not be a Python import cycle.
 - **Strategies.** Route accumulation's 13 distinct strategy imports through
   the public surface in Phase 5. Review the five reverse pairs, including
   `strategy_runtime` reading accumulation contracts and the presets bridge.
-- **Market data.** Besides the two snapshot readers, account for `ath` and
-  `data` importing exchange, `housekeeper` reading trades, and `indicators`
-  importing strategy conditions before enforcing the target rules.
+- **Market data.** The two snapshot readers now go through the marketdata
+  live-candle seam. Account for `ath` and `data` importing exchange,
+  `housekeeper` reading trades, and `indicators` importing strategy
+  conditions before enforcing the target rules.
 - **Analytics and infrastructure.** `statistic` reads runtime services at two
   call sites (one module pair). Phase 5 replaces those reads with persisted
   state or an explicit interface. Review `database` → `replay_candles` in
@@ -673,8 +683,11 @@ contain multiple slices; the TODO entries schedule them.
 - **Phase 4 — decoupling.** Invert the 6 `orders →` mode edges (#1–#6) and
   resolve ledger → orders (#7); land the zero-exception guard. Behavior-
   preserving wiring changes; production-composition bar (recovery path).
-- **Phase 5 — remaining contexts.** Resolve the live snapshot boundary
-  before moving market data. Slice 5a (`config`, 7 files → 6 modules + lazy
+- **Phase 5 — remaining contexts.** The live snapshot boundary was
+  resolved as a prerequisite (2026-12-26): the marketdata live-candle
+  seam wired by `app.py` replaced both readers' `watcher_runtime`
+  imports, leaving the nine market-data modules and watcher files in
+  place for the package moves. Slice 5a (`config`, 7 files → 6 modules + lazy
   surface, ★72 floor migrated to `config/settings.py`) implemented
   2026-12-26 on `codex/phase-5a-config`. Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
@@ -781,8 +794,8 @@ top-level functions; 108 top-level `service/*.py` files.
   *orchestrator*, not a data provider: it imports `Dca`, `Trades`, strategy
   health checks, and accumulation notifications, and only `app.py` imports
   it. Mapping it under `marketdata` contradicted this doc's own
-  marketdata dependency rule. Two snapshot consumers still need the
-  Phase 5 snapshot interface described above.
+  marketdata dependency rule. The two snapshot consumers now read through
+  the shipped marketdata live-candle seam (see orchestration above).
   Decision: the watcher modules (engine/queue/runtime/tasks)
   become their own bounded context — `service/orchestration/` — parallel to
   `autopilot` (the sanctioned orchestrator); `marketdata` keeps the pure
