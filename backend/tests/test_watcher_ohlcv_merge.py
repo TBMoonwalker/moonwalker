@@ -124,6 +124,33 @@ def test_marketdata_snapshot_copies_and_survives_active_state_replacement() -> N
         Watcher._runtime_state = previous_watcher_state
 
 
+# Value: protects=the marketdata seam copies the reader's own list and a
+#     second bind replaces the first without an unbind;
+#     fails_when=list(snapshot) is dropped from get_live_candle_snapshot
+#     (a shared reader list leaks mutations) or bind stops replacing
+#     _reader unconditionally;
+#     why_new=existing copy/replacement tests bind Watcher, whose
+#     get_live_candle already copies, so they pass even if the seam
+#     drops its own copy;
+#     seam=none (bind a reader returning one shared list);
+#     no_claim=none beyond protects.
+def test_marketdata_snapshot_copies_reader_list_and_bind_overwrites() -> None:
+    shared = [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+    try:
+        bind_live_candle_reader(lambda _symbol: shared)
+        snapshot = get_live_candle_snapshot("BTC/USDC")
+        assert snapshot == shared
+        assert snapshot is not shared
+        snapshot[0] = -1
+        assert shared[0] == 1_000
+        assert get_live_candle_snapshot("BTC/USDC")[0] == 1_000
+
+        bind_live_candle_reader(lambda _symbol: None)
+        assert get_live_candle_snapshot("BTC/USDC") is None
+    finally:
+        unbind_live_candle_reader()
+
+
 def test_both_consumers_read_through_the_real_binding() -> None:
     """Charts and replay share one live candle without patched imports."""
     previous_state = watcher_runtime_module._active_runtime_state

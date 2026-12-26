@@ -425,6 +425,86 @@ async def test_repair_only_lifespan_has_no_live_candle_binding(
         assert get_live_candle_snapshot("BTC/USDC") is None
 
 
+# Value: protects=a direct startup() failure after binding clears the
+#     live-candle binding in startup's own except block;
+#     fails_when=the unbind in startup's except is removed;
+#     why_new=the lifespan variant also runs shutdown() in its finally,
+#     whose unbind masks a missing startup except unbind;
+#     seam=none (call startup() directly, never entering lifespan);
+#     no_claim=none beyond protects (shutdown fallback is not exercised).
+@pytest.mark.asyncio
+async def test_startup_unbinds_directly_when_watcher_init_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _BindingWatcher.instances = []
+    _patch_full_lifespan(monkeypatch, _FailingWatcher)
+
+    with pytest.raises(RuntimeError, match="watcher init failed"):
+        await app_module.startup()
+
+    assert _BindingWatcher.instances[-1].init_saw_binding is True
+    from service.marketdata import get_live_candle_snapshot
+
+    assert get_live_candle_snapshot("BTC/USDC") is None
+
+
+# Value: protects=shutdown clears the live-candle binding before the
+#     watcher shuts down, so a failing watcher shutdown cannot strand
+#     a previous session's candles;
+#     fails_when=shutdown's unbind moves after the watcher shutdown
+#     attempt or is removed;
+#     why_new=existing shutdown tests never bind a reader, and the
+#     lifespan tests only assert the binding is gone after all shutdown;
+#     seam=none (bind a reader, then call shutdown() directly);
+#     no_claim=none beyond protects (other shutdown steps are faked).
+@pytest.mark.asyncio
+async def test_shutdown_unbinds_before_failing_watcher_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    binding_seen_by_watcher: list[object] = []
+
+    class _FailingShutdownWatcher:
+        async def shutdown(self) -> None:
+            from service.marketdata import get_live_candle_snapshot
+
+            binding_seen_by_watcher.append(get_live_candle_snapshot("BTC/USDC"))
+            raise RuntimeError("watcher shutdown failed")
+
+    class _CloseOnlyProvider:
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        app_module,
+        "runtime_state",
+        app_module.RuntimeState(watcher=_FailingShutdownWatcher()),  # type: ignore[arg-type]
+    )
+    for controller in (app_module.trades_controller, app_module.statistics_controller):
+        monkeypatch.setattr(controller, "stop_websocket_fanout", _noop_async)
+    monkeypatch.setattr(app_module, "ai_provider_client", _CloseOnlyProvider())
+    monkeypatch.setattr(app_module, "redis_client", _FakeRedisClient())
+
+    from service.marketdata import (
+        bind_live_candle_reader,
+        get_live_candle_snapshot,
+    )
+
+    bind_live_candle_reader(
+        lambda symbol: (
+            [1_000, 1.0, 2.0, 0.5, 1.5, 7.0] if symbol == "BTC/USDC" else None
+        )
+    )
+    assert get_live_candle_snapshot("BTC/USDC") == [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+
+    with pytest.raises(
+        app_module.RuntimeShutdownError, match="Moonwalker shutdown failed"
+    ):
+        await app_module.shutdown()
+
+    assert binding_seen_by_watcher == [None]
+    assert get_live_candle_snapshot("BTC/USDC") is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("with_accumulation", [False, True])
 async def test_lifespan_supervises_named_critical_and_optional_tasks(
