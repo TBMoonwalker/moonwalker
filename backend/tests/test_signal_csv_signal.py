@@ -137,9 +137,13 @@ async def test_csv_signal_imports_and_pushes_symbols(monkeypatch) -> None:
             ]
         }
 
+    async def fake_is_content_imported(*_args, **_kwargs):
+        return False
+
     plugin.import_service = types.SimpleNamespace(
         import_from_csv=fake_import_from_csv,
         _parse_csv_rows=fake_parse_csv_rows,
+        is_content_imported=fake_is_content_imported,
     )
 
     async def fake_add_history_data_for_symbol(**kwargs):
@@ -205,9 +209,13 @@ async def test_csv_signal_prefills_history_from_parsed_first_row(monkeypatch) ->
             ]
         }
 
+    async def fake_is_content_imported(*_args, **_kwargs):
+        return False
+
     plugin.import_service = types.SimpleNamespace(
         import_from_csv=fake_import_from_csv,
         _parse_csv_rows=fake_parse_csv_rows,
+        is_content_imported=fake_is_content_imported,
     )
 
     async def fake_add_history_data_for_symbol(**kwargs):
@@ -263,6 +271,73 @@ async def test_csv_signal_skips_import_when_open_trades_exist(monkeypatch) -> No
     )
 
     assert watcher_queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_csv_signal_restart_after_close_does_not_reimport(
+    tmp_path, monkeypatch
+) -> None:
+    # Value: protects=a restart after the imported trade closes (or its
+    # remainder archives) does not re-import the same CSV holdings as a
+    # fresh deal; fails_when=the import guard relies only on
+    # OpenTrades/Trades rows that a close deletes; why_new=restart
+    # through the plugin after a close had no proof; seam=none (real DB)
+    monkeypatch.chdir(os.path.join(os.path.dirname(__file__), ".."))
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+
+    import model
+
+    csv_content = (
+        "date;symbol;price;amount\n"
+        "18/08/2025 19:32:00;BTC/USDC;117644.41;0.00099153\n"
+        "24/08/2025 15:04:00;BTC/USDC;112170.19;0.03863000\n"
+    )
+    config = {
+        "currency": "USDC",
+        "tp": 1.0,
+        "timeframe": "5m",
+        "signal_settings": '{"csv_source":"/tmp/trades.csv"}',
+    }
+
+    def make_plugin():
+        plugin = SignalPlugin(asyncio.Queue())
+        plugin.config = config
+
+        async def fake_load_csv_content(_source: str) -> str:
+            return csv_content
+
+        async def fake_add_history_data_for_symbol(**_kwargs):
+            return True
+
+        async def fake_close() -> None:
+            return None
+
+        monkeypatch.setattr(plugin, "_load_csv_content", fake_load_csv_content)
+        plugin.data = types.SimpleNamespace(
+            add_history_data_for_symbol=fake_add_history_data_for_symbol,
+            close=fake_close,
+        )
+        return plugin
+
+    try:
+        assert await make_plugin()._import_once() is True
+        assert await model.OpenTrades.all().count() == 1
+        assert await model.Trades.all().count() == 2
+        assert await model.CsvImportIdentity.all().count() == 1
+
+        # Simulate a close/archival: both active tables are deleted,
+        # leaving only the durable import identity behind.
+        await model.OpenTrades.all().delete()
+        await model.Trades.all().delete()
+
+        assert await make_plugin()._import_once() is True
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.Trades.all().count() == 0
+        assert await model.CsvImportIdentity.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
 
 
 @pytest.mark.asyncio

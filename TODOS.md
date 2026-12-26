@@ -65,11 +65,13 @@ and coverage thresholds aligned with any moves. Run
 
 **Status** — Implemented (pending shipment gate).
 
-**Deferred follow-up (P1, from review 2026-12-24):** Persist CSV import
-identity so `csv_signal` startup does not re-import holdings whose
-`OpenTrades` row was deleted by a close or dust archival. `_import_once`
-currently checks only active trade tables. Pre-existing for all close
-paths, not specific to minimum-notional archival.
+**Deferred follow-up (P1, from review 2026-12-24) — implemented
+2026-12-26:** Durable `CsvImportIdentity` (symbol + CSV content hash)
+records each import inside the import transaction and survives
+`OpenTrades`/`Trades` deletion on close or dust archival; `_import_once`
+and `import_from_csv` both consult it, so a restart cannot re-import the
+same holdings as a fresh deal. Proof:
+`test_csv_signal_restart_after_close_does_not_reimport`.
 
 **Outcome (2026-12-24):** `_arm_tp_limit_order` now passes the rejected
 intent as `audit_only_operation_ids` through `handle_partial_sell_status`

@@ -1624,6 +1624,7 @@ async def test_fresh_install_ledger_is_pruned_on_first_startup(
         "2026-12-04-024-accumulation-custody-review-revision",
         "2026-12-16-025-manual-order-schema",
         "2026-12-16-026-manual-order-exposure",
+        "2026-12-26-027-csv-import-identity",
         LEDGER_PRUNE_VERSION,
     }
     assert all(row.status == MIGRATION_STATUS_APPLIED for row in rows)
@@ -1639,6 +1640,7 @@ async def test_fresh_install_ledger_is_pruned_on_first_startup(
         "2026-12-04-024-accumulation-custody-review-revision",
         "2026-12-16-025-manual-order-schema",
         "2026-12-16-026-manual-order-exposure",
+        "2026-12-26-027-csv-import-identity",
         LEDGER_PRUNE_VERSION,
     }
 

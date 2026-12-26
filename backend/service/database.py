@@ -1264,7 +1264,29 @@ class Database:
                     "column to open trades.",
                     apply=self._ensure_manual_limit_order_filled_column,
                 ),
+                MigrationDefinition(
+                    version="2026-12-26-027-csv-import-identity",
+                    phase="schema",
+                    description="Add durable CSV import identity for restart safety.",
+                    apply=self._ensure_csv_import_identity,
+                ),
             )
+        )
+
+    async def _ensure_csv_import_identity(self) -> None:
+        """Create the CSV import identity table on existing SQLite databases."""
+        if not self.db_url.startswith("sqlite://"):
+            return
+        connection = Tortoise.get_connection("default")
+        await connection.execute_script(
+            "CREATE TABLE IF NOT EXISTS csv_import_identity ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "symbol VARCHAR(50) NOT NULL, "
+            "content_hash VARCHAR(64) NOT NULL, "
+            "first_timestamp BIGINT NOT NULL, "
+            "imported_at BIGINT NOT NULL, "
+            "UNIQUE (symbol, content_hash)"
+            ");"
         )
 
     async def _ensure_accumulation_custody_columns(self) -> None:

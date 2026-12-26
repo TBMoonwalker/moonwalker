@@ -23,6 +23,7 @@ from .autopilotmemorystate import AutopilotMemoryState as AutopilotMemoryState
 from .autopilotsymbolmemory import AutopilotSymbolMemory as AutopilotSymbolMemory
 from .closedtrades import ClosedTrades as ClosedTrades
 from .configmigration import ConfigMigration as ConfigMigration
+from .csvimportidentity import CsvImportIdentity as CsvImportIdentity
 from .configrevision import ConfigRevision as ConfigRevision
 from .listings import Listings as Listings
 from .opentrades import OpenTrades as OpenTrades
@@ -58,6 +59,7 @@ __all__ = [
     "AutopilotSymbolMemory",
     "ClosedTrades",
     "ConfigMigration",
+    "CsvImportIdentity",
     "ConfigRevision",
     "Listings",
     "OpenTrades",
@@ -101,6 +103,7 @@ if __name__ == "__main__":
         "StrategyGraphState",
         "StrategyVersion",
         "ClosedTrades",
+        "CsvImportIdentity",
         "TradeReplayCandles",
         "TradeExecutions",
         "UnsellableTrades",

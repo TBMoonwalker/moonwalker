@@ -1,7 +1,9 @@
 """CSV trade import service used by the csv_signal plugin."""
 
 import csv
+import hashlib
 import io
+import time
 from collections import defaultdict
 from decimal import Decimal, localcontext
 from typing import Any
@@ -31,6 +33,26 @@ logging = helper.LoggerFactory.get_logger("logs/signal.log", "signal")
 
 class CSVSignalImportService:
     """Parse CSV rows and persist imported open trades atomically."""
+
+    @staticmethod
+    def _content_hash(csv_content: str) -> str:
+        """Return a stable identity for a CSV payload, ignoring outer whitespace."""
+        return hashlib.sha256((csv_content or "").strip().encode("utf-8")).hexdigest()
+
+    async def is_content_imported(self, csv_content: str, quote_currency: str) -> bool:
+        """Return True when this exact CSV content was already imported.
+
+        The identity record survives deletion of OpenTrades and Trades
+        rows on close or archival, so a restart can tell that the same
+        holdings were already imported instead of re-importing them.
+        """
+        rows_by_symbol = self._parse_csv_rows(csv_content, quote_currency)
+        if not rows_by_symbol:
+            return False
+        content_hash = self._content_hash(csv_content)
+        return await model.CsvImportIdentity.filter(
+            symbol__in=list(rows_by_symbol.keys()), content_hash=content_hash
+        ).exists()
 
     async def import_from_csv(
         self,
@@ -151,8 +173,24 @@ class CSVSignalImportService:
                 }
             )
 
+        content_hash = self._content_hash(csv_content)
+
         async def _persist_import() -> None:
             async with in_transaction() as conn:
+                # The identity record survives OpenTrades/Trades deletion on
+                # close or archival, so re-importing the same CSV content
+                # after a restart is blocked even when no trade rows remain.
+                if (
+                    await model.CsvImportIdentity.filter(
+                        symbol__in=symbols, content_hash=content_hash
+                    )
+                    .using_db(conn)
+                    .exists()
+                ):
+                    raise ValueError(
+                        "CSV signal import blocked: this CSV content was "
+                        "already imported for one of its symbols."
+                    )
                 # Use the same settled handoff as ordinary DCA admission, in the
                 # persistence snapshot. Historical registrations are retained.
                 reserved_symbols = (
@@ -175,6 +213,19 @@ class CSVSignalImportService:
                     await model.Trades.bulk_create(trade_rows, using_db=conn)
                 for payload in open_trade_payloads:
                     await model.OpenTrades.create(**payload, using_db=conn)
+                await model.CsvImportIdentity.bulk_create(
+                    [
+                        model.CsvImportIdentity(
+                            symbol=symbol,
+                            content_hash=content_hash,
+                            first_timestamp=int(first_timestamp_by_symbol[symbol]),
+                            imported_at=int(time.time() * 1000),
+                        )
+                        for symbol in symbols
+                        if symbol in first_timestamp_by_symbol
+                    ],
+                    using_db=conn,
+                )
 
         await run_sqlite_write_with_retry(
             _persist_import, "importing csv signal trades"

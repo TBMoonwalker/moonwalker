@@ -117,6 +117,11 @@ class SignalPlugin:
             return not any(row.reason == "WAIT_CAPACITY" for row in results)
         quote_currency = str(self.config.get("currency", "USDT")).upper().strip()
         parsed_rows = self.import_service._parse_csv_rows(csv_content, quote_currency)
+        if await self.import_service.is_content_imported(csv_content, quote_currency):
+            logging.info(
+                "Skipping csv_signal import: this CSV content was already imported."
+            )
+            return True
         symbols = sorted(parsed_rows.keys())
         history_data = resolve_history_lookback_days(
             self.config,
