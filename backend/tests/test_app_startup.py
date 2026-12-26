@@ -463,7 +463,10 @@ async def test_shutdown_unbinds_before_failing_watcher_shutdown(
 ) -> None:
     binding_seen_by_watcher: list[object] = []
 
-    class _FailingShutdownWatcher:
+    class _FailingShutdownWatcher(app_module.Watcher):
+        def __init__(self) -> None:
+            pass
+
         async def shutdown(self) -> None:
             from service.marketdata import get_live_candle_snapshot
 
@@ -477,7 +480,7 @@ async def test_shutdown_unbinds_before_failing_watcher_shutdown(
     monkeypatch.setattr(
         app_module,
         "runtime_state",
-        app_module.RuntimeState(watcher=_FailingShutdownWatcher()),  # type: ignore[arg-type]
+        app_module.RuntimeState(watcher=_FailingShutdownWatcher()),
     )
     for controller in (app_module.trades_controller, app_module.statistics_controller):
         monkeypatch.setattr(controller, "stop_websocket_fanout", _noop_async)
