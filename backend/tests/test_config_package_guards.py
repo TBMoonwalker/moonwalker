@@ -422,13 +422,27 @@ def _is_config_package_module(module: str) -> bool:
 
 
 def _sibling_import_offenders(path: Path, tree: ast.Module) -> list[str]:
-    """List absolute config-package imports in one parsed config member."""
+    """List config-package imports in one parsed config member.
+
+    Relative imports are resolved against the member's package, so
+    ``from . import resolve_timeframe`` and
+    ``from ..config import resolve_timeframe`` count the same as the
+    absolute ``from service.config import ...`` form.
+    """
     offenders: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and _is_config_package_module(
-            node.module or ""
-        ):
-            offenders.append(f"{path.name}: from {node.module} import ...")
+        if isinstance(node, ast.ImportFrom):
+            module = _resolved_import_module(node, path)
+            # Absolute member imports and any form that reaches the package
+            # surface itself (``from service.config import ...``,
+            # ``from . import ...``, ``from ..config import ...``) go
+            # through the lazy surface; sibling submodule imports such as
+            # ``from .settings import ...`` stay relative and are allowed.
+            if module and (
+                module == "service.config"
+                or (node.level == 0 and module.startswith("service.config."))
+            ):
+                offenders.append(f"{path.name}: from {module} import ...")
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if _is_config_package_module(alias.name):
@@ -474,3 +488,11 @@ def test_sibling_import_offenders_catch_package_itself() -> None:
     assert _sibling_import_offenders(path, ast.parse("import service.config\n")) == [
         "views.py: import service.config"
     ]
+    # Relative forms that reach the package surface or a member by name
+    # resolve to the same package and must be flagged too.
+    assert _sibling_import_offenders(
+        path, ast.parse("from . import resolve_timeframe\n")
+    ) == ["views.py: from service.config import ..."]
+    assert _sibling_import_offenders(
+        path, ast.parse("from ..config import resolve_timeframe\n")
+    ) == ["views.py: from service.config import ..."]
