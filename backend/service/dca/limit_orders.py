@@ -7,6 +7,7 @@ from service.dca.limit_sell import build_market_fallback_status
 from service.dca.sell_status import build_partial_sell_status
 from service.orders.exchange.contexts import LimitSellPlacementContext
 from service.orders.exchange.evidence_types import ExchangeOrderPayload
+from service.orders.exchange.helpers import exchange_amount_lot_step
 from service.orders.exchange.orders_limit import ExchangeLimitOrderManager
 
 
@@ -76,6 +77,7 @@ class DcaLimitOrderManager(ExchangeLimitOrderManager):
                 unsellable=True,
                 unsellable_reason="amount_precision",
                 unsellable_estimated_notional=estimated_notional,
+                lot_step=exchange_amount_lot_step(exchange, resolved_symbol),
             )
         limit_price = await self.resolve_limit_sell_price(
             order=order,
@@ -105,6 +107,7 @@ class DcaLimitOrderManager(ExchangeLimitOrderManager):
                 fallback_reason="minimum_notional",
                 minimum_notional=min_notional,
                 estimated_notional=estimated_notional,
+                lot_step=exchange_amount_lot_step(exchange, resolved_symbol),
             )
 
         self._logger.info(
@@ -124,6 +127,7 @@ class DcaLimitOrderManager(ExchangeLimitOrderManager):
                 symbol=resolved_symbol,
                 remaining_amount=float(amount_value),
                 fallback_reason="limit_order_placement_failed",
+                lot_step=exchange_amount_lot_step(exchange, resolved_symbol),
             )
 
         sell_order = dict(order)

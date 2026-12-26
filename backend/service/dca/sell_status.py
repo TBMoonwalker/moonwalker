@@ -7,6 +7,7 @@ from service.orders.exchange.evidence_types import (
     SoldCheckStatus,
     TradeExecutionPayload,
 )
+from service.trading import is_finite_number, positive_finite_number
 
 
 def _optional_float(value: Any) -> float | None:
@@ -68,6 +69,7 @@ def build_partial_sell_status(
     unsellable_reason: str | None = None,
     unsellable_min_notional: float | None = None,
     unsellable_estimated_notional: float | None = None,
+    lot_step: float | None = None,
 ) -> PartialSellStatus:
     """Build a partial execution status for deferred close accounting."""
     return {
@@ -81,6 +83,9 @@ def build_partial_sell_status(
         "unsellable_reason": unsellable_reason,
         "unsellable_min_notional": _optional_float(unsellable_min_notional),
         "unsellable_estimated_notional": _optional_float(unsellable_estimated_notional),
+        # Only a real numeric step is evidence: JSON true would
+        # otherwise coerce to a whole-unit step of 1.0.
+        **({"lot_step": float(lot_step)} if is_finite_number(lot_step) else {}),
         **({"executions": list(executions)} if executions else {}),
     }
 
@@ -141,7 +146,7 @@ def combine_partial_sell_statuses(
         if combined_partial_amount > 0
         else 0.0
     )
-    return build_partial_sell_status(
+    combined = build_partial_sell_status(
         symbol=symbol,
         partial_amount=combined_partial_amount,
         partial_avg_price=combined_partial_price,
@@ -162,7 +167,38 @@ def combine_partial_sell_statuses(
         unsellable_estimated_notional=_optional_float(
             second_status.get("unsellable_estimated_notional")
         ),
+        lot_step=second_status.get("lot_step"),
     )
+    # The unsellable classification was made against the second
+    # (market) leg's price, not the blended average: carry that
+    # price so archival rechecks value the remainder at the price
+    # that produced the classification.
+    if second_status.get("unsellable") is True:
+        market_price = second_status.get("partial_avg_price")
+        if not positive_finite_number(market_price):
+            # Zero-fill preflight: the market leg never traded, so
+            # its average price is zero; recover the classification
+            # price from its estimated notional over the remainder.
+            estimated = second_status.get("unsellable_estimated_notional")
+            second_remaining = float(second_status.get("remaining_amount") or 0.0)
+            if positive_finite_number(estimated) and second_remaining > 0:
+                market_price = float(estimated) / second_remaining
+        if positive_finite_number(market_price):
+            combined["_unsellable_reference_price"] = float(market_price)
+    # The market fallback workflow attaches the child and parent
+    # placement identities to the second status; rebuilding the status
+    # without them would orphan the child intent in SUBMITTING. The
+    # child is only the active placement when it actually filled:
+    # forwarding its id for a zero-fill market leg would record an
+    # unsubmitted order as executed.
+    source_id = second_status.get("_placement_source_operation_id")
+    if isinstance(source_id, str) and source_id:
+        combined["_placement_source_operation_id"] = source_id
+    if second_partial_amount > 0:
+        child_id = second_status.get("_placement_operation_id")
+        if isinstance(child_id, str) and child_id:
+            combined["_placement_operation_id"] = child_id
+    return combined
 
 
 def merge_partial_fill_with_market_sell(

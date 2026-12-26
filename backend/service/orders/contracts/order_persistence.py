@@ -6,6 +6,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
+from decimal import ROUND_FLOOR, ROUND_HALF_EVEN, Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -34,6 +35,7 @@ from service.orders.contracts.persistence_records import (
     UnsellableTradePersistenceRecord,
 )
 from service.orders.placement.intents import (
+    PlacementIntentState,
     QuarantineResolution,
     RecoveryTarget,
     is_verified_compensation_cancel,
@@ -48,9 +50,12 @@ from service.trading import (
     RecoverySizingPolicy,
     TradeExposureState,
     TradeLifecycleMode,
+    decimal_error_tolerance,
     format_trade_datetime,
     normalize_recovery_sizing_mode,
+    operand_ulp,
     parse_date_to_ms,
+    positive_finite_number,
     trade_datetime_from_ms,
 )
 from tortoise.exceptions import BaseORMException
@@ -118,6 +123,55 @@ def _placement_operation_ids(
         placement_operation_id,
         *(placement_operation_ids or ()),
     ]
+
+
+def _normalized_audit_only_operation_ids(
+    audit_only_operation_ids: Iterable[str] | None,
+) -> list[str]:
+    """Return deduplicated, non-empty audit-only placement ids."""
+    return list(
+        dict.fromkeys(
+            str(operation_id).strip()
+            for operation_id in (audit_only_operation_ids or ())
+            if str(operation_id or "").strip()
+        )
+    )
+
+
+async def _validate_audit_only_placements_in_transaction(
+    audit_only_operation_ids: Iterable[str] | None,
+    connection: Any,
+    *,
+    symbol: str,
+) -> list[str]:
+    """Verify audit-only ids name terminal rejections for this symbol.
+
+    Audit-only ids are the journal record of a definitively rejected
+    submission (for example a zero-fill minimum-notional fallback). The
+    archive must leave them untouched: only ids representing executed
+    orders go through ``mark_placements_persisted_in_transaction``.
+    """
+    normalized_ids = _normalized_audit_only_operation_ids(audit_only_operation_ids)
+    for operation_id in normalized_ids:
+        intent = (
+            await model.PlacementIntent.filter(operation_id=operation_id)
+            .using_db(connection)
+            .first()
+        )
+        if intent is None:
+            raise ValueError(
+                f"Cannot archive audit-only placement {operation_id}: missing."
+            )
+        if str(intent.state) != PlacementIntentState.REJECTED.value:
+            raise ValueError(
+                f"Cannot archive audit-only placement {operation_id} "
+                f"from state {intent.state}"
+            )
+        if str(intent.symbol) != symbol:
+            raise ValueError(
+                f"Audit-only placement {operation_id} belongs to a different symbol."
+            )
+    return normalized_ids
 
 
 def _create_deal_id() -> str:
@@ -876,6 +930,73 @@ async def persist_partial_sell_execution(
                         "TP order."
                     )
 
+            # A confirmed fill can never exceed the inventory bought,
+            # on every booking and not only recovery: an inventory
+            # refusal in the unsellable branch falls back here, and
+            # the fallback must not persist an impossible sale.
+            # Derive bought symbol-wide from the ledger, falling back
+            # to the open-trade amount for no-ledger positions.
+            bought_rows = await (
+                model.Trades.filter(symbol=symbol)
+                .using_db(conn)
+                .values_list("amount", flat=True)
+            )
+            bought_total_decimal = sum(
+                (Decimal(str(amount or 0.0)) for amount in bought_rows),
+                Decimal(0),
+            )
+            if bought_total_decimal > 0:
+                bought_total = bought_total_decimal
+            else:
+                bought_total = Decimal(str(open_trade.amount or 0.0))
+            # Prior sold is the larger of bookkeeping and the execution
+            # ledger: bookkeeping can lag booked executions, and the
+            # unsellable guard refuses inconsistent histories, so the
+            # fallback booking must not accept what the guard would
+            # have rejected.
+            execution_sold_decimal = Decimal(0)
+            execution_proceeds_decimal = Decimal(0)
+            if open_trade.deal_id:
+                execution_rows_for_totals = (
+                    await model.TradeExecutions.filter(
+                        deal_id=str(open_trade.deal_id),
+                        side="sell",
+                    )
+                    .using_db(conn)
+                    .values_list("amount", "ordersize")
+                )
+                execution_sold_decimal = sum(
+                    (
+                        Decimal(str(amount or 0.0))
+                        for amount, _ in execution_rows_for_totals
+                    ),
+                    Decimal(0),
+                )
+                execution_proceeds_decimal = sum(
+                    (
+                        Decimal(str(proceeds or 0.0))
+                        for _, proceeds in execution_rows_for_totals
+                    ),
+                    Decimal(0),
+                )
+            prior_sold = max(
+                Decimal(str(open_trade.sold_amount or 0.0)), execution_sold_decimal
+            )
+            prior_proceeds = max(
+                Decimal(str(open_trade.sold_proceeds or 0.0)),
+                execution_proceeds_decimal,
+            )
+            # The ceiling tolerance is bounded by floating-point
+            # representation error: a 1e-9 relative band allows a
+            # 1000-unit overshoot at 1e12 bought inventory.
+            if prior_sold + Decimal(
+                str(sold_amount)
+            ) > bought_total + decimal_error_tolerance(Decimal(str(bought_total))):
+                raise ValueError(
+                    "Cannot record a partial sell exceeding the bought "
+                    f"inventory for {symbol}."
+                )
+
             if recovery_deal_id is not None or recovery_tp_order_id is not None:
                 if not recovery_deal_id or open_trade.deal_id != recovery_deal_id:
                     raise ValueError("Partial sell recovery cannot verify its deal.")
@@ -910,8 +1031,12 @@ async def persist_partial_sell_execution(
                 .update(
                     deal_id=deal_id,
                     execution_history_complete=history_complete,
-                    sold_amount=F("sold_amount") + float(sold_amount),
-                    sold_proceeds=F("sold_proceeds") + float(sold_proceeds),
+                    # Reconcile from the larger of bookkeeping and
+                    # execution ledger, not the stale booked totals:
+                    # incrementing bookkeeping alone would leave the
+                    # lagging gap in place for the next sell.
+                    sold_amount=float(prior_sold) + float(sold_amount),
+                    sold_proceeds=float(prior_proceeds) + float(sold_proceeds),
                     **(
                         {
                             "tp_limit_order_id": None,
@@ -1400,28 +1525,411 @@ async def persist_unsellable_remainder(
     *,
     partial_amount: float = 0.0,
     partial_proceeds: float = 0.0,
+    lot_step: float | None = None,
     sell_executions: Iterable[Mapping[str, Any]] | None = None,
     closed_trade_payload: ClosedTradeSummaryRecord | None = None,
     placement_operation_id: str | None = None,
     placement_operation_ids: Iterable[str] | None = None,
+    audit_only_operation_ids: Iterable[str] | None = None,
     resolution: QuarantineResolution | None = None,
-) -> None:
-    """Atomically persist a partial close, remainder, and placement state."""
+    recovery_deal_id: str | None = None,
+    recovery_tp_order_id: str | None = None,
+) -> float | None:
+    """Atomically persist a partial close, remainder, and placement state.
+
+    ``placement_operation_id``/``placement_operation_ids`` name executed
+    orders whose intents are marked persisted in this transaction.
+    ``audit_only_operation_ids`` name terminal ``REJECTED`` intents that
+    must stay untouched (their rejection is the audit record); they are
+    validated in-transaction and never marked persisted.
+    ``recovery_deal_id``/``recovery_tp_order_id`` bind a recovered
+    unsellable fill to the deal and armed TP it belongs to; the archive
+    refuses to close a different deal for the same symbol.
+    """
+    # Materialize once: callers may pass one-shot iterables, and the
+    # overlap check, in-transaction validation, and PERSISTED marking
+    # (including SQLite retries) must all see the same ids.
+    materialized_placement_operation_ids = list(placement_operation_ids or ())
+    materialized_audit_only_operation_ids = list(audit_only_operation_ids or ())
+    if resolution is not None and materialized_audit_only_operation_ids:
+        raise ValueError("Repair resolution cannot combine with audit-only placements.")
+    executed_ids = {
+        str(operation_id).strip()
+        for operation_id in _placement_operation_ids(
+            placement_operation_id, materialized_placement_operation_ids
+        )
+        if str(operation_id or "").strip()
+    }
+    if executed_ids & set(
+        _normalized_audit_only_operation_ids(materialized_audit_only_operation_ids)
+    ):
+        raise ValueError("Audit-only placements cannot also be marked as executed.")
     execution_rows = [
         execution
         for execution in (sell_executions or [])
         if isinstance(execution, Mapping)
     ]
 
-    async def _persist_unsellable_remainder() -> None:
+    async def _persist_unsellable_remainder() -> float | None:
+        nonlocal payload, closed_trade_payload, lot_step
         async with in_transaction() as conn:
             await validate_repair_target_in_transaction(resolution, conn, symbol=symbol)
+            await _validate_audit_only_placements_in_transaction(
+                materialized_audit_only_operation_ids, conn, symbol=symbol
+            )
             deal_id, history_complete = await _resolve_open_deal_state(symbol, conn)
             open_trade = (
                 await model.OpenTrades.filter(symbol=symbol).using_db(conn).first()
             )
             if resolution is not None and open_trade is None:
                 raise ValueError("Cannot repair a sell without an open trade.")
+            if open_trade is None:
+                # A remainder is archived against its open deal; with no
+                # open trade the deal was already archived or closed, and
+                # inventing a new deal id would duplicate the archive.
+                raise ValueError(
+                    "Cannot archive an unsellable remainder without an open trade."
+                )
+            if recovery_deal_id is not None or recovery_tp_order_id is not None:
+                if not recovery_deal_id or open_trade.deal_id != recovery_deal_id:
+                    raise ValueError(
+                        "Unsellable remainder recovery cannot verify its deal."
+                    )
+                # Market-sell recovery supplies no TP id: an armed TP on
+                # the open trade is a different, still-live order, and
+                # archiving would delete its tracking. Mirror the
+                # ordinary partial-recovery guard.
+                active_tp = open_trade.tp_limit_order_id
+                if active_tp and active_tp != recovery_tp_order_id:
+                    raise ValueError(
+                        "Unsellable remainder recovery cannot clear a different "
+                        "TP order."
+                    )
+
+            # The archive deletes every trade row, so the remainder must
+            # account for the whole sellable inventory. Derive bought
+            # symbol-wide from the Trades ledger (OpenTrades lags safety
+            # buys; CSV rows have no deal_id). Prior sold is the larger
+            # of bookkeeping and booked executions; no-ledger positions
+            # fall back to the open-trade amount. Sum per row in Decimal:
+            # a database float SUM drifts (0.1 + 0.2 is 0.30000000000000004).
+            bought_rows = await (
+                model.Trades.filter(symbol=symbol)
+                .using_db(conn)
+                .values_list("amount", "ordersize")
+            )
+            bought_total_decimal = sum(
+                (Decimal(str(amount or 0.0)) for amount, _ in bought_rows),
+                Decimal(0),
+            )
+            bought_cost_decimal = sum(
+                (Decimal(str(ordersize or 0.0)) for _, ordersize in bought_rows),
+                Decimal(0),
+            )
+            # Only the exact exchange lot step threaded from the sell
+            # path is authoritative. Stored precision is decimal places
+            # of historical amounts (a CSV "1.2" is precision 1), which
+            # says nothing about the exchange's current lot size, so no
+            # rounded discrepancy is accepted without a threaded step;
+            # the guard then requires an exact remainder.
+            if positive_finite_number(lot_step):
+                step_decimal = Decimal(str(lot_step))
+            else:
+                step_decimal = None
+            bought_total = float(bought_total_decimal)
+            bought_cost = float(bought_cost_decimal)
+            if bought_total_decimal > 0:
+                base_total_decimal = bought_total_decimal
+            else:
+                base_total_decimal = Decimal(str(open_trade.amount or 0.0))
+            execution_totals_rows = await (
+                model.TradeExecutions.filter(deal_id=deal_id, side="sell")
+                .using_db(conn)
+                .values_list("amount", "ordersize")
+            )
+            execution_sold_decimal = sum(
+                (Decimal(str(amount or 0.0)) for amount, _ in execution_totals_rows),
+                Decimal(0),
+            )
+            execution_sold = float(execution_sold_decimal)
+            execution_proceeds = float(
+                sum(
+                    (
+                        Decimal(str(ordersize or 0.0))
+                        for _, ordersize in execution_totals_rows
+                    ),
+                    Decimal(0),
+                )
+            )
+            booked_sold = float(open_trade.sold_amount or 0.0)
+            # Booked executions and open-trade bookkeeping must agree;
+            # archiving on a stale sold total would drop realized sales
+            # from the closed-trade summary.
+            if execution_sold - booked_sold > max(1e-9, abs(booked_sold) * 0.02):
+                raise ValueError(
+                    "Cannot archive an unsellable remainder: booked sell "
+                    f"executions ({execution_sold}) exceed the open trade's "
+                    f"sold amount ({booked_sold})."
+                )
+            prior_sold = float(max(Decimal(str(booked_sold)), execution_sold_decimal))
+            # Snap only float-representation drift: a 1e-9 relative
+            # band discards 0.5 units of booked sales at 1e9 scale.
+            if execution_totals_rows and abs(
+                Decimal(str(booked_sold)) - execution_sold_decimal
+            ) <= decimal_error_tolerance(execution_sold_decimal):
+                # Booked totals accumulate in float and drift by
+                # ~1e-16 relative (0.1 + 0.2 is
+                # 0.30000000000000004); snap insignificant drift to
+                # the exact decimal execution total.
+                prior_sold = execution_sold
+            # Subtract in decimal arithmetic: float subtraction lands
+            # just below exact lot boundaries (0.7 - 0.2 is
+            # 0.49999999999999994) and would floor one step too low.
+            expected_decimal = (
+                base_total_decimal
+                - Decimal(str(prior_sold))
+                - Decimal(str(partial_amount))
+            )
+            expected_remaining = float(expected_decimal)
+            actual_remaining = float(payload.get("amount") or 0.0)
+            if step_decimal is not None:
+                # Accept an exact remainder, or the expected remainder
+                # as the exchange would round it (floored or nearest
+                # lot step); a cap even one step below is not rounding.
+                # Decimal arithmetic avoids float landing just below an
+                # exact boundary (1000.0 / 1e-5 is 99999999.99999999);
+                # snap remainders within float-drift scale of a boundary
+                # (e.g. fee-subtraction drift) onto it first.
+                units = expected_decimal / step_decimal
+                nearest_unit = units.quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
+                # Snap only within operand float error, scaled by
+                # 1/step: drift comes from the purchase/sold
+                # operands (~0.3), amplified by a fine lot step
+                # (1e-5) into ~3e-12 of a lot, while ulp(units)
+                # alone (~9e-16) would miss it and let the floor
+                # candidate accept a balance-capped report. A
+                # relative band would erase a real fractional lot
+                # at large lot counts.
+                snap_tolerance = max(
+                    Decimal("1e-12"),
+                    decimal_error_tolerance(units),
+                    Decimal(
+                        str(
+                            operand_ulp(
+                                float(base_total_decimal),
+                                float(prior_sold),
+                                float(partial_amount),
+                            )
+                        )
+                    )
+                    * 8
+                    / step_decimal,
+                )
+                if abs(units - nearest_unit) <= snap_tolerance:
+                    expected_decimal = nearest_unit * step_decimal
+                    expected_remaining = float(expected_decimal)
+                rounded_candidates = (
+                    float(
+                        (expected_decimal / step_decimal).to_integral_value(
+                            rounding=ROUND_FLOOR
+                        )
+                        * step_decimal
+                    ),
+                    float(
+                        (expected_decimal / step_decimal).quantize(
+                            Decimal(1), rounding=ROUND_HALF_EVEN
+                        )
+                        * step_decimal
+                    ),
+                )
+                # Keep the acceptance tolerance below one lot step:
+                # a fixed 1e-9 band spans several steps for sub-nanounit
+                # lot steps and would accept a capped report.
+                lot_tolerance = min(1e-9, float(step_decimal) / 10.0)
+                within = abs(
+                    actual_remaining - expected_remaining
+                ) <= lot_tolerance or any(
+                    abs(actual_remaining - candidate) <= lot_tolerance
+                    for candidate in rounded_candidates
+                )
+            else:
+                # No lot-step evidence: only an exact remainder
+                # distinguishes archival from a balance-capped
+                # attempt, so fail closed on any discrepancy.
+                # Tolerance is eight ULPs of the expected value:
+                # a fixed or relative band would swallow real
+                # sub-nanounit inventory or a whole-unit cap.
+                exact_tolerance = decimal_error_tolerance(expected_decimal)
+                within = (
+                    abs(expected_decimal - Decimal(str(actual_remaining)))
+                    <= exact_tolerance
+                )
+            if (
+                not math.isfinite(expected_remaining)
+                or not math.isfinite(actual_remaining)
+                or expected_remaining < 0
+                or actual_remaining < 0
+                or not within
+            ):
+                raise ValueError(
+                    "Cannot archive an unsellable remainder that does not "
+                    "account for the whole sellable inventory: "
+                    f"expected {expected_remaining}, got {actual_remaining}."
+                )
+            # Restore the complete remainder so precision rounding or a
+            # stale snapshot is not archived permanently. The amount is
+            # restored even when the buy ledger is absent (positions
+            # backed solely by OpenTrades); only the cost derivation
+            # needs the ledger. A restored remainder that is itself
+            # sellable at the current price was misclassified by
+            # upstream float truncation and must not be archived.
+            payload = dict(payload)
+            min_notional = payload.get("unsellable_min_notional")
+            if min_notional is not None and not positive_finite_number(min_notional):
+                # A present-but-invalid minimum is malformed
+                # classification evidence, not an absent one.
+                raise ValueError(
+                    "Cannot archive an unsellable remainder with an "
+                    "invalid minimum notional."
+                )
+            if (
+                min_notional is None
+                and payload.get("unsellable_reason") != "amount_precision"
+            ):
+                # Non-precision classifications need a positive
+                # finite minimum to verify against; a missing
+                # minimum (e.g. a filter-failure unsellable flag)
+                # is not evidence the remainder cannot be sold.
+                raise ValueError(
+                    "Cannot archive an unsellable remainder without a minimum notional."
+                )
+            if (
+                min_notional is None
+                and payload.get("unsellable_reason") == "amount_precision"
+                and (step_decimal is None or expected_decimal >= step_decimal)
+            ):
+                # Precision classifications carry no minimum; the
+                # remainder must still be below one lot step, or
+                # the executable quantity could be sellable.
+                raise ValueError(
+                    "Cannot archive an amount-precision remainder "
+                    f"without a sub-lot-step proof: {expected_decimal} "
+                    f"(lot step {step_decimal})."
+                )
+            if isinstance(min_notional, (int, float)):
+                # Gate on the sell-time reference price, never the
+                # stale entry price in current_price. Without a
+                # sell-time price the classification cannot be
+                # verified, so fail closed and let the partial book
+                # and the remainder retry.
+                reference_price = payload.get("reference_price")
+                if not positive_finite_number(reference_price):
+                    raise ValueError(
+                        "Cannot archive an unsellable remainder without a "
+                        "sell-time reference price."
+                    )
+                # Value only the exchange-executable quantity, in
+                # decimal arithmetic: the full restored inventory
+                # includes fractions the exchange cannot sell, and
+                # a float notional (28.999999999999996 for an exact
+                # 29.0) would archive a position at the minimum.
+                executable_decimal = (
+                    (expected_decimal / step_decimal).to_integral_value(
+                        rounding=ROUND_FLOOR
+                    )
+                    * step_decimal
+                    if step_decimal is not None
+                    else expected_decimal
+                )
+                if executable_decimal * Decimal(str(reference_price)) >= Decimal(
+                    str(min_notional)
+                ):
+                    raise ValueError(
+                        "Cannot archive a remainder that is sellable at "
+                        f"the reference price: {executable_decimal} "
+                        f"executable units worth "
+                        f"{executable_decimal * Decimal(str(reference_price))} "
+                        f"(minimum notional {min_notional})."
+                    )
+            payload["amount"] = expected_remaining
+            if bought_total > 0 and bought_cost > 0:
+                summary_payload_cost = bought_cost * expected_remaining / bought_total
+                payload["cost"] = summary_payload_cost
+            else:
+                # No ledger: re-derive the remainder cost from the
+                # open-trade average and the reconciled expected
+                # remainder. The caller's cost was derived from the
+                # booked sold amount, which can lag the execution
+                # ledger that the guard just reconciled against;
+                # keeping it would misallocate realized cost.
+                open_cost = float(open_trade.cost or 0.0)
+                open_amount = float(open_trade.amount or 0.0)
+                if open_cost > 0 and open_amount > 0:
+                    summary_payload_cost = open_cost * expected_remaining / open_amount
+                else:
+                    summary_payload_cost = float(payload.get("cost") or 0.0)
+                payload["cost"] = summary_payload_cost
+            payload["avg_price"] = (
+                summary_payload_cost / expected_remaining
+                if expected_remaining > 0
+                else 0.0
+            )
+            current_price = float(payload.get("current_price") or 0.0)
+            payload["profit"] = (
+                current_price * expected_remaining - summary_payload_cost
+            )
+            payload["profit_percent"] = (
+                ((current_price - payload["avg_price"]) / payload["avg_price"]) * 100
+                if payload["avg_price"]
+                else 0.0
+            )
+            # Reconcile the closed summary independently of buy-ledger
+            # availability: positions backed solely by OpenTrades still
+            # carry realized sales that must reach the summary before
+            # the open trade is deleted. Without a ledger, the open
+            # trade's own totals are the only cost source.
+            total_cost = bought_cost
+            total_amount = bought_total
+            if not (total_cost > 0 and total_amount > 0):
+                total_cost = float(open_trade.cost or 0.0)
+                total_amount = float(open_trade.amount or 0.0)
+            if closed_trade_payload is not None and total_cost > 0 and total_amount > 0:
+                closed_trade_payload = dict(closed_trade_payload)
+                sold_cost = total_cost - summary_payload_cost
+                closed_trade_payload["cost"] = sold_cost
+                closed_trade_payload["avg_price"] = total_cost / total_amount
+                # Recompute profit only from authoritative proceeds:
+                # booked executions plus this partial, or the open
+                # trade's booked proceeds when executions do not
+                # cover booked sold. Without a price source, keep
+                # the upstream profit intact.
+                if (
+                    execution_proceeds > 0
+                    or float(closed_trade_payload.get("tp_price") or 0.0) > 0
+                ):
+                    prior_proceeds = (
+                        execution_proceeds
+                        if execution_sold >= booked_sold
+                        else float(open_trade.sold_proceeds or 0.0)
+                    )
+                    proceeds = prior_proceeds + float(partial_proceeds or 0.0)
+                    if proceeds <= 0:
+                        proceeds = float(
+                            closed_trade_payload.get("tp_price") or 0.0
+                        ) * float(closed_trade_payload.get("amount") or 0.0)
+                    # Keep the closed summary on the same
+                    # authoritative totals as the cost/profit
+                    # rewrite, so a stale booked sold amount does
+                    # not leave the record understating what sold.
+                    sold_total = prior_sold + float(partial_amount or 0.0)
+                    closed_trade_payload["amount"] = sold_total
+                    closed_trade_payload["tp_price"] = (
+                        proceeds / sold_total if sold_total > 0 else 0.0
+                    )
+                    closed_trade_payload["profit"] = proceeds - sold_cost
+                    closed_trade_payload["profit_percent"] = (
+                        ((proceeds - sold_cost) / sold_cost) * 100 if sold_cost else 0.0
+                    )
             if partial_amount > 0:
                 history_complete = history_complete and bool(execution_rows)
                 ledger_rows = execution_rows or [
@@ -1478,14 +1986,16 @@ async def persist_unsellable_remainder(
             await mark_placements_persisted_in_transaction(
                 _placement_operation_ids(
                     placement_operation_id,
-                    placement_operation_ids,
+                    materialized_placement_operation_ids,
                 ),
                 conn,
                 **({"resolution": resolution} if resolution else {}),
             )
+        return float(payload.get("amount") or 0.0)
 
-    await run_sqlite_write_with_retry(
+    committed_amount = await run_sqlite_write_with_retry(
         _persist_unsellable_remainder,
         f"persisting unsellable remainder for {symbol}",
     )
     await invalidate_analytics_overview_cache()
+    return committed_amount

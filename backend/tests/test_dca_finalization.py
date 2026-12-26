@@ -185,6 +185,9 @@ class _StatsTradeReader:
     async def get_trade_by_ordertype(self, _symbol: str, **_kwargs: Any) -> Any:
         return [{"timestamp": 1700000000000.0}]
 
+    async def get_trade_by_ordertype_strict(self, _symbol: str, **_kwargs: Any) -> Any:
+        return [{"timestamp": 1700000000000.0}]
+
     async def get_open_trades_by_symbol(self, _symbol: str) -> Any:
         return [{"so_count": 2}]
 
@@ -544,3 +547,119 @@ async def test_handle_partial_sell_status_forwards_tp_clear_only_for_positive_se
     )
     assert len(persisted) == 2
     assert "tp_order_id_to_clear" not in persisted[1][1]
+
+
+@pytest.mark.asyncio
+async def test_handle_partial_sell_status_forwards_audit_only_ids_to_dust_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit-only rejected ids reach the dust archive, never a partial booking."""
+    unsellable_kwargs: list[dict[str, Any]] = []
+    persisted: list[dict[str, Any]] = []
+
+    class _Trades:
+        async def invalidate_trade_caches(self) -> None:
+            return None
+
+    async def record_unsellable(
+        _order_status: Any, _config: Any, **kwargs: Any
+    ) -> None:
+        unsellable_kwargs.append(kwargs)
+
+    async def record_persist(*_args: Any, **kwargs: Any) -> None:
+        persisted.append(kwargs)
+
+    monkeypatch.setattr(finalization, "handle_unsellable_remainder", record_unsellable)
+    monkeypatch.setattr(finalization, "persist_partial_sell_execution", record_persist)
+    dependencies = _dependencies(trades=_Trades())
+
+    await finalization.handle_partial_sell_status(
+        {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.0,
+            "partial_proceeds": 0.0,
+            "remaining_amount": 2.0,
+            "unsellable": True,
+            "executions": [],
+        },
+        {},
+        dependencies=dependencies,
+        audit_only_operation_ids=["tp-min-notional"],
+    )
+    assert len(unsellable_kwargs) == 1
+    assert unsellable_kwargs[0]["audit_only_operation_ids"] == ["tp-min-notional"]
+    assert unsellable_kwargs[0]["placement_operation_id"] is None
+    assert unsellable_kwargs[0]["placement_operation_ids"] is None
+    assert persisted == []
+
+    with pytest.raises(ValueError, match="Audit-only placements"):
+        await finalization.handle_partial_sell_status(
+            {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+                "symbol": "XPL/USDC",
+                "partial_filled_amount": 0.4,
+                "partial_proceeds": 4.4,
+                "remaining_amount": 1.6,
+                "executions": [],
+            },
+            {},
+            dependencies=dependencies,
+            audit_only_operation_ids=["tp-min-notional"],
+        )
+    assert persisted == []
+
+
+@pytest.mark.asyncio
+async def test_handle_partial_sell_status_books_partial_when_archival_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Value: protects=a guard refusal of the unsellable archival still
+    # books the confirmed partial fill and keeps the remainder open;
+    # fails_when=the ValueError propagates and the confirmed fill is
+    # never booked, stranding the intent; why_new=refusal fallback
+    # untested; seam=none (recorder boundary)
+    persisted: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    class _Trades:
+        async def invalidate_trade_caches(self) -> None:
+            return None
+
+    async def record_persist(*args: Any, **kwargs: Any) -> None:
+        persisted.append((args, kwargs))
+
+    async def refuse_archival(*_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("Cannot archive an unsellable remainder")
+
+    monkeypatch.setattr(finalization, "persist_partial_sell_execution", record_persist)
+    monkeypatch.setattr(finalization, "handle_unsellable_remainder", refuse_archival)
+    dependencies = _dependencies(trades=_Trades())
+
+    await finalization.handle_partial_sell_status(
+        {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+            "symbol": "XPL/USDC",
+            "partial_filled_amount": 0.4,
+            "partial_proceeds": 4.4,
+            "remaining_amount": 1.6,
+            "unsellable": True,
+            "executions": [],
+        },
+        {},
+        dependencies=dependencies,
+    )
+    assert len(persisted) == 1
+    assert persisted[0][0][:3] == ("XPL/USDC", 0.4, 4.4)
+
+    # A zero partial has no confirmed fill to book; the refusal propagates.
+    with pytest.raises(ValueError, match="Cannot archive"):
+        await finalization.handle_partial_sell_status(
+            {  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[arg-type]
+                "symbol": "XPL/USDC",
+                "partial_filled_amount": 0.0,
+                "partial_proceeds": 0.0,
+                "remaining_amount": 2.0,
+                "unsellable": True,
+                "executions": [],
+            },
+            {},
+            dependencies=dependencies,
+        )
+    assert len(persisted) == 1

@@ -601,13 +601,24 @@ class DcaOrderLifecycle:
                             dependencies=self.finalization,
                         )
                     elif order_status and is_partial_sell_status(order_status):
-                        await handle_partial_sell_status(
-                            order_status,
-                            config,
-                            placement_operation_id=placement.operation_id,
-                            dependencies=self.finalization,
-                            tp_order_id_to_clear=order_id,
-                        )
+                        try:
+                            await handle_partial_sell_status(
+                                order_status,
+                                config,
+                                placement_operation_id=placement.operation_id,
+                                dependencies=self.finalization,
+                                tp_order_id_to_clear=order_id,
+                            )
+                        except (BaseORMException, ValueError) as exc:
+                            # Fall through to the recovered-state check
+                            # below, which quarantines the unpersisted
+                            # placement instead of propagating the error.
+                            logging.error(
+                                "Partial sell for %s could not be persisted; "
+                                "quarantining the placement. Cause: %s",
+                                symbol,
+                                exc,
+                            )
                 recovered = await self.placement_intents.get(
                     str(placement.operation_id or "")
                 )
@@ -842,12 +853,32 @@ class DcaOrderLifecycle:
                         )
                         partial_status["unsellable"] = True
                         partial_status["unsellable_reason"] = "minimum_notional"
-                        await handle_partial_sell_status(
-                            partial_status,
-                            config,
-                            placement_operation_id=placement.operation_id,
-                            dependencies=self.finalization,
-                        )
+                        # The intent is already terminal REJECTED: no order
+                        # executed, so its id is audit-only. Passing it as
+                        # an executed placement would make the archive try
+                        # to mark it PERSISTED and roll the whole write
+                        # back. The archive still commits any real partial
+                        # accounting and removes the open trade atomically.
+                        try:
+                            await handle_partial_sell_status(
+                                partial_status,
+                                config,
+                                audit_only_operation_ids=(
+                                    [placement.operation_id]
+                                    if placement.operation_id
+                                    else None
+                                ),
+                                dependencies=self.finalization,
+                            )
+                        except (BaseORMException, ValueError) as exc:
+                            logging.error(
+                                "Unsellable remainder for %s could not be "
+                                "archived after a minimum-notional TP "
+                                "rejection. Keeping the open trade for "
+                                "retry. Cause: %s",
+                                symbol,
+                                exc,
+                            )
                     logging.info(
                         "Proactive TP limit order for %s was not armed: %s",
                         symbol,
@@ -1341,11 +1372,21 @@ class DcaOrderLifecycle:
                                 or "no_sell_fill"
                             ),
                         )
-                        await handle_partial_sell_status(
-                            order_status,
-                            config,
-                            dependencies=self.finalization,
-                        )
+                        try:
+                            await handle_partial_sell_status(
+                                order_status,
+                                config,
+                                dependencies=self.finalization,
+                            )
+                        except (BaseORMException, ValueError) as exc:
+                            logging.error(
+                                "Unsellable remainder for %s could not be "
+                                "archived. Keeping the open trade for "
+                                "retry. Cause: %s",
+                                order["symbol"],
+                                exc,
+                            )
+                            return False
                         if (
                             order_status.get("exit_guard_canceled_zero_fill") is True
                             and rejected is not None
@@ -1360,20 +1401,30 @@ class DcaOrderLifecycle:
                         exchange_order_id=str(order_status.get("id") or "") or None,
                         result=dict(order_status),
                     )
-                    if source_operation_id:
-                        await handle_partial_sell_status(
-                            order_status,
-                            config,
-                            placement_operation_ids=persistence_operation_ids,
-                            dependencies=self.finalization,
+                    try:
+                        if source_operation_id:
+                            await handle_partial_sell_status(
+                                order_status,
+                                config,
+                                placement_operation_ids=persistence_operation_ids,
+                                dependencies=self.finalization,
+                            )
+                        else:
+                            await handle_partial_sell_status(
+                                order_status,
+                                config,
+                                placement_operation_id=active_operation_id,
+                                dependencies=self.finalization,
+                            )
+                    except (BaseORMException, ValueError) as exc:
+                        logging.error(
+                            "Partial sell for %s could not be persisted; "
+                            "leaving the intent uncompleted for retry. "
+                            "Cause: %s",
+                            order["symbol"],
+                            exc,
                         )
-                    else:
-                        await handle_partial_sell_status(
-                            order_status,
-                            config,
-                            placement_operation_id=active_operation_id,
-                            dependencies=self.finalization,
-                        )
+                        return False
                     for operation_id in persistence_operation_ids:
                         await self.placement_intents.transition(
                             operation_id,

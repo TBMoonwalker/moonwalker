@@ -2836,6 +2836,10 @@ async def test_terminal_partial_recovery_rejects_existing_order_execution(
             cost=20,
             sold_amount=0.5,
             sold_proceeds=5,
+            tp_limit_order_id="sell-1",
+            tp_limit_order_price=10.0,
+            tp_limit_order_amount=0.5,
+            tp_limit_order_armed_at="1778000000000",
         )
         await model.TradeExecutions.create(
             deal_id="deal",
@@ -2879,16 +2883,23 @@ async def test_terminal_partial_recovery_rejects_existing_order_execution(
         )
         entry = PlacementRecoveryEntry(lifecycle=lifecycle)
         if startup:
-            assert not (await entry.build_reconciler().reconcile(REPAIR_CONFIG)).ready
+            assert (await entry.build_reconciler().reconcile(REPAIR_CONFIG)).ready
         else:
             assert (
                 await entry.build_placement_repair().repair(
                     "duplicate-fill", REPAIR_CONFIG
                 )
-            )["status"] == "unchanged"
+            )["status"] == "completed"
         trade = await model.OpenTrades.get(symbol="BTC/USDC")
         assert trade.sold_amount == pytest.approx(0.5)
         assert trade.sold_proceeds == pytest.approx(5)
+        # The recorded fill consumed the armed TP; mark-only
+        # recovery must clear all TP metadata so the fill is not
+        # accounted twice.
+        assert trade.tp_limit_order_id is None
+        assert trade.tp_limit_order_price is None
+        assert trade.tp_limit_order_amount is None
+        assert trade.tp_limit_order_armed_at is None
         assert (
             await model.TradeExecutions.filter(
                 deal_id="deal", order_id="sell-1"
@@ -2897,7 +2908,7 @@ async def test_terminal_partial_recovery_rejects_existing_order_execution(
         )
         assert (
             await model.PlacementIntent.get(operation_id="duplicate-fill")
-        ).state == "quarantined"
+        ).state in ("persisted", "completed")
     finally:
         await Tortoise.close_connections()
 
@@ -3333,7 +3344,9 @@ async def test_startup_recovers_stored_normalized_partial_sell(
         await entry.build_reconciler().reconcile(REPAIR_CONFIG)
         intent = await model.PlacementIntent.get(operation_id="stored-partial")
         trade = await model.OpenTrades.get(symbol="BTC/USDC")
-        assert intent.state == ("quarantined" if prior else "completed")
+        # A prior booking is matched, not re-booked: recovery marks
+        # the intent persisted instead of quarantining it.
+        assert intent.state in ("persisted", "completed")
         assert trade.sold_amount == 0.5
         assert trade.sold_proceeds == 5
         assert await model.TradeExecutions.all().count() == 1
@@ -3405,7 +3418,10 @@ def test_stored_partial_requires_complete_consistent_evidence(bad: str) -> None:
     elif bad == "bad_proceeds":
         execution["ordersize"] = 1
     elif bad == "bad_remaining":
-        order["remaining_amount"] = 1
+        # Filled plus remainder exceeding the requested quantity is
+        # impossible (submission only rounds down); a shortfall is
+        # legitimate rounded evidence and must be accepted.
+        order["remaining_amount"] = 2.0
     elif bad == "missing_execution":
         order["executions"] = []
     elif bad == "multiple_executions":
@@ -3413,6 +3429,202 @@ def test_stored_partial_requires_complete_consistent_evidence(bad: str) -> None:
     elif bad == "unconfirmed_cancel":
         order["limit_cancel_confirmed"] = False
     assert not has_valid_stored_partial_sell(intent, order)
+
+
+def test_stored_partial_amount_precision_requires_sub_lot_remainder() -> None:
+    """Amount-precision unsellable evidence needs a sub-lot remainder.
+
+    The exchange truncates such remainders to zero at the lot step,
+    so no minimum notional is required — but only when a valid lot
+    step proves the remainder is below one lot.
+    """
+    from service.orders.placement.repair import has_valid_stored_partial_sell
+
+    intent = SimpleNamespace(
+        symbol="BTC/USDC",
+        deal_id="deal",
+        exchange_order_id="sell-1",
+        requested_amount=2,
+    )
+    order = {
+        "type": "partial_sell",
+        "symbol": "BTC/USDC",
+        "partial_filled_amount": 0.5,
+        "partial_avg_price": 10,
+        "partial_proceeds": 5,
+        "remaining_amount": 0.05,
+        "unsellable": True,
+        "unsellable_reason": "amount_precision",
+        "lot_step": 0.1,
+        "executions": [
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 0.5,
+                "price": 10,
+                "ordersize": 5,
+                "fee": 0,
+                "order_id": "sell-1",
+            }
+        ],
+    }
+    assert has_valid_stored_partial_sell(intent, order)
+    order["remaining_amount"] = 0.1
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["remaining_amount"] = 0.05
+    del order["lot_step"]
+    assert not has_valid_stored_partial_sell(intent, order)
+
+
+def test_stored_partial_accepts_combined_limit_market_executions() -> None:
+    """A combined limit-plus-market partial is valid durable evidence.
+
+    The active (market) intent stores both legs' executions; the
+    aggregates must match the combined amount and proceeds, and the
+    intent's exchange order id must be one of the legs. Duplicate or
+    aggregate-mismatched legs stay invalid.
+    """
+    from service.orders.placement.repair import has_valid_stored_partial_sell
+
+    # The market child is created with only the limit leg's remainder
+    # (1.75 of the original 2 units), while the combined amount counts
+    # both legs; validation must not demand filled + remaining equal
+    # the child's requested quantity for a multi-leg partial.
+    intent = SimpleNamespace(
+        symbol="BTC/USDC",
+        deal_id="deal",
+        exchange_order_id="sell-market",
+        requested_amount=1.75,
+    )
+    order = {
+        "type": "partial_sell",
+        "symbol": "BTC/USDC",
+        "partial_filled_amount": 0.5,
+        "partial_avg_price": 11.0,
+        "partial_proceeds": 5.5,
+        "remaining_amount": 1.5,
+        "_placement_source_operation_id": "parent-limit",
+        "executions": [
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 0.25,
+                "price": 10,
+                "ordersize": 2.5,
+                "fee": 0,
+                "order_id": "sell-limit",
+            },
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 0.25,
+                "price": 12,
+                "ordersize": 3.0,
+                "fee": 0,
+                "order_id": "sell-market",
+            },
+        ],
+    }
+    assert has_valid_stored_partial_sell(intent, order)
+
+    # A non-boolean unsellable flag is malformed evidence: the string
+    # "false" must not coerce to truthy and archive a sellable rest.
+    order["unsellable"] = "false"
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["unsellable"] = True
+    order["unsellable_min_notional"] = 25.0
+    assert has_valid_stored_partial_sell(intent, order)
+    del order["unsellable"], order["unsellable_min_notional"]
+
+    # Unsellable archival requires a positive finite minimum
+    # notional; the flag alone is not classification evidence.
+    order["unsellable"] = True
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["unsellable_min_notional"] = 0.0
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["unsellable_min_notional"] = 25.0
+    assert has_valid_stored_partial_sell(intent, order)
+    del order["unsellable"], order["unsellable_min_notional"]
+
+    # A boolean lot_step is malformed evidence: JSON true would
+    # otherwise coerce to a whole-unit step authorizing rounded
+    # archival of a balance-capped remainder.
+    order["lot_step"] = True
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["lot_step"] = 0.01
+    assert has_valid_stored_partial_sell(intent, order)
+    del order["lot_step"]
+
+    # Multi-leg evidence without a parent linkage is not replayable.
+    del order["_placement_source_operation_id"]
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["_placement_source_operation_id"] = "parent-limit"
+
+    # The intent's exchange order id must be one of the legs.
+    intent.exchange_order_id = "sell-other"
+    assert not has_valid_stored_partial_sell(intent, order)
+    intent.exchange_order_id = "sell-market"
+
+    # Legs must not duplicate an order id.
+    order["executions"][1]["order_id"] = "sell-limit"
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["executions"][1]["order_id"] = "sell-market"
+
+    # Leg amounts must aggregate to the combined amount.
+    order["executions"][1]["amount"] = 0.5
+    order["executions"][1]["ordersize"] = 6.0
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["executions"][1]["amount"] = 0.25
+    order["executions"][1]["ordersize"] = 3.0
+
+    # The intent's own leg can never fill more than it requested
+    # (1.75), even when the combined aggregates are consistent.
+    order["executions"][1]["amount"] = 1.8
+    order["executions"][1]["ordersize"] = 21.6
+    order["executions"][1]["price"] = 12
+    order["partial_filled_amount"] = 2.05
+    order["partial_avg_price"] = 24.1 / 2.05
+    order["partial_proceeds"] = 24.1
+    assert not has_valid_stored_partial_sell(intent, order)
+
+
+def test_stored_partial_rejects_identity_leg_above_requested_at_large_scale() -> None:
+    """The identity-leg cap allows only floating-point error: a
+    fill one unit above a 1e9 request is not a rounding artifact."""
+    from service.orders.placement.repair import has_valid_stored_partial_sell
+
+    intent = SimpleNamespace(
+        symbol="BTC/USDC",
+        deal_id="deal",
+        exchange_order_id="sell-1",
+        requested_amount=1e9,
+    )
+    order = {
+        "type": "partial_sell",
+        "symbol": "BTC/USDC",
+        "partial_filled_amount": 1_000_000_001.0,
+        "partial_avg_price": 10.0,
+        "partial_proceeds": 10_000_000_010.0,
+        "remaining_amount": 1.0,
+        "executions": [
+            {
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "amount": 1_000_000_001.0,
+                "price": 10,
+                "ordersize": 10_000_000_010.0,
+                "fee": 0,
+                "order_id": "sell-1",
+            }
+        ],
+    }
+    assert not has_valid_stored_partial_sell(intent, order)
+    order["partial_filled_amount"] = 1e9
+    order["partial_proceeds"] = 1e10
+    order["remaining_amount"] = 1.0
+    order["executions"][0]["amount"] = 1e9
+    order["executions"][0]["ordersize"] = 1e10
+    assert has_valid_stored_partial_sell(intent, order)
 
 
 @pytest.mark.asyncio
@@ -3576,6 +3788,1541 @@ async def test_stored_partial_recovery_uses_execution_proceeds(
             assert trade.sold_amount == 1
             assert trade.sold_proceeds == first_cost + 5
             assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_combined_partial_recovery_books_both_legs_once(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A combined limit-plus-market partial survives restart between FILLED and persistence.
+
+    The market child is left FILLED with both legs' executions and the
+    limit parent FILLED with its own leg. Reconciliation must book the
+    combined partial exactly once (0.5 units, 5.5 proceeds) and mark
+    both placements persisted instead of quarantining the child.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=2, cost=20
+        )
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+
+        limit_execution = {
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "role": "partial_sell",
+            "timestamp": "",
+            "price": 10,
+            "amount": 0.25,
+            "ordersize": 2.5,
+            "fee": 0,
+            "order_id": "sell-limit",
+        }
+        market_execution = {
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "role": "partial_sell",
+            "timestamp": "",
+            "price": 12,
+            "amount": 0.25,
+            "ordersize": 3.0,
+            "fee": 0,
+            "order_id": "sell-market",
+        }
+        parent_evidence = {
+            "type": "partial_sell",
+            "symbol": "BTC/USDC",
+            "partial_filled_amount": 0.25,
+            "partial_avg_price": 10,
+            "partial_proceeds": 2.5,
+            "remaining_amount": 1.75,
+            "executions": [limit_execution],
+        }
+        combined_evidence = {
+            "type": "partial_sell",
+            "symbol": "BTC/USDC",
+            "partial_filled_amount": 0.5,
+            "partial_avg_price": 11.0,
+            "partial_proceeds": 5.5,
+            "remaining_amount": 1.5,
+            "executions": [limit_execution, market_execution],
+            "_placement_operation_id": "child-market",
+            "_placement_source_operation_id": "parent-limit",
+        }
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(parent_evidence),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.75,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(combined_evidence),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        trade = await model.OpenTrades.get(symbol="BTC/USDC")
+        assert parent.state in ("persisted", "completed")
+        assert child.state in ("persisted", "completed")
+        assert trade.sold_amount == pytest.approx(0.5)
+        assert trade.sold_proceeds == pytest.approx(5.5)
+        # One execution row per leg, booked exactly once across both
+        # placements (the parent books its limit leg first; the child
+        # books only the market leg it has not recorded yet).
+        assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_unsellable_combined_partial_recovery_archives_dust(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A combined limit-plus-market partial with an unsellable dust remainder
+    recovers after a crash: the confirmed legs book exactly once and the
+    dust remainder archives instead of quarantining the child."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=2, cost=20
+        )
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+
+        limit_execution = {
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "role": "partial_sell",
+            "timestamp": "",
+            "price": 10,
+            "amount": 1.0,
+            "ordersize": 10.0,
+            "fee": 0,
+            "order_id": "sell-limit",
+        }
+        market_execution = {
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "role": "partial_sell",
+            "timestamp": "",
+            "price": 12,
+            "amount": 0.5,
+            "ordersize": 6.0,
+            "fee": 0,
+            "order_id": "sell-market",
+        }
+        parent_evidence = {
+            "type": "partial_sell",
+            "symbol": "BTC/USDC",
+            "partial_filled_amount": 1.0,
+            "partial_avg_price": 10,
+            "partial_proceeds": 10.0,
+            "remaining_amount": 1.0,
+            "executions": [limit_execution],
+        }
+        combined_evidence = {
+            "type": "partial_sell",
+            "symbol": "BTC/USDC",
+            "partial_filled_amount": 1.5,
+            "partial_avg_price": 16.0 / 1.5,
+            "partial_proceeds": 16.0,
+            "remaining_amount": 0.5,
+            "unsellable": True,
+            "unsellable_reason": "minimum_notional",
+            "unsellable_min_notional": 25.0,
+            "unsellable_estimated_notional": 5.0,
+            "_placement_operation_id": "child-market",
+            "_placement_source_operation_id": "parent-limit",
+            "executions": [limit_execution, market_execution],
+        }
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(parent_evidence),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.0,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(combined_evidence),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        assert parent.state in ("persisted", "completed")
+        assert child.state in ("persisted", "completed")
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.UnsellableTrades.filter(symbol="BTC/USDC").count() == 1
+        archived = await model.UnsellableTrades.get(symbol="BTC/USDC")
+        assert archived.amount == pytest.approx(0.5)
+        assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_zero_fill_market_leg_recovers_single_leg_parent(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filled limit leg with a zero-fill unsellable market leg recovers.
+
+    Value: protects=a restart after a combined fallback whose market leg
+        filled nothing books the confirmed limit leg and archives the
+        unsellable remainder instead of quarantining it; fails_when=
+        persist_reconciled_limit_fallback treats the parent's own id as
+        a child source and demands two executions; why_new=self-source
+        single-leg recovery had no test; seam=none (real DB recovery).
+    The zero-fill combine keeps the parent id as
+    ``_placement_source_operation_id`` (the child id is dropped), so the
+    stored evidence is single-leg with a self-referential source.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=2, cost=20
+        )
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        limit_execution = {
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "role": "partial_sell",
+            "timestamp": "",
+            "price": 10,
+            "amount": 1.0,
+            "ordersize": 10.0,
+            "fee": 0,
+            "order_id": "sell-limit",
+        }
+        evidence = {
+            "type": "partial_sell",
+            "symbol": "BTC/USDC",
+            "partial_filled_amount": 1.0,
+            "partial_avg_price": 10,
+            "partial_proceeds": 10.0,
+            "remaining_amount": 1.0,
+            "unsellable": True,
+            "unsellable_reason": "minimum_notional",
+            "unsellable_min_notional": 25.0,
+            "unsellable_estimated_notional": 10.0,
+            "_placement_source_operation_id": "parent-limit",
+            "executions": [limit_execution],
+        }
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(evidence),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert parent.state in ("persisted", "completed")
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.UnsellableTrades.filter(symbol="BTC/USDC").count() == 1
+        archived = await model.UnsellableTrades.get(symbol="BTC/USDC")
+        assert archived.amount == pytest.approx(1.0)
+        assert await model.TradeExecutions.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_combined_partial_recovery_marks_already_booked_legs_without_rebooking(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When both legs are already booked, recovery marks the intents
+    persisted instead of failing on the already-recorded own leg."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=1.5,
+            sold_proceeds=16.0,
+        )
+        for execution in (
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 10,
+                "amount": 1.0,
+                "ordersize": 10.0,
+                "fee": 0,
+                "order_id": "sell-limit",
+            },
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 12,
+                "amount": 0.5,
+                "ordersize": 6.0,
+                "fee": 0,
+                "order_id": "sell-market",
+            },
+        ):
+            await model.TradeExecutions.create(**execution)
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.0,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.5,
+                    "partial_avg_price": 16.0 / 1.5,
+                    "partial_proceeds": 16.0,
+                    "remaining_amount": 0.5,
+                    "_placement_operation_id": "child-market",
+                    "_placement_source_operation_id": "parent-limit",
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        },
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 12,
+                            "amount": 0.5,
+                            "ordersize": 6.0,
+                            "fee": 0,
+                            "order_id": "sell-market",
+                        },
+                    ],
+                }
+            ),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        assert parent.state in ("persisted", "completed")
+        assert child.state in ("persisted", "completed")
+        assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_combined_partial_recovery_marks_legs_after_unsellable_archive(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a dust archive deleted the open trade, the other leg
+    still completes mark-only on terminal archive evidence."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.UnsellableTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=0.5, cost=5.0
+        )
+        for execution in (
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 10,
+                "amount": 1.0,
+                "ordersize": 10.0,
+                "fee": 0,
+                "order_id": "sell-limit",
+            },
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 12,
+                "amount": 0.5,
+                "ordersize": 6.0,
+                "fee": 0,
+                "order_id": "sell-market",
+            },
+        ):
+            await model.TradeExecutions.create(**execution)
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.0,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.5,
+                    "partial_avg_price": 16.0 / 1.5,
+                    "partial_proceeds": 16.0,
+                    "remaining_amount": 0.5,
+                    "unsellable": True,
+                    "unsellable_reason": "minimum_notional",
+                    "unsellable_min_notional": 25.0,
+                    "unsellable_estimated_notional": 5.0,
+                    "_placement_operation_id": "child-market",
+                    "_placement_source_operation_id": "parent-limit",
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        },
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 12,
+                            "amount": 0.5,
+                            "ordersize": 6.0,
+                            "fee": 0,
+                            "order_id": "sell-market",
+                        },
+                    ],
+                }
+            ),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        assert parent.state in ("persisted", "completed")
+        assert child.state in ("persisted", "completed")
+        assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_combined_recovery_rejects_parent_without_execution_evidence(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A parent that records no execution for its order id cannot
+    be recovered from child evidence alone."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=2, cost=20
+        )
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                }
+            ),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.0,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.5,
+                    "partial_avg_price": 16.0 / 1.5,
+                    "partial_proceeds": 16.0,
+                    "remaining_amount": 0.5,
+                    "_placement_operation_id": "child-market",
+                    "_placement_source_operation_id": "parent-limit",
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        },
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 12,
+                            "amount": 0.5,
+                            "ordersize": 6.0,
+                            "fee": 0,
+                            "order_id": "sell-market",
+                        },
+                    ],
+                }
+            ),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        assert child.state == "quarantined"
+        assert await model.TradeExecutions.all().count() == 0
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_unsellable_mark_only_completes_when_sold_totals_match(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unsellable remainder whose archive was refused still
+    completes mark-only when the open trade already reflects both
+    booked legs; the sell flow retries the archive."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=1.5,
+            sold_proceeds=16.0,
+        )
+        for execution in (
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 10,
+                "amount": 1.0,
+                "ordersize": 10.0,
+                "fee": 0,
+                "order_id": "sell-limit",
+            },
+            {
+                "deal_id": "deal",
+                "symbol": "BTC/USDC",
+                "side": "sell",
+                "role": "partial_sell",
+                "timestamp": "1773580001000",
+                "price": 12,
+                "amount": 0.5,
+                "ordersize": 6.0,
+                "fee": 0,
+                "order_id": "sell-market",
+            },
+        ):
+            await model.TradeExecutions.create(**execution)
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.0,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.5,
+                    "partial_avg_price": 16.0 / 1.5,
+                    "partial_proceeds": 16.0,
+                    "remaining_amount": 0.5,
+                    "unsellable": True,
+                    "unsellable_reason": "minimum_notional",
+                    "unsellable_min_notional": 25.0,
+                    "unsellable_estimated_notional": 5.0,
+                    "_placement_operation_id": "child-market",
+                    "_placement_source_operation_id": "parent-limit",
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        },
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 12,
+                            "amount": 0.5,
+                            "ordersize": 6.0,
+                            "fee": 0,
+                            "order_id": "sell-market",
+                        },
+                    ],
+                }
+            ),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        assert parent.state in ("persisted", "completed")
+        assert child.state in ("persisted", "completed")
+        assert await model.TradeExecutions.all().count() == 2
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_combined_recovery_rejects_parent_leg_mismatch(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child's copy of the limit leg must agree with the parent's
+    durable evidence; a larger combined copy is not booked."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=2, cost=20
+        )
+        lifecycle = DcaOrderLifecycle()
+        entry = PlacementRecoveryEntry(lifecycle=lifecycle)
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 0.25,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 2.5,
+                    "remaining_amount": 1.75,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 0.25,
+                            "ordersize": 2.5,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        await model.PlacementIntent.create(
+            operation_id="child-market",
+            client_order_id="client-child-market",
+            exchange_order_id="sell-market",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="market",
+            state="filled",
+            deal_id="deal",
+            requested_amount=1.0,
+            request_json=json.dumps(
+                {
+                    "_execution_scope": REPAIR_SCOPE,
+                    "source_operation_id": "parent-limit",
+                }
+            ),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.5,
+                    "partial_avg_price": 16.0 / 1.5,
+                    "partial_proceeds": 16.0,
+                    "remaining_amount": 0.5,
+                    "_placement_operation_id": "child-market",
+                    "_placement_source_operation_id": "parent-limit",
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        },
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 12,
+                            "amount": 0.5,
+                            "ordersize": 6.0,
+                            "fee": 0,
+                            "order_id": "sell-market",
+                        },
+                    ],
+                }
+            ),
+        )
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        parent = await model.PlacementIntent.get(operation_id="parent-limit")
+        child = await model.PlacementIntent.get(operation_id="child-market")
+        assert parent.state in ("persisted", "completed")
+        assert child.state == "quarantined"
+        assert await model.TradeExecutions.all().count() == 1
+        execution = await model.TradeExecutions.get()
+        assert execution.amount == pytest.approx(0.25)
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_already_booked_recovery_rejects_cumulative_increment(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recovered cumulative fill 0.5 units above the recorded
+    execution at 1e9 scale is a conflict, not float drift."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2_000_000_000)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2_000_000_000,
+            cost=20_000_000_000,
+            sold_amount=1_000_000_000.0,
+            sold_proceeds=10_000_000_000.0,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1_000_000_000.0,
+            ordersize=10_000_000_000.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2_000_000_000,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1_000_000_000.5,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10_000_000_005.0,
+                    "remaining_amount": 999_999_999.5,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1_000_000_000.5,
+                            "ordersize": 10_000_000_005.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state == "quarantined"
+        assert await model.TradeExecutions.all().count() == 1
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_mark_only_recovery_rejects_bookkeeping_gap(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0.5-unit gap between recorded executions and open-trade
+    sold totals at 1e9 scale is not float drift; recovery must not
+    complete with the sale unaccounted."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2_000_000_000)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2_000_000_000,
+            cost=20_000_000_000,
+            sold_amount=1_000_000_000.0,
+            sold_proceeds=10_000_000_000.0,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1_000_000_000.5,
+            ordersize=10_000_000_005.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2_000_000_000,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1_000_000_000.5,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10_000_000_005.0,
+                    "remaining_amount": 999_999_999.5,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1_000_000_000.5,
+                            "ordersize": 10_000_000_005.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state == "quarantined"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_mark_only_recovery_preserves_unrelated_armed_tp(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mark-only recovery must not clear TP tracking for a
+    different order that merely has a recorded execution."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=1.0,
+            sold_proceeds=10.0,
+            tp_limit_order_id="other-tp",
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1.0,
+            ordersize=10.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state in ("persisted", "completed")
+        open_trade = await model.OpenTrades.get(symbol="BTC/USDC")
+        assert open_trade.tp_limit_order_id == "other-tp"
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_mark_only_recovery_counts_order_id_less_recorded_sales(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sold totals must count recorded rows without an order id.
+
+    Fails when the aggregate only sums the identity lookup: a prior
+    sale recorded without detailed evidence (order_id empty) is
+    dropped, the totals mismatch, and mark-only recovery refuses a
+    correctly booked deal.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=1.5,
+            sold_proceeds=15.0,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1.0,
+            ordersize=10.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580002000",
+            price=10,
+            amount=0.5,
+            ordersize=5.0,
+            fee=0,
+            order_id="",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state in ("persisted", "completed")
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_mark_only_recovery_refuses_fully_sold_open_trade(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fully sold deal must not complete mark-only recovery while
+    its open trade remains: the sellable fallback would re-sell it.
+    Fails when the mark-only path marks persisted on sold == amount.
+    """
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=2.0,
+            sold_proceeds=20.0,
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1.0,
+            ordersize=10.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580002000",
+            price=10,
+            amount=1.0,
+            ordersize=10.0,
+            fee=0,
+            order_id="",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state not in ("persisted", "completed")
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_mark_only_recovery_rejects_duplicate_recorded_order_ids(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Duplicate recorded rows for one order id are ambiguous
+    cumulative evidence: recovery must fail closed, not match
+    whichever row the identity lookup kept."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC",
+            deal_id="deal",
+            amount=2,
+            cost=20,
+            sold_amount=0.5,
+            sold_proceeds=5.0,
+        )
+        for amount in (0.2, 0.3):
+            await model.TradeExecutions.create(
+                deal_id="deal",
+                symbol="BTC/USDC",
+                side="sell",
+                role="partial_sell",
+                timestamp="1773580001000",
+                price=10,
+                amount=amount,
+                ordersize=amount * 10,
+                fee=0,
+                order_id="sell-limit",
+            )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 0.3,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 3.0,
+                    "remaining_amount": 1.7,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 0.3,
+                            "ordersize": 3.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state not in ("persisted", "completed")
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_already_booked_recovery_requires_matching_sold_totals(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mark-only recovery must not complete when the open trade's
+    sold totals lag the recorded executions: the sold inventory
+    would otherwise look sellable again."""
+    await _init_database(tmp_path)
+    try:
+        _classic_route(monkeypatch)
+        await _seed_buy_trade(2)
+        await model.OpenTrades.create(
+            symbol="BTC/USDC", deal_id="deal", amount=2, cost=20, sold_amount=0.0
+        )
+        await model.TradeExecutions.create(
+            deal_id="deal",
+            symbol="BTC/USDC",
+            side="sell",
+            role="partial_sell",
+            timestamp="1773580001000",
+            price=10,
+            amount=1.0,
+            ordersize=10.0,
+            fee=0,
+            order_id="sell-limit",
+        )
+        await model.PlacementIntent.create(
+            operation_id="parent-limit",
+            client_order_id="client-parent-limit",
+            exchange_order_id="sell-limit",
+            exchange_name="binance",
+            symbol="BTC/USDC",
+            action="sell",
+            side="sell",
+            order_type="limit",
+            state="filled",
+            deal_id="deal",
+            requested_amount=2,
+            request_json=json.dumps({"_execution_scope": REPAIR_SCOPE}),
+            result_json=json.dumps(
+                {
+                    "type": "partial_sell",
+                    "symbol": "BTC/USDC",
+                    "partial_filled_amount": 1.0,
+                    "partial_avg_price": 10,
+                    "partial_proceeds": 10.0,
+                    "remaining_amount": 1.0,
+                    "executions": [
+                        {
+                            "symbol": "BTC/USDC",
+                            "side": "sell",
+                            "role": "partial_sell",
+                            "timestamp": "",
+                            "price": 10,
+                            "amount": 1.0,
+                            "ordersize": 10.0,
+                            "fee": 0,
+                            "order_id": "sell-limit",
+                        }
+                    ],
+                }
+            ),
+        )
+        entry = PlacementRecoveryEntry(lifecycle=DcaOrderLifecycle())
+        await entry.build_reconciler().reconcile(REPAIR_CONFIG)
+        intent = await model.PlacementIntent.get(operation_id="parent-limit")
+        assert intent.state == "quarantined"
+        assert await model.TradeExecutions.all().count() == 1
     finally:
         await Tortoise.close_connections()
 

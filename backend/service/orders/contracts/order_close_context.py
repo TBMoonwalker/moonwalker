@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 from service.orders.contracts.order_payloads import calculate_trade_duration
@@ -16,8 +17,11 @@ from service.orders.exchange.evidence_types import (
     TradeExecutionPayload,
 )
 from service.trading import (
+    coerce_finite_number,
+    float_error_tolerance,
     format_trade_datetime,
     normalize_trade_datetime,
+    positive_finite_number,
     trade_datetime_from_ms,
 )
 
@@ -33,7 +37,12 @@ class UnsellableStatusSnapshot:
     reason: str
     min_notional: float | None
     estimated_notional: float | None
-    partial_executions: tuple[TradeExecutionPayload, ...]
+    lot_step: float | None = None
+    partial_executions: tuple[TradeExecutionPayload, ...] = ()
+    # Sell-time reference price for the minimum-notional recheck.
+    # OpenTrades.current_price is the entry price and goes stale, so
+    # it must never gate archival.
+    reference_price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -74,12 +83,13 @@ def build_unsellable_status_snapshot(
             float(order_status.get("remaining_amount") or 0.0),
         ),
         reason=str(order_status.get("unsellable_reason") or "minimum_notional"),
-        min_notional=(
-            float(min_notional_raw) if min_notional_raw is not None else None
-        ),
-        estimated_notional=(
-            float(estimated_notional_raw)
-            if estimated_notional_raw is not None
+        min_notional=coerce_finite_number(min_notional_raw),
+        estimated_notional=coerce_finite_number(estimated_notional_raw),
+        lot_step=(
+            lot_step_value
+            if (lot_step_value := coerce_finite_number(order_status.get("lot_step")))
+            is not None
+            and lot_step_value > 0
             else None
         ),
         partial_executions=tuple(
@@ -87,7 +97,39 @@ def build_unsellable_status_snapshot(
             for execution in order_status.get("executions", [])
             if isinstance(execution, dict)
         ),
+        reference_price=_sell_time_reference_price(order_status),
     )
+
+
+def _sell_time_reference_price(order_status: PartialSellStatus) -> float | None:
+    """Sell-time price for the minimum-notional recheck.
+
+    Prefer the price that classified the remainder unsellable
+    (the market leg's price on combined statuses); fall back to
+    the partial fill's average price, then to the estimated
+    notional over the reported remainder. Returns None when
+    neither is usable, so the archive fails closed rather than
+    trusting the stale entry price.
+    """
+    avg_price = order_status.get("_unsellable_reference_price")
+    if not positive_finite_number(avg_price):
+        avg_price = order_status.get("partial_avg_price")
+    if positive_finite_number(avg_price):
+        return float(avg_price)
+    estimated = order_status.get("unsellable_estimated_notional")
+    remaining = float(order_status.get("remaining_amount") or 0.0)
+    if positive_finite_number(estimated) and remaining > 0:
+        reconstructed = float(estimated) / remaining
+        # The estimated notional was itself computed as
+        # remaining * price in float, so reconstruction can land
+        # one ULP below the classification price (7.499999999999999
+        # for 7.50). Snap only within float-representation error
+        # of a 12-decimal price, never a materially different one.
+        snapped = float(Decimal(str(reconstructed)).quantize(Decimal("0.000000000001")))
+        if abs(reconstructed - snapped) <= float_error_tolerance(reconstructed):
+            return snapped
+        return reconstructed
+    return None
 
 
 def build_unsellable_remainder_context(
@@ -104,7 +146,18 @@ def build_unsellable_remainder_context(
     total_amount = float(open_trade.get("amount") or 0.0) if open_trade else 0.0
     total_cost = float(open_trade.get("cost") or 0.0) if open_trade else 0.0
     avg_buy_price = (total_cost / total_amount) if total_amount > 0 else 0.0
-    sold_cost = avg_buy_price * snapshot.partial_amount
+    # Prior partial sells stay booked on the open trade (amount/cost
+    # unchanged, sold_* accumulated); they must reduce the remainder's
+    # cost and be summarized, not re-costed into the dust.
+    prior_sold_amount = (
+        float(open_trade.get("sold_amount") or 0.0) if open_trade else 0.0
+    )
+    prior_sold_proceeds = (
+        float(open_trade.get("sold_proceeds") or 0.0) if open_trade else 0.0
+    )
+    total_sold_amount = prior_sold_amount + snapshot.partial_amount
+    total_sold_proceeds = prior_sold_proceeds + snapshot.partial_proceeds
+    sold_cost = avg_buy_price * total_sold_amount
     remaining_cost = max(0.0, total_cost - sold_cost)
     current_price = float(open_trade.get("current_price") or 0.0) if open_trade else 0.0
     deal_id = str(open_trade.get("deal_id") or "") if open_trade else ""
@@ -120,7 +173,7 @@ def build_unsellable_remainder_context(
     open_date_value = open_trade.get("open_date") if open_trade else None
 
     closed_trade_payload: ClosedTradeSummaryRecord | None = None
-    if snapshot.partial_amount > 0 and open_timestamp_ms is not None:
+    if total_sold_amount > 0 and open_timestamp_ms is not None:
         close_date = (
             normalize_trade_datetime(closed_at)
             if closed_at is not None
@@ -129,10 +182,10 @@ def build_unsellable_remainder_context(
         close_timestamp = close_date.timestamp() * 1000
         open_date = trade_datetime_from_ms(open_timestamp_ms)
         duration_data = calculate_trade_duration(open_timestamp_ms, close_timestamp)
-        partial_avg_sell_price = snapshot.partial_proceeds / snapshot.partial_amount
-        partial_profit = snapshot.partial_proceeds - sold_cost
-        partial_profit_percent = (
-            ((partial_avg_sell_price - avg_buy_price) / avg_buy_price) * 100
+        sold_avg_sell_price = total_sold_proceeds / total_sold_amount
+        sold_profit = total_sold_proceeds - sold_cost
+        sold_profit_percent = (
+            ((sold_avg_sell_price - avg_buy_price) / avg_buy_price) * 100
             if avg_buy_price > 0
             else 0.0
         )
@@ -141,11 +194,11 @@ def build_unsellable_remainder_context(
             "deal_id": deal_id or None,
             "execution_history_complete": execution_history_complete,
             "so_count": so_count,
-            "profit": partial_profit,
-            "profit_percent": partial_profit_percent,
-            "amount": snapshot.partial_amount,
+            "profit": sold_profit,
+            "profit_percent": sold_profit_percent,
+            "amount": total_sold_amount,
             "cost": sold_cost,
-            "tp_price": partial_avg_sell_price,
+            "tp_price": sold_avg_sell_price,
             "avg_price": avg_buy_price,
             "open_date": format_trade_datetime(open_date),
             "close_date": format_trade_datetime(close_date),
@@ -171,6 +224,7 @@ def build_unsellable_remainder_context(
         "unsellable_reason": snapshot.reason,
         "unsellable_min_notional": snapshot.min_notional,
         "unsellable_estimated_notional": snapshot.estimated_notional,
+        "reference_price": snapshot.reference_price,
         "unsellable_since": unsellable_since or datetime.now().isoformat(),
     }
     monitor_payload = {

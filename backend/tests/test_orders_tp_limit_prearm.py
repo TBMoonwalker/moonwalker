@@ -215,6 +215,123 @@ async def test_arm_tp_limit_order_marks_minimum_notional_remainder_unsellable(
 
 
 @pytest.mark.asyncio
+async def test_arm_tp_limit_order_archives_minimum_notional_with_real_finalization(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A zero-fill minimum-notional rejection archives the remainder once.
+
+    Unlike the recorder test above, finalization, dust handling, and
+    persistence run for real against temporary SQLite: the rejected
+    intent must stay REJECTED and the archive must commit instead of
+    rolling back on a PERSISTED marking attempt.
+    """
+    import model
+    from tortoise import Tortoise
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'tp-min-notional.sqlite'}",
+        modules={"models": ["model"]},
+    )
+    await Tortoise.generate_schemas()
+    try:
+        await model.Trades.create(
+            timestamp="1773580000000",
+            ordersize=3.185,
+            fee=0.001,
+            precision=3,
+            amount=490.0,
+            amount_fee=0.0,
+            price=0.0065,
+            symbol="SIGN/USDC",
+            orderid="oid-min-notional",
+            bot="asap_SIGN/USDC",
+            ordertype="market",
+            baseorder=True,
+            safetyorder=False,
+            order_count=0,
+            so_percentage=None,
+            direction="long",
+            side="buy",
+            deal_id="deal-tp-min-notional",
+        )
+        await model.OpenTrades.create(
+            symbol="SIGN/USDC",
+            deal_id="deal-tp-min-notional",
+            so_count=0,
+            amount=490.0,
+            cost=3.185,
+            current_price=0.0065,
+            avg_price=0.0065,
+            open_date="1773580000000",
+        )
+
+        lifecycle = DcaOrderLifecycle()
+        submit_calls = 0
+
+        async def minimum_notional_limit_sell(
+            order: dict[str, Any],
+            _config: dict[str, Any],
+        ) -> dict[str, Any]:
+            nonlocal submit_calls
+            submit_calls += 1
+            return {
+                "requires_market_fallback": True,
+                "fallback_reason": "minimum_notional",
+                "symbol": order["symbol"],
+                "remaining_amount": order["total_amount"],
+                "partial_filled_amount": 0.0,
+                "partial_avg_price": 0.0,
+                "unsellable_min_notional": 5.0,
+                "unsellable_estimated_notional": 3.185,
+            }
+
+        async def fake_close() -> None:
+            return None
+
+        notified: list[str] = []
+
+        async def fake_notify(event_type: str, _payload: dict, _config: dict) -> None:
+            notified.append(event_type)
+
+        monkeypatch.setattr(
+            lifecycle.exchange, "place_spot_limit_sell", minimum_notional_limit_sell
+        )
+        monkeypatch.setattr(lifecycle.exchange, "close", fake_close)
+        monkeypatch.setattr(lifecycle.monitoring, "notify_trade", fake_notify)
+
+        armed = await lifecycle.arm_tp_limit_order(
+            {
+                "symbol": "SIGN/USDC",
+                "total_amount": 490.0,
+                "limit_price": 0.0065,
+                "sell_reason": "take_profit_prearm",
+            },
+            {"exchange": "binance", "dry_run": True},
+        )
+
+        assert armed is False
+        assert submit_calls == 1
+        intents = await model.PlacementIntent.all()
+        assert len(intents) == 1
+        assert intents[0].state == "rejected"
+        assert intents[0].reason_code == "minimum_notional"
+        assert await model.Trades.all().count() == 0
+        assert await model.OpenTrades.all().count() == 0
+        assert await model.TradeExecutions.all().count() == 0
+        assert await model.ClosedTrades.all().count() == 0
+        archived = await model.UnsellableTrades.all()
+        assert len(archived) == 1
+        assert archived[0].deal_id == "deal-tp-min-notional"
+        assert archived[0].symbol == "SIGN/USDC"
+        assert archived[0].amount == pytest.approx(490.0)
+        assert archived[0].cost == pytest.approx(3.185)
+        assert archived[0].unsellable_reason == "minimum_notional"
+        assert notified == ["trade.unsellable_notional"]
+    finally:
+        await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
 async def test_cancel_tp_limit_order_clears_persisted_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

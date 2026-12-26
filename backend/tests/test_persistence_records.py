@@ -66,6 +66,7 @@ def test_create_records_keep_core_persistence_fields_required() -> None:
         "unsellable_reason",
         "unsellable_min_notional",
         "unsellable_estimated_notional",
+        "reference_price",
         "unsellable_since",
     }
 

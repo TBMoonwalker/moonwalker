@@ -3,6 +3,7 @@
 from decimal import Decimal, localcontext
 from typing import Any
 
+import ccxt.async_support as ccxt
 from service.orders.exchange.evidence_types import ExchangeOrderReport
 from service.orders.exchange.feedback_accounting import execution_accounting
 
@@ -108,6 +109,62 @@ def precision_step_for_amount(amount_str: str) -> float:
     if not decimals:
         return 1.0
     return 10 ** (-len(decimals))
+
+
+def exchange_amount_lot_step(exchange: Any, symbol: str) -> float | None:
+    """Return the exact exchange amount lot step for a symbol.
+
+    ccxt reports the amount precision either as decimal places (int)
+    or as a step value (float); non-power-of-ten steps such as 0.05
+    cannot be represented as decimal places, so the step itself is
+    returned in both cases.
+    """
+    import math
+
+    try:
+        raw = exchange.market(symbol)["precision"]["amount"]
+    except (ccxt.BaseError, TypeError, ValueError, KeyError, AttributeError):
+        return None
+    if isinstance(raw, bool):
+        return None
+    # CCXT precisionMode constants (ccxt.base.decimal_to_precision):
+    # TICK_SIZE=4 means the value itself is the step (an integer 1
+    # is a whole-unit step, not one decimal place);
+    # DECIMAL_PLACES=2 means decimal places; SIGNIFICANT_DIGITS=3
+    # cannot yield a fixed lot step. Unset modes keep the legacy
+    # int-as-decimals / float-as-step reading.
+    from ccxt.base.decimal_to_precision import (
+        DECIMAL_PLACES,
+        SIGNIFICANT_DIGITS,
+        TICK_SIZE,
+    )
+
+    mode = getattr(exchange, "precisionMode", None)
+    if mode is None and isinstance(getattr(exchange, "options", None), dict):
+        mode = exchange.options.get("precisionMode")
+    if isinstance(mode, str):
+        mode = mode.upper()
+    if mode in (TICK_SIZE, "TICK_SIZE"):
+        try:
+            step = float(raw)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(step) or step <= 0:
+            return None
+        return step
+    if mode in (SIGNIFICANT_DIGITS, "SIGNIFICANT_DIGITS"):
+        return None
+    if mode in (DECIMAL_PLACES, "DECIMAL_PLACES"):
+        pass  # fall through to the decimal-places / step reading
+    if isinstance(raw, int) and raw >= 0:
+        return 10.0**-raw if raw <= 12 else None
+    try:
+        step = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(step) or step <= 0:
+        return None
+    return step
 
 
 def safe_float(value: Any) -> float | None:

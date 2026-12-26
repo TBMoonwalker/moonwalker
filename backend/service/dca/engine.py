@@ -258,8 +258,12 @@ class Dca:
         actual_pnl: float,
     ) -> bool:
         """Place a proactive TP limit order at the exact TP price."""
+        # An explicit sellable_amount of 0 means the deal is fully
+        # sold; falling back to total_amount would re-sell it.
         sellable_amount = float(
-            trades.get("sellable_amount") or trades.get("total_amount") or 0.0
+            trades["sellable_amount"]
+            if trades.get("sellable_amount") is not None
+            else trades.get("total_amount") or 0.0
         )
         order = {
             "symbol": trades["symbol"],
@@ -975,8 +979,12 @@ class Dca:
         if reconciled:
             return
 
+        # An explicit sellable_amount of 0 means the deal is fully
+        # sold; falling back to total_amount would re-sell it.
         sellable_amount = float(
-            trades.get("sellable_amount") or trades.get("total_amount") or 0.0
+            trades["sellable_amount"]
+            if trades.get("sellable_amount") is not None
+            else trades.get("total_amount") or 0.0
         )
         has_tp_limit_order = bool(trades.get("tp_limit_order_id"))
         if has_tp_limit_order and (

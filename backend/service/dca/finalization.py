@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any, TypeGuard
 
 import helper
+import model
 from service.config_views import DcaRuntimeConfigView
 from service.dca.dust import DcaDustContext, handle_unsellable_remainder
 from service.dca.exchange import DcaExchange
@@ -36,13 +37,22 @@ from service.orders.exchange.evidence_types import (
     ExchangeOrderPayload,
     PartialSellStatus,
     SoldCheckStatus,
+    TradeExecutionPayload,
 )
 from service.orders.monitoring import MonitoringService
-from service.orders.placement.intents import QuarantineResolution, RecoveryTarget
+from service.orders.placement.intents import (
+    PlacementAction,
+    PlacementIntentState,
+    QuarantineResolution,
+    RecoveryTarget,
+    deserialize_placement_payload,
+    mark_placements_persisted_in_transaction,
+)
 from service.orders.placement.workflow import PlacementWorkflow
 from service.trades import Trades
-from service.trading import normalize_close_reason
-from tortoise.exceptions import ConfigurationError
+from service.trading import float_error_tolerance, normalize_close_reason, operand_ulp
+from tortoise.exceptions import BaseORMException, ConfigurationError
+from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/dca.log", "dca")
 
@@ -401,43 +411,455 @@ async def persist_reconciled_limit_fallback(
         limit_status,
         default_symbol=str(limit_status.get("symbol") or ""),
     )
+    # A combined partial also names the parent (limit) placement; book
+    # both ids so the parent is marked persisted with the child.
+    placement_ids = [operation_id]
+    source_operation_id = str(
+        limit_status.get("_placement_source_operation_id") or ""
+    ).strip()
+    if source_operation_id and source_operation_id != operation_id:
+        placement_ids.append(source_operation_id)
     if "recovery_deal_id" in limit_status:
         executions = limit_status.get("executions")
-        if not isinstance(executions, list) or len(executions) != 1:
+        if not isinstance(executions, list) or not executions:
             return False
-        execution = executions[0]
-        if not isinstance(execution, dict) or isinstance(
-            execution.get("ordersize"), bool
-        ):
-            return False
+        # A combined limit-plus-market partial stores one execution per
+        # leg; validate each leg distinctly and bind the aggregate to
+        # the combined proceeds.
+        total_proceeds = 0.0
+        for execution in executions:
+            if not isinstance(execution, dict) or isinstance(
+                execution.get("ordersize"), bool
+            ):
+                return False
+            try:
+                execution_amount = float(execution["amount"])
+                execution_price = float(execution["price"])
+                execution_proceeds = float(execution["ordersize"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return False
+            if (
+                not math.isfinite(execution_amount)
+                or execution_amount <= 0
+                or not math.isfinite(execution_price)
+                or execution_price <= 0
+                or not math.isfinite(execution_proceeds)
+                or execution_proceeds <= 0
+                or not math.isclose(
+                    execution_proceeds,
+                    execution_amount * execution_price,
+                    rel_tol=1e-8,
+                )
+            ):
+                return False
+            total_proceeds += execution_proceeds
         try:
-            execution_proceeds = float(execution["ordersize"])
             calculated_proceeds = float(partial_status["partial_proceeds"])
         except (KeyError, TypeError, ValueError, OverflowError):
             return False
         if (
-            not math.isfinite(execution_proceeds)
-            or execution_proceeds <= 0
+            not math.isfinite(total_proceeds)
+            or total_proceeds <= 0
             or not math.isfinite(calculated_proceeds)
-            or not math.isclose(execution_proceeds, calculated_proceeds, rel_tol=1e-8)
+            or not math.isclose(total_proceeds, calculated_proceeds, rel_tol=1e-8)
         ):
             return False
-        # Keep the aggregate exactly aligned with the validated execution ledger.
-        partial_status["partial_proceeds"] = execution_proceeds
+        # Drop legs already recorded for the deal: a parent-first
+        # reconciliation may have booked the limit leg already, and
+        # recovery must book each leg exactly once. A recorded leg only
+        # counts as booked when its quantity and proceeds match the
+        # stored evidence; a conflicting cumulative fill fails closed
+        # instead of being silently discarded.
+        recorded_rows = await model.TradeExecutions.filter(
+            deal_id=str(limit_status["recovery_deal_id"]),
+            side="sell",
+        ).values("order_id", "amount", "ordersize")
+        # Duplicate order ids are ambiguous cumulative evidence: one
+        # row could match stored evidence while another holds the
+        # real fill. Fail closed instead of picking a winner.
+        seen_ids: set[str] = set()
+        for row in recorded_rows:
+            row_id = str(row.get("order_id") or "").strip()
+            if row_id and row_id in seen_ids:
+                return False
+            if row_id:
+                seen_ids.add(row_id)
+        # Identity lookup for deduplication only: rows without an
+        # order id (written when detailed evidence is unavailable)
+        # still count toward the deal's sold totals below, so the
+        # aggregate must use every row.
+        recorded = {
+            str(row.get("order_id") or "").strip(): row
+            for row in recorded_rows
+            if str(row.get("order_id") or "").strip()
+        }
+        intent = await dependencies.placement_workflow.intents.get(operation_id)
+        identity = str(intent.exchange_order_id or "").strip() if intent else ""
+        if not identity and resolution is not None:
+            # A lost acknowledgement leaves no stored exchange order id;
+            # the validated repair resolution carries the recovered one.
+            identity = str(resolution.exchange_order_id or "").strip()
+        if not identity:
+            return False
+        if source_operation_id and source_operation_id != operation_id:
+            # A zero-fill market leg forwards the parent's own id as
+            # the source, so a self-reference is the single-leg parent
+            # case: fall through to the single-leg validation below.
+            # Executions must be exactly the parent and child
+            # identities, and the combined fill plus remainder must
+            # not exceed the parent's requested quantity (the lifecycle
+            # journals the pre-rounding amount, so equality would
+            # reject valid rounded-down evidence). The parent-child
+            # link is verified against the child's stored request and
+            # the parent's deal, symbol, exchange and action.
+            parent = await dependencies.placement_workflow.intents.get(
+                source_operation_id
+            )
+            parent_identity = (
+                str(parent.exchange_order_id or "").strip() if parent else ""
+            )
+            parent_requested = float(parent.requested_amount or 0.0) if parent else 0.0
+            durable_source = str(
+                deserialize_placement_payload(intent.request_json).get(
+                    "source_operation_id"
+                )
+                or ""
+            ).strip()
+            parent_scope = (
+                str(
+                    deserialize_placement_payload(parent.request_json).get(
+                        "_execution_scope"
+                    )
+                    or ""
+                ).strip()
+                if parent
+                else ""
+            )
+            child_scope = str(
+                deserialize_placement_payload(intent.request_json).get(
+                    "_execution_scope"
+                )
+                or ""
+            ).strip()
+            execution_order_ids = [
+                str(e.get("order_id") or "").strip() for e in executions
+            ]
+            # The child's copy of the parent leg must affirmatively
+            # agree with the parent's durable execution evidence:
+            # missing, malformed, or unrelated parent evidence fails
+            # closed, so child-first recovery cannot book a parent
+            # fill the parent never recorded.
+            parent_leg_mismatch = True
+            if parent is not None and parent_identity:
+                parent_result = deserialize_placement_payload(parent.result_json)
+                parent_executions = parent_result.get("executions")
+                if isinstance(parent_executions, list):
+                    for parent_execution in parent_executions:
+                        if not isinstance(parent_execution, dict):
+                            continue
+                        if str(parent_execution.get("order_id") or "").strip() != (
+                            parent_identity
+                        ):
+                            continue
+                        try:
+                            parent_amount = float(parent_execution["amount"])
+                            parent_proceeds = float(parent_execution["ordersize"])
+                            child_leg = next(
+                                (
+                                    e
+                                    for e in executions
+                                    if str(e.get("order_id") or "").strip()
+                                    == parent_identity
+                                ),
+                                None,
+                            )
+                            parent_leg_mismatch = not (
+                                child_leg is not None
+                                and abs(parent_amount - float(child_leg["amount"]))
+                                <= float_error_tolerance(parent_amount)
+                                and abs(parent_proceeds - float(child_leg["ordersize"]))
+                                <= float_error_tolerance(parent_proceeds)
+                            )
+                        except (KeyError, TypeError, ValueError, OverflowError):
+                            parent_leg_mismatch = True
+                        break
+            if (
+                parent_leg_mismatch
+                or not parent_identity
+                or len(executions) != 2
+                or len(set(execution_order_ids)) != len(executions)
+                or durable_source != source_operation_id
+                or not parent_scope
+                or parent_scope != child_scope
+                or str(parent.state or "")
+                not in (
+                    PlacementIntentState.ACCEPTED.value,
+                    PlacementIntentState.FILLED.value,
+                    PlacementIntentState.PERSISTED.value,
+                    PlacementIntentState.COMPLETED.value,
+                )
+                or str(parent.symbol or "") != str(intent.symbol or "")
+                or str(parent.exchange_name or "").strip().lower()
+                != str(intent.exchange_name or "").strip().lower()
+                or str(parent.action or "")
+                not in (
+                    PlacementAction.SELL.value,
+                    PlacementAction.LIMIT_SELL.value,
+                )
+                or (parent.deal_id and str(parent.deal_id) != str(intent.deal_id or ""))
+                or set(execution_order_ids) != {parent_identity, identity}
+                or float(partial_status["partial_filled_amount"])
+                + float(partial_status["remaining_amount"])
+                > parent_requested + max(1e-9, abs(parent_requested) * 1e-9)
+            ):
+                return False
+        remaining: list[TradeExecutionPayload] = []
+        for execution in executions:
+            execution_id = str(execution.get("order_id") or "").strip()
+            recorded_row = recorded.get(execution_id)
+            if recorded_row is None:
+                remaining.append(execution)
+                continue
+            # Already booked (including this intent's own leg, booked
+            # by a combined recovery of the other leg): drop it after
+            # the amount/proceeds match below, never re-book it.
+            try:
+                recorded_amount = float(recorded_row["amount"])
+                recorded_proceeds = float(recorded_row["ordersize"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return False
+            # Match only within floating-point representation error:
+            # a relative tolerance discards a real cumulative
+            # increment at large scale (0.5 units on 1e9).
+            if not (
+                abs(recorded_amount - float(execution["amount"]))
+                <= float_error_tolerance(recorded_amount)
+                and abs(recorded_proceeds - float(execution["ordersize"]))
+                <= float_error_tolerance(recorded_proceeds)
+            ):
+                return False
+        if not remaining:
+            # Every leg is already booked and matched (e.g. a combined
+            # recovery marked only the resolution leg): mark this
+            # placement persisted without re-booking any fill. The
+            # open trade must already reflect those sales, and an
+            # unsellable remainder still needs its archive, so both
+            # block the mark-only path.
+            open_trade = await model.OpenTrades.filter(
+                symbol=str(partial_status.get("symbol") or "")
+            ).first()
+            if open_trade is None:
+                # Already archived or closed by the other leg: mark
+                # only when terminal evidence exists for this deal,
+                # so a vanished open trade alone cannot complete it.
+                deal_id = str(limit_status.get("recovery_deal_id") or "").strip()
+                if not deal_id or not (
+                    await model.UnsellableTrades.filter(deal_id=deal_id).exists()
+                    or await model.ClosedTrades.filter(deal_id=deal_id).exists()
+                ):
+                    return False
+                return await _mark_recovered_placements(
+                    dependencies, placement_ids, resolution
+                )
+            # An unsellable remainder whose archive was refused does
+            # not block marking: the sold-total validation below
+            # still gates completion, and the normal sell flow
+            # retries the archive for the remaining dust.
+            if (
+                "recovery_deal_id" in limit_status
+                and open_trade.deal_id != limit_status["recovery_deal_id"]
+            ):
+                return False
+            # Compare against every recorded execution for the deal,
+            # not only this intent's legs: a combined recovery books
+            # both legs against one open-trade sold total.
+            booked_amount = sum(float(row["amount"]) for row in recorded_rows)
+            booked_proceeds = sum(float(row["ordersize"]) for row in recorded_rows)
+            # Aggregate reconciliation at float-representation error
+            # only: a relative band would pass a 0.5-unit bookkeeping
+            # gap at 1e9 scale and complete recovery with the sale
+            # unaccounted.
+            if not (
+                abs(float(open_trade.sold_amount or 0.0) - booked_amount)
+                <= float_error_tolerance(booked_amount)
+                and abs(float(open_trade.sold_proceeds or 0.0) - booked_proceeds)
+                <= float_error_tolerance(booked_proceeds)
+            ):
+                return False
+            # A fully sold deal must not complete mark-only recovery
+            # while its open trade remains: callers fall back to the
+            # full amount when the sellable remainder is zero and
+            # would sell the same inventory again. Fail closed and
+            # let the normal close flow retire the exhausted deal.
+            remaining_amount = float(open_trade.amount or 0.0) - float(
+                open_trade.sold_amount or 0.0
+            )
+            if remaining_amount <= max(
+                float_error_tolerance(float(open_trade.amount or 0.0)),
+                operand_ulp(
+                    float(open_trade.amount or 0.0),
+                    float(open_trade.sold_amount or 0.0),
+                )
+                * 8,
+            ):
+                return False
+            # A recorded execution that consumed the armed TP must
+            # clear it, exactly as the booking path does; leaving it
+            # armed lets the same fill be accounted again.
+            armed_tp = str(open_trade.tp_limit_order_id or "").strip()
+            # Only an execution validated for this recovery may clear
+            # the armed TP: another order's recorded execution for
+            # the same deal must not lose its tracking.
+            validated_ids = {str(e.get("order_id") or "").strip() for e in executions}
+            clear_tp = (
+                (
+                    str(partial_status.get("symbol") or ""),
+                    str(open_trade.deal_id or ""),
+                    armed_tp,
+                )
+                if armed_tp and armed_tp in validated_ids
+                else None
+            )
+            return await _mark_recovered_placements(
+                dependencies, placement_ids, resolution, clear_tp=clear_tp
+            )
+        # Recompute the aggregate from the legs still to book.
+        remaining_amount = sum(float(execution["amount"]) for execution in remaining)
+        remaining_proceeds = sum(
+            float(execution["ordersize"]) for execution in remaining
+        )
+        partial_status["executions"] = remaining
+        partial_status["partial_filled_amount"] = remaining_amount
+        partial_status["partial_avg_price"] = (
+            remaining_proceeds / remaining_amount if remaining_amount > 0 else 0.0
+        )
+        partial_status["partial_proceeds"] = remaining_proceeds
         partial_status["recovery_deal_id"] = limit_status["recovery_deal_id"]
         partial_status["recovery_tp_order_id"] = limit_status.get(
             "recovery_tp_order_id"
         )
     if float(partial_status.get("partial_filled_amount") or 0.0) <= 0:
         return False
+    if resolution is not None:
+        # Quarantine repair marks exactly the resolution's placement;
+        # the state filter would drop the quarantined id it must mark.
+        placement_kwargs: dict[str, Any] = {
+            "placement_operation_ids": [resolution.operation_id]
+        }
+    else:
+        markable = await _markable_placement_ids(dependencies, placement_ids)
+        placement_kwargs = (
+            {"placement_operation_ids": markable}
+            if len(markable) > 1
+            else ({"placement_operation_id": markable[0]} if len(markable) == 1 else {})
+        )
     await handle_partial_sell_status(
         partial_status,
         config,
         dependencies=dependencies,
-        placement_operation_id=operation_id,
+        **placement_kwargs,
         **({"resolution": resolution} if resolution else {}),
     )
     return True
+
+
+async def _mark_recovered_placements(
+    dependencies: DcaFinalizationContext,
+    placement_ids: list[str],
+    resolution: QuarantineResolution | None,
+    *,
+    clear_tp: tuple[str, str, str] | None = None,
+) -> bool:
+    """Mark recovered placements persisted without booking any fill.
+
+    A resolution still marks exactly its own placement (the intents
+    gate); any other leg already in a markable state is marked in a
+    separate non-resolution transaction. Returns False when a leg
+    that needs marking cannot be marked.
+
+    ``clear_tp`` is ``(symbol, deal_id, order_id)`` for an armed TP
+    consumed by a recorded execution: all four TP fields clear in
+    the same transaction as the primary marking, conditional on the
+    deal and order identity, so a failed repair cannot strand the
+    metadata cleared while the placement stays unresolved.
+    """
+
+    async def _clear_tp_in_transaction(conn: Any) -> None:
+        if clear_tp is None:
+            return
+        symbol, deal_id, order_id = clear_tp
+        await (
+            model.OpenTrades.filter(
+                symbol=symbol, deal_id=deal_id, tp_limit_order_id=order_id
+            )
+            .using_db(conn)
+            .update(
+                tp_limit_order_id=None,
+                tp_limit_order_price=None,
+                tp_limit_order_amount=None,
+                tp_limit_order_armed_at=None,
+            )
+        )
+
+    async def _all_terminal() -> bool:
+        # Marking only the markable subset must never report success
+        # while another leg stays non-terminal; the intents gate
+        # rejects re-marking a completed resolution, so a retry
+        # after a partial commit must verify, not re-mark.
+        if not placement_ids:
+            return False
+        for pid in placement_ids:
+            intent = await dependencies.placement_workflow.intents.get(pid)
+            if intent is None or str(intent.state) not in (
+                PlacementIntentState.PERSISTED.value,
+                PlacementIntentState.COMPLETED.value,
+            ):
+                return False
+        return True
+
+    try:
+        if resolution is not None:
+            resolution_intent = await dependencies.placement_workflow.intents.get(
+                resolution.operation_id
+            )
+            if resolution_intent is None or str(resolution_intent.state) not in (
+                PlacementIntentState.PERSISTED.value,
+                PlacementIntentState.COMPLETED.value,
+            ):
+                async with in_transaction() as conn:
+                    await _clear_tp_in_transaction(conn)
+                    await mark_placements_persisted_in_transaction(
+                        [resolution.operation_id], conn, resolution=resolution
+                    )
+            others = [pid for pid in placement_ids if pid != resolution.operation_id]
+            markable = await _markable_placement_ids(dependencies, others)
+            if markable:
+                async with in_transaction() as conn:
+                    await mark_placements_persisted_in_transaction(markable, conn)
+            return await _all_terminal()
+        markable = await _markable_placement_ids(dependencies, placement_ids)
+        if markable:
+            async with in_transaction() as conn:
+                await _clear_tp_in_transaction(conn)
+                await mark_placements_persisted_in_transaction(markable, conn)
+        return await _all_terminal()
+    except (ValueError, BaseORMException):
+        return False
+
+
+async def _markable_placement_ids(
+    dependencies: DcaFinalizationContext, placement_ids: list[str]
+) -> list[str]:
+    """Placement ids still in a state that persisted-marking accepts."""
+    markable: list[str] = []
+    for placement_id in placement_ids:
+        intent = await dependencies.placement_workflow.intents.get(placement_id)
+        if intent is not None and str(intent.state) in (
+            PlacementIntentState.ACCEPTED.value,
+            PlacementIntentState.FILLED.value,
+        ):
+            markable.append(placement_id)
+    return markable
 
 
 async def handle_partial_sell_status(
@@ -447,6 +869,7 @@ async def handle_partial_sell_status(
     dependencies: DcaFinalizationContext,
     placement_operation_id: str | None = None,
     placement_operation_ids: list[str] | None = None,
+    audit_only_operation_ids: list[str] | None = None,
     resolution: QuarantineResolution | None = None,
     tp_order_id_to_clear: str | None = None,
 ) -> None:
@@ -455,28 +878,54 @@ async def handle_partial_sell_status(
     When ``tp_order_id_to_clear`` names the TP order this fill consumes,
     its metadata clears in the same transaction as the booking. The
     unsellable branch deletes the open trade, so no separate clearing is
-    needed there.
+    needed there. ``audit_only_operation_ids`` may name only terminal
+    rejections for the unsellable branch; a sellable partial books an
+    executed order, so audit-only ids are invalid there.
     """
     if bool(order_status.get("unsellable", False)):
-        await handle_unsellable_remainder(
-            order_status,
-            config,
-            dependencies=DcaDustContext(
-                trades=dependencies.trades,
-                monitoring=dependencies.monitoring,
-                logger=logging,
-                resolve_so_count=lambda symbol: resolve_so_count(
-                    symbol, dependencies=dependencies
+        try:
+            await handle_unsellable_remainder(
+                order_status,
+                config,
+                dependencies=DcaDustContext(
+                    trades=dependencies.trades,
+                    monitoring=dependencies.monitoring,
+                    logger=logging,
+                    resolve_so_count=lambda symbol: resolve_so_count(
+                        symbol, dependencies=dependencies
+                    ),
+                    resolve_open_timestamp=lambda symbol: resolve_open_timestamp(
+                        symbol, dependencies=dependencies
+                    ),
                 ),
-                resolve_open_timestamp=lambda symbol: resolve_open_timestamp(
-                    symbol, dependencies=dependencies
+                placement_operation_id=placement_operation_id,
+                placement_operation_ids=placement_operation_ids,
+                **(
+                    {"audit_only_operation_ids": audit_only_operation_ids}
+                    if audit_only_operation_ids
+                    else {}
                 ),
-            ),
-            placement_operation_id=placement_operation_id,
-            placement_operation_ids=placement_operation_ids,
-            **({"resolution": resolution} if resolution else {}),
-        )
-        return
+                **({"resolution": resolution} if resolution else {}),
+            )
+            return
+        except ValueError:
+            # The inventory guard refused the archival (for example a
+            # balance-capped remainder): the fill itself is confirmed,
+            # so book the partial sell and keep the remainder open for
+            # a later retry instead of stranding the confirmed sale.
+            if (
+                float(order_status.get("partial_filled_amount") or 0.0) <= 0
+                or audit_only_operation_ids
+            ):
+                raise
+            logging.warning(
+                "Unsellable remainder for %s could not be archived; "
+                "booking the confirmed partial sell and keeping the "
+                "remainder open for retry.",
+                order_status.get("symbol"),
+            )
+    if audit_only_operation_ids:
+        raise ValueError("Audit-only placements cannot book a sellable partial sell.")
 
     partial_amount = float(order_status.get("partial_filled_amount") or 0.0)
     partial_proceeds = float(order_status.get("partial_proceeds") or 0.0)
@@ -549,8 +998,12 @@ async def resolve_open_timestamp(
     *,
     dependencies: DcaFinalizationContext,
 ) -> float:
-    """Resolve base-order timestamp for trade duration calculation."""
-    base_order = await dependencies.trades.get_trade_by_ordertype(
+    """Resolve base-order timestamp for trade duration calculation.
+
+    The strict lookup propagates ORM errors instead of returning [];
+    only a missing or malformed base-order row falls back to now().
+    """
+    base_order = await dependencies.trades.get_trade_by_ordertype_strict(
         symbol, baseorder=True
     )
     try:

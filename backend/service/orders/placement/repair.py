@@ -40,6 +40,7 @@ from service.orders.placement.intents import (
     placement_scope_matches,
     tp_limit_sell_guard_evidence,
 )
+from service.trading import float_error_tolerance, positive_finite_number
 
 logging = helper.LoggerFactory.get_logger(
     "logs/placement_repair.log",
@@ -902,28 +903,52 @@ def has_valid_stored_full_sell(intent: Any, order: dict[str, Any]) -> bool:
 
 
 def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
-    """Validate one durable normalized partial before replaying its local effect."""
+    """Validate one durable normalized partial before replaying its local effect.
+
+    Accepts one execution per filled leg (a combined limit-plus-market
+    partial stores two); the legs must be distinct sells for this symbol
+    whose aggregates match the combined amount and proceeds.
+    """
     if order.get("type") != "partial_sell" and not (
         order.get("requires_market_fallback") is True
         and order.get("limit_cancel_confirmed") is True
     ):
         return False
-    if order.get("unsellable") or order.get("symbol") != intent.symbol:
+    if order.get("symbol") != intent.symbol:
         return False
+    # Destructive archival is driven by this flag; a non-boolean stored
+    # value (e.g. the string "false") is malformed evidence, not truthy.
+    if "unsellable" in order and not isinstance(order.get("unsellable"), bool):
+        return False
+    # Unsellable archival requires valid classification evidence: a
+    # positive finite minimum notional. A flag without it is not
+    # proof the remainder cannot be sold. Amount-precision
+    # classifications carry no minimum notional by design, but
+    # only count when a valid lot step proves the remainder
+    # truncates to zero (checked against remaining below).
+    if order.get("unsellable") is True and (
+        order.get("unsellable_reason") == "amount_precision"
+    ):
+        precision_step = order.get("lot_step")
+        if not positive_finite_number(precision_step):
+            return False
+    if order.get("unsellable") is True and (
+        order.get("unsellable_reason") != "amount_precision"
+    ):
+        min_notional = order.get("unsellable_min_notional")
+        if not positive_finite_number(min_notional):
+            return False
+    # A lot step authorizes rounded archival; only a real numeric
+    # value is evidence (JSON true would coerce to a step of 1.0).
+    if "lot_step" in order and order.get("lot_step") is not None:
+        lot_step = order.get("lot_step")
+        if not positive_finite_number(lot_step):
+            return False
     if not str(intent.deal_id or "").strip():
         return False
     identity = str(intent.exchange_order_id or "").strip()
     executions = order.get("executions")
-    if not identity or not isinstance(executions, list) or len(executions) != 1:
-        return False
-    execution = executions[0]
-    if not isinstance(execution, dict):
-        return False
-    if (
-        str(execution.get("order_id") or "").strip() != identity
-        or execution.get("symbol") != intent.symbol
-        or str(execution.get("side") or "").lower() != "sell"
-    ):
+    if not identity or not isinstance(executions, list) or not executions:
         return False
     if order.get("exchange_order_id") not in (None, identity):
         return False
@@ -931,47 +956,119 @@ def has_valid_stored_partial_sell(intent: Any, order: dict[str, Any]) -> bool:
     remaining = validated_buy_filled_amount({"filled": order.get("remaining_amount")})
     requested = validated_buy_filled_amount({"filled": intent.requested_amount})
     price = validated_buy_filled_amount({"filled": order.get("partial_avg_price")})
-    execution_amount = validated_buy_filled_amount({"filled": execution.get("amount")})
-    execution_price = validated_buy_filled_amount({"filled": execution.get("price")})
-    proceeds = validated_buy_filled_amount({"filled": execution.get("ordersize")})
-    fee = validated_buy_filled_amount({"filled": execution.get("fee", 0)})
-    if any(
-        value is None
-        for value in (
-            amount,
-            remaining,
-            requested,
-            price,
-            execution_amount,
-            execution_price,
-            proceeds,
-            fee,
-        )
-    ):
+    if any(value is None for value in (amount, remaining, requested, price)):
         return False
     assert amount is not None and remaining is not None and requested is not None
-    assert (
-        price is not None
-        and execution_amount is not None
-        and execution_price is not None
-        and proceeds is not None
-    )
-    if amount <= 0 or remaining <= 0 or requested <= 0 or price <= 0 or proceeds <= 0:
+    assert price is not None
+    if amount <= 0 or remaining <= 0 or requested <= 0 or price <= 0:
         return False
     if not math.isfinite(amount * price):
         return False
+    # Amount-precision unsellable evidence only holds when the
+    # remainder is below one lot step (executable quantity zero).
+    if (
+        order.get("unsellable") is True
+        and order.get("unsellable_reason") == "amount_precision"
+        and remaining >= float(order["lot_step"])
+    ):
+        return False
+    # A combined limit-plus-market partial stores one execution per leg
+    # on the active (market) intent; the evidence is valid when every
+    # execution is a distinct sell for this symbol and their aggregates
+    # match the combined amount and proceeds.
+    execution_ids: set[str] = set()
+    total_execution_amount = 0.0
+    total_execution_proceeds = 0.0
+    identity_amount: float | None = None
+    for execution in executions:
+        if not isinstance(execution, dict):
+            return False
+        execution_id = str(execution.get("order_id") or "").strip()
+        if (
+            not execution_id
+            or execution_id in execution_ids
+            or execution.get("symbol") != intent.symbol
+            or str(execution.get("side") or "").lower() != "sell"
+        ):
+            return False
+        execution_ids.add(execution_id)
+        execution_amount = validated_buy_filled_amount(
+            {"filled": execution.get("amount")}
+        )
+        execution_price = validated_buy_filled_amount(
+            {"filled": execution.get("price")}
+        )
+        execution_proceeds = validated_buy_filled_amount(
+            {"filled": execution.get("ordersize")}
+        )
+        fee = validated_buy_filled_amount({"filled": execution.get("fee", 0)})
+        if any(
+            value is None
+            for value in (execution_amount, execution_price, execution_proceeds, fee)
+        ):
+            return False
+        assert (
+            execution_amount is not None
+            and execution_price is not None
+            and execution_proceeds is not None
+        )
+        if (
+            execution_amount <= 0
+            or execution_price <= 0
+            or execution_proceeds <= 0
+            or fee < 0
+            or not math.isfinite(execution_amount * execution_price)
+            or not math.isclose(
+                execution_proceeds, execution_amount * execution_price, rel_tol=1e-8
+            )
+        ):
+            return False
+        total_execution_amount += execution_amount
+        total_execution_proceeds += execution_proceeds
+        if execution_id == identity:
+            identity_amount = execution_amount
+    if identity not in execution_ids:
+        return False
+    # The intent's own leg can never fill more than the intent
+    # requested, whatever other legs the combined evidence carries.
+    # The allowance is floating-point representation error only: a
+    # 1e-9 relative band admits a whole unit at 1e9 requested.
+    if identity_amount > requested + float_error_tolerance(requested):
+        return False
+    # Multi-leg evidence is only ever produced by a combined
+    # limit-plus-market fallback, which records the parent placement
+    # it derives from and carries exactly one execution per leg;
+    # without that linkage the other legs cannot be bound to a durable
+    # parent and the evidence is not replayable.
+    if len(executions) > 1 and (
+        len(executions) != 2
+        or not str(order.get("_placement_source_operation_id") or "").strip()
+    ):
+        return False
+    # A single-leg partial accounts for its own intent: filled plus
+    # remainder must not exceed the intent's requested quantity. The
+    # lifecycle journals the unrounded amount while submission caps
+    # and rounds it down, so equality would reject valid rounded
+    # evidence. A combined limit-plus-market partial is stored on the
+    # market child, whose requested quantity is only the limit leg's
+    # remainder, while the combined amount also counts the limit fill;
+    # the aggregate execution checks below bind it instead.
+    if len(executions) == 1 and amount + remaining > requested + max(
+        1e-9, abs(requested) * 1e-9
+    ):
+        return False
     if not all(
         (
-            math.isclose(amount + remaining, requested, rel_tol=1e-9),
-            math.isclose(execution_amount, amount, rel_tol=1e-12),
-            math.isclose(execution_price, price, rel_tol=1e-8),
-            math.isclose(proceeds, amount * price, rel_tol=1e-8),
+            math.isclose(total_execution_amount, amount, rel_tol=1e-9),
+            math.isclose(total_execution_proceeds, amount * price, rel_tol=1e-8),
         )
     ):
         return False
     if order.get("partial_proceeds") is not None:
         recorded = validated_buy_filled_amount({"filled": order["partial_proceeds"]})
-        if recorded is None or not math.isclose(recorded, proceeds, rel_tol=1e-8):
+        if recorded is None or not math.isclose(
+            recorded, total_execution_proceeds, rel_tol=1e-8
+        ):
             return False
     return True
 

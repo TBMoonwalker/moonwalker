@@ -27,6 +27,7 @@ MEMBERS = {
         "trading.accumulation_identity",
         "trading.bounded_decimal",
         "trading.lifecycle_types",
+        "trading.numeric",
         "trading.trade_math",
         "trading.trading_contracts",
         "trading.trade_lifecycle_config",

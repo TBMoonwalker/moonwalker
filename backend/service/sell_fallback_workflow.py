@@ -128,6 +128,26 @@ class DurableSellFallback:
                 )
             return None
 
+        if (
+            float(market_status.get("partial_filled_amount") or 0.0) <= 0
+            and not market_status.get("id")
+            and not market_status.get("orderid")
+        ):
+            # A preflight refusal returned a populated status without
+            # an exchange submission; workflow.submit only moves the
+            # child to ACCEPTED when an order identity exists, so
+            # reject it here instead of stranding it in SUBMITTING.
+            await self.workflow.intents.transition(
+                child.operation_id,
+                PlacementIntentState.REJECTED,
+                result=market_status,
+                reason_code=str(
+                    market_status.get("unsellable_reason")
+                    or market_status.get("fallback_reason")
+                    or "market_fallback_no_fill"
+                ),
+            )
+
         market_status["_placement_operation_id"] = str(child.operation_id or "")
         if partial_amount > 0:
             market_status["_placement_source_operation_id"] = parent_operation_id

@@ -46,6 +46,21 @@ class _DummyOpenTradesModel:
         cls.created_rows.append(kwargs)
 
 
+class _DummyCsvImportIdentityModel:
+    created_bulk: list[Any] = []
+
+    def __init__(self, **kwargs: Any):
+        self.__dict__.update(kwargs)
+
+    @classmethod
+    def filter(cls, **kwargs):
+        return _DummyFilter([])
+
+    @classmethod
+    async def bulk_create(cls, rows: list[Any], using_db: Any = None) -> None:
+        cls.created_bulk.extend(rows)
+
+
 class _DummyTx:
     async def __aenter__(self) -> object:
         return object()
@@ -59,9 +74,13 @@ class _DummyTx:
 async def test_csv_signal_import_creates_base_and_safety_orders(monkeypatch) -> None:
     _DummyTradesModel.created_bulk = []
     _DummyOpenTradesModel.created_rows = []
+    _DummyCsvImportIdentityModel.created_bulk = []
 
     monkeypatch.setattr(csv_import_module.model, "Trades", _DummyTradesModel)
     monkeypatch.setattr(csv_import_module.model, "OpenTrades", _DummyOpenTradesModel)
+    monkeypatch.setattr(
+        csv_import_module.model, "CsvImportIdentity", _DummyCsvImportIdentityModel
+    )
     monkeypatch.setattr(
         csv_import_module.model, "AccumulationActivation", _DummyOpenTradesModel
     )
@@ -114,6 +133,12 @@ async def test_csv_signal_import_creates_base_and_safety_orders(monkeypatch) -> 
     assert first.ordersize == pytest.approx(117644.41 * 0.00099153)
     assert second.ordersize == pytest.approx(112170.19 * 0.03863)
     assert third.ordersize == pytest.approx(109000.0 * 0.0005)
+
+    assert len(_DummyCsvImportIdentityModel.created_bulk) == 1
+    identity = _DummyCsvImportIdentityModel.created_bulk[0]
+    assert identity.symbol == "BTC/USDC"
+    assert len(identity.content_hash) == 64
+    assert identity.first_timestamp == result["first_timestamp_by_symbol"]["BTC/USDC"]
 
     assert len(_DummyOpenTradesModel.created_rows) == 1
     open_trade = _DummyOpenTradesModel.created_rows[0]

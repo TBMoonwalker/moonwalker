@@ -101,6 +101,34 @@ otherwise double-count the effect on recovery. Recovery validation
 (`validate_repair_target_in_transaction`) blocks a repair from mutating a
 different deal or TP order.
 
+### Minimum-notional TP pre-arm rejections
+
+A proactive TP limit sell that the exchange would reject for
+`minimum_notional` never executes. `_arm_tp_limit_order` records the intent
+as terminal `REJECTED` with reason `minimum_notional` and archives the
+unsellable remainder through the normal finalization path, passing the
+intent as an *audit-only* placement id (`audit_only_operation_ids`) rather
+than as an executed placement. The archive transaction validates that the
+audit-only id is a `REJECTED` intent for the same symbol and leaves it
+untouched; only ids representing executed orders are marked `PERSISTED`.
+The archive, any real partial-fill accounting, and removal of the open
+trade still commit together. A zero-fill rejection books no sell
+execution and no proceeds. The archive refuses to run without an open
+trade, so a restart cannot re-archive the same remainder; a failure
+before the archive commits leaves the open trade intact for a retry.
+It also refuses when the remainder does not account for the whole
+sellable inventory (ledger-derived bought amount, falling back to the
+open amount, minus prior sold — the larger of the open trade's booked
+sold amount and booked sell executions — minus this partial): a
+free-balance-capped attempt reports only the available fraction, and
+archiving that fraction must not drop the locked remainder. Prior
+partial sells stay in the cost accounting and produce a closed-trade
+summary, and the dust read fails closed on a transient open-trade
+lookup error instead of archiving a zero-cost payload. When the guard
+refuses an archival that follows a confirmed partial fill, the partial
+is booked separately and the remainder stays open for a later retry
+instead of stranding the confirmed sale.
+
 ## Recovery paths
 
 Two paths drive the same resume handler, so recovered orders finalize through
@@ -207,6 +235,7 @@ resolution from one that needs exchange-side investigation.
 | Code | Meaning |
 | --- | --- |
 | `exchange_response_lost` | The transport failed after submission was claimed; the intent goes to `indeterminate`. |
+| `minimum_notional` | A TP pre-arm limit sell was rejected as below the exchange minimum notional; the remainder is archived unsellable and the intent stays terminal `rejected` (see above). |
 | `portable_restore_quarantine` | A backup restore carried a quarantined intent in; it stays blocked until repaired or dismissed. |
 
 ## What operators should and should not do

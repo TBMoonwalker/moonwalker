@@ -42,7 +42,7 @@ from service.orders.exchange.evidence_types import (
     ExchangeOrderPayload,
     ParsedOrderStatus,
 )
-from service.orders.exchange.helpers import safe_float
+from service.orders.exchange.helpers import exchange_amount_lot_step, safe_float
 from service.orders.exchange.risk import (
     build_buy_precheck_result,
     normalize_buy_buffer_pct,
@@ -922,6 +922,7 @@ class DcaExchange(Exchange):
             unsellable_reason=unsellable_reason,
             unsellable_min_notional=unsellable_min_notional,
             unsellable_estimated_notional=unsellable_estimated_notional,
+            lot_step=exchange_amount_lot_step(self.exchange, symbol),
         )
         order_id = finalized_status.get("orderid") or order.get("id")
         if order_id:

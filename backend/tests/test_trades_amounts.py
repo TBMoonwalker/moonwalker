@@ -267,3 +267,66 @@ async def test_get_trades_for_orders_uses_unsellable_open_trade_amounts(
     assert aggregated["unsellable_min_notional"] == 5.0
     assert aggregated["unsellable_estimated_notional"] == 4.8
     await Tortoise.close_connections()
+
+
+def test_calculate_sellable_amount_handles_large_balance() -> None:
+    # Value: protects=large token balances do not raise decimal
+    # InvalidOperation when quantizing the sellable remainder;
+    # fails_when=the default 28-digit Decimal context overflows at
+    # 1e16 with twelve decimal places; why_new=large-balance case
+    # untested; seam=none; no_claim=none
+    assert (
+        Trades._calculate_sellable_amount(
+            total_amount=1e16, open_trade={"sold_amount": 0.0}
+        )
+        == 1e16
+    )
+    assert Trades._calculate_sellable_amount(
+        total_amount=1e16, open_trade={"sold_amount": 0.30000000000000004}
+    ) == pytest.approx(1e16 - 0.3)
+    # A positive sub-1e-12 residual must not quantize to zero:
+    # callers treat zero as missing and resubmit the full amount.
+    residual = Trades._calculate_sellable_amount(
+        total_amount=1.0000000000004, open_trade={"sold_amount": 1.0}
+    )
+    assert 0.0 < residual < 1e-12
+    # Quantization must not round a remainder up across a lot
+    # boundary: 0.9999999999996 stays below one whole unit.
+    assert Trades._calculate_sellable_amount(
+        total_amount=1.9999999999996, open_trade={"sold_amount": 1.0}
+    ) == pytest.approx(0.9999999999996)
+    # A 2e-16 positive residual (one ULP of 1.0) is real, not
+    # drift: it must stay positive, never snap to zero.
+    assert (
+        Trades._calculate_sellable_amount(
+            total_amount=1.0000000000000002, open_trade={"sold_amount": 1.0}
+        )
+        > 0.0
+    )
+    # Float-sum drift in the purchase total (ULPs of 20000.7)
+    # still snaps to the exact quantum.
+    assert Trades._calculate_sellable_amount(
+        total_amount=20000.699999999997, open_trade={"sold_amount": 20000.6}
+    ) == pytest.approx(0.1)
+
+
+def test_calculate_sellable_amount_snaps_float_subtraction_boundaries() -> None:
+    # Value: protects=decimal subtraction lands exactly on lot
+    # boundaries (0.7 - 0.2 in float is 0.49999999999999994 and
+    # would lose a lot); fails_when=float subtraction is used;
+    # why_new=small-boundary case untested; seam=none
+    assert (
+        Trades._calculate_sellable_amount(
+            total_amount=0.7, open_trade={"sold_amount": 0.2}
+        )
+        == 0.5
+    )
+    assert Trades._calculate_sellable_amount(
+        total_amount=1.0, open_trade={"sold_amount": 0.3}
+    ) == pytest.approx(0.7)
+    assert (
+        Trades._calculate_sellable_amount(
+            total_amount=0.5, open_trade={"sold_amount": 0.75}
+        )
+        == 0.0
+    )

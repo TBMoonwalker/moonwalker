@@ -3,6 +3,7 @@
 import os
 from collections.abc import Awaitable
 from datetime import datetime, timezone
+from decimal import Decimal, localcontext
 from typing import Any, TypedDict, TypeVar
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from service.trading import (
     TradeExposureState,
     format_trade_datetime,
     has_fee_inclusive_cost,
+    operand_ulp,
     parse_date_to_ms,
     resolve_mission_pause_fields,
     trade_datetime_from_ms,
@@ -111,7 +113,36 @@ class Trades:
             )
 
         partial_sell = cls._normalize_partial_sell_execution(open_trade)
-        return max(0.0, total_amount - partial_sell["sold_amount"])
+        # Subtract in decimal arithmetic and quantize the result: float
+        # subtraction lands just below exact boundaries (0.7 - 0.2 is
+        # 0.49999999999999994), and accumulated stored sold amounts
+        # carry the same drift (0.1 + 0.2 is 0.30000000000000004).
+        # Exchange precision truncation then drops a whole lot.
+        difference = Decimal(str(total_amount)) - Decimal(
+            str(partial_sell["sold_amount"])
+        )
+        # Quantize under a context wide enough for large balances:
+        # the default 28-digit precision overflows at 1e16 with twelve
+        # decimal places. Inputs are floats (at most 17 significant
+        # digits), so integer digits plus twelve places suffices.
+        with localcontext() as ctx:
+            ctx.prec = max(28, (difference.adjusted() + 13) if difference else 28)
+            quantized = difference.quantize(Decimal("1e-12"))
+            # Snap to the quantum only within float-representation
+            # error of the operands: upstream float sums drift by
+            # ULPs of the purchase totals (20000.3 + 20000.4 lands
+            # 3e-12 below 20000.7), not of the remainder itself.
+            # Rounding an arbitrary remainder up
+            # (0.9999999999996 -> 1.0) would cross a lot boundary,
+            # and snapping a positive residual to zero would make
+            # callers resubmit the full amount.
+            operand_error = (
+                Decimal(str(operand_ulp(total_amount, partial_sell["sold_amount"]))) * 8
+            )
+            if quantized != 0 or difference <= 0:
+                if abs(difference - quantized) <= max(Decimal("1e-15"), operand_error):
+                    difference = quantized
+        return max(0.0, float(difference))
 
     @staticmethod
     def _extract_unsellable_state(
@@ -280,6 +311,21 @@ class Trades:
 
         return trade
 
+    async def get_trade_by_ordertype_strict(
+        self, symbol: str, baseorder: bool = False
+    ) -> list[dict[str, Any]]:
+        """Return trade entries, propagating ORM errors instead of []."""
+        if baseorder:
+            return await model.Trades.filter(
+                Q(baseorder=True), Q(symbol=symbol), join_type="AND"
+            ).values()
+        return await model.Trades.filter(
+            Q(safetyorder=True),
+            Q(baseorder=False),
+            Q(symbol=symbol),
+            join_type="AND",
+        ).values()
+
     async def get_open_trades_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
         """Return open trades for a symbol."""
         return await self._execute_db(
@@ -287,6 +333,12 @@ class Trades:
             "Error getting open trades from database.",
             [],
         )
+
+    async def get_open_trades_by_symbol_strict(
+        self, symbol: str
+    ) -> list[dict[str, Any]]:
+        """Return open trades, propagating ORM errors instead of returning []."""
+        return await model.OpenTrades.filter(symbol=symbol).values()
 
     async def get_trades_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
         """Return all trades for a symbol."""

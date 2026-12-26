@@ -134,6 +134,28 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Fixed
 
+- **Minimum-notional take-profit sells below the exchange minimum stay
+  rejected while their remainder archives.** The preflight minimum-notional
+  check now archives the unsellable remainder in one atomic step without
+  rewriting the rejection, so a restart cannot re-archive the same
+  remainder or lose the rejection record. The archive checks the remainder
+  against the trade ledger, restores the complete remainder and its ledger
+  cost when exchange rounding trimmed the reported amount, and refuses
+  balance-capped or over-reported remainders instead of dropping
+  inventory.
+- **A CSV import is never re-imported after its deal closes.** Each import
+  now records a durable identity that survives the close, including for
+  imports made before this change, so a restart cannot recreate closed
+  holdings as a fresh deal.
+- **Combined limit-plus-market partial sells recover after a restart.**
+  When both legs of a sell fill and the process stops before the sale is
+  recorded, startup recovery now books each leg exactly once instead of
+  quarantining the confirmed sale, so a filled position is never lost or
+  double-counted.
+- **A confirmed partial sell is kept even when its remainder cannot
+  archive.** If the remainder is refused, the filled part is still booked
+  and the trade stays open for a retry, instead of losing the sale with
+  the failed archive.
 - **Take-profit failure paths fail closed instead of losing sales.** Cancelling
   a proactive take-profit limit order now validates the exchange evidence
   before booking, records partial fills atomically with the metadata clear,
