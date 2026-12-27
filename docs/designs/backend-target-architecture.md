@@ -696,7 +696,7 @@ context that `model` may import.
 
 ### Observed bidirectional dependencies
 
-The fixture pins these 14 pairs under the D5 mapping (baseline `c739bf73`;
+The fixture pins these 13 pairs under the D5 mapping (baseline `c739bf73`;
 the `ledger → orders` pair was removed 2026-12-20 when Phase 4 #7 made that
 edge one-way, the `accumulation ↔ orders` pair was removed 2026-12-22 when
 Phase 4 #5 made that edge one-way, the `dca ↔ orders` pair was removed
@@ -714,7 +714,7 @@ between contexts and need not be a Python import cycle.
 | Context | Partners |
 |---|---|
 | accumulation | analytics, config, signals, strategies |
-| analytics | dca, entry, infra, orders |
+| analytics | dca, infra, orders |
 | autopilot | orders |
 | config | dca, signals |
 | controller | entry |
