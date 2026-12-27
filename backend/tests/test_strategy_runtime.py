@@ -1,6 +1,6 @@
 import pytest
-from service import strategy_runtime
-from service.strategy_runtime import GraphStrategyAdapter, StrategyEvaluationResult
+import service.strategies.runtime as strategy_runtime
+from service.strategies.runtime import GraphStrategyAdapter, StrategyEvaluationResult
 
 
 @pytest.mark.asyncio

@@ -39,6 +39,13 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Strategy Builder lives in one package with a single public door.** The
+  catalog, capability, IR validation, condition, runtime, persistence,
+  chart, and preset modules are now a single package with one lazy public
+  surface, so callers reach strategy services through one import path and
+  the boundaries between contexts are enforced by tests. Behavior,
+  strategy documents, version history, evaluation results, and chart
+  output are unchanged.
 - **Signal intake lives in one package with a single public door.** The
   plugin runner, admission, signal-settings, CSV import, and filter
   modules are now a single package with one lazy public surface, so

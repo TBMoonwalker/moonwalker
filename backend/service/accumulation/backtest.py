@@ -15,7 +15,7 @@ from service.backtest import (
     fetch_ohlcv,
     validate_backtest_range,
 )
-from service.strategy_runtime import load_accumulation_strategy_version
+from service.strategies import load_accumulation_strategy_version
 
 
 async def run_accumulation_backtest(
@@ -128,7 +128,7 @@ async def run_accumulation_backtest(
     graph = getattr(parameters, "condition_graph", None)
     if graph:
         from service.marketdata import Indicators
-        from service.strategy_chart_indicators import StrategyChartIndicatorBuilder
+        from service.strategies import StrategyChartIndicatorBuilder
 
         builder = StrategyChartIndicatorBuilder(symbol, parameters.timeframe)
         builder.collect_ir_requirements(graph)

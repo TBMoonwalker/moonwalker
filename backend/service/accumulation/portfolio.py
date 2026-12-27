@@ -47,7 +47,7 @@ from service.orders.exchange.capabilities import build_client_order_id
 from service.orders.placement.intents import (
     serialize_placement_payload,
 )
-from service.strategy_runtime import load_accumulation_strategy_version
+from service.strategies import load_accumulation_strategy_version
 from tortoise.transactions import in_transaction
 
 COLLECTION_MS = 5000

@@ -12,7 +12,7 @@ from service.config import ConfigUpdateAction
 from service.orders.contracts.lifecycle_routing import has_pending_accumulation_work
 from service.orders.contracts.order_requests import normalize_order_symbol
 from service.orders.maintenance import trading_maintenance_barrier
-from service.strategy_runtime import load_accumulation_strategy_version
+from service.strategies import load_accumulation_strategy_version
 from tortoise.exceptions import ConfigurationError, OperationalError
 
 

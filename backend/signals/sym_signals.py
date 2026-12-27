@@ -22,7 +22,7 @@ from service.signals import (
     update_waiting_log_state,
 )
 from service.statistic import Statistic
-from service.strategy_capability import (
+from service.strategies import (
     get_configured_strategy_history_lookback_days,
     get_configured_strategy_min_history_candles,
 )

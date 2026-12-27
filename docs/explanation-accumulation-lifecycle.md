@@ -161,7 +161,7 @@ keeps the holding in Closing.
 | ASAP/CSV registration | [accumulation/entry.py](../backend/service/accumulation/entry.py) |
 | Single-owner orchestration | [accumulation/runtime.py](../backend/service/accumulation/runtime.py) |
 | Pure dip calculations | [accumulation/strategy.py](../backend/service/accumulation/strategy.py) |
-| Shared regime graph | [shared_accumulation.py](../backend/service/shared_accumulation.py) |
+| Shared regime graph | [strategies/presets.py](../backend/service/strategies/presets.py) |
 | Revision-checked proposals | [accumulation/evaluation.py](../backend/service/accumulation/evaluation.py) |
 | Observation integrity | [accumulation/state.py](../backend/service/accumulation/state.py) |
 | Dashboard notifications | [accumulation/status_events.py](../backend/service/accumulation/status_events.py) |

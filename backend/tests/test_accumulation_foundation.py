@@ -31,7 +31,7 @@ from service.orders.contracts.lifecycle_snapshot import (
 from service.orders.exchange.evidence_types import (
     canonical_decimal as exchange_canonical_decimal,
 )
-from service.strategy_persistence import delete_custom_strategy
+from service.strategies.persistence import delete_custom_strategy
 from service.trading import canonical_decimal as trading_canonical_decimal
 from service.trading import parse_lifecycle_mode
 from tortoise import Tortoise

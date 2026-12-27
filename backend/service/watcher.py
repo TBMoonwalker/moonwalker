@@ -19,11 +19,11 @@ from service.config import (
 from service.database import run_sqlite_write_with_retry
 from service.dca import Dca
 from service.marketdata import Data, timeframe_to_seconds
-from service.strategy_capability import (
+from service.strategies import (
     get_configured_strategy_history_lookback_days,
     get_configured_strategy_min_history_candles,
+    run_strategy_health_check,
 )
-from service.strategy_runtime import run_strategy_health_check
 from service.trades import Trades
 from service.watcher_queue import (
     pop_pending_dca_payload,

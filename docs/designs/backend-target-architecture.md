@@ -141,7 +141,9 @@ backend/
       engine.py  queue.py  runtime.py  tasks.py
     signals/                            signal intake (5 modules + lazy surface, Phase 5c)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
-    strategies/                         strategy computation (9 files → 8 modules + surface)
+    strategies/                         strategy computation (8 modules + lazy surface, Phase 5d)
+      catalog.py  capability.py  ir.py  conditions.py  runtime.py
+      persistence.py  charts.py  presets.py
     orders/                             the shared order machinery (38 files)
       __init__.py                       lazy public surface
       placement/                        durability (6 files; 5 pinned floors)
@@ -341,7 +343,26 @@ recheck through activation staging); the lock and set stay private to
 | `csv_signal_import.py` (400) | `signals/csv_import.py` |
 | `filter.py` (88) | `signals/filter.py` |
 
-### `service/strategies/` (Phase 5)
+### `service/strategies/` (Phase 5d)
+
+**Landed on `codex/phase-5d-strategies`**: the nine flat sources moved into
+the modules below (eight 1:1, plus the `strategy_builder` facade folding
+into the lazy surface; the source column records the pre-move flat name;
+the ★76 and ★67 branch floors migrated from `backend/service/strategy_ir.py`
+and `backend/service/strategy_persistence.py` to
+`backend/service/strategies/ir.py` and
+`backend/service/strategies/persistence.py`). The lazy `service.strategies`
+public surface (38 curated names: the former 18 facade exports plus the
+capability, condition, IR, runtime, chart, and preset names external
+callers use) is the only import path production code outside the context
+may use — the fresh-process resolution probes and the public-surface-only
+AST check live in `backend/tests/test_strategy_package_guards.py`. Runtime
+now calls the persistence owner directly instead of through the former
+`strategy_builder` alias, while persistence keeps its runtime cache
+invalidation imports function-local to avoid a startup cycle. The
+dependency matrix and two-way pairs are unchanged: `accumulation` and
+`marketdata` keep their two-way links with `strategies`, and the
+`presets` bridge still imports `accumulation.strategy`.
 
 | Source (LOC) | Target |
 |---|---|
@@ -643,18 +664,19 @@ between contexts and need not be a Python import cycle.
 
 ### Other migration work
 
-- **Signals and orders.** `signal_runtime` reads
+- **Signals and orders.** `signals/admission.py` reads
   `orders.admission.trading_controls` and
-  `csv_signal_import` reads `orders.contracts.lifecycle_routing`. In reverse, `orders.manual_orders`
+  `signals/csv_import.py` reads `orders.contracts.lifecycle_routing`. In reverse, `orders.manual_orders`
   reads the filter policy. `trading_contracts` belongs to `trading`.
 - **Orders public surface (Wave 1 review follow-up).** Cross-context callers
   still reach the curated classes through deep paths (~25–30 import sites;
   the mature `dca/` context shows the same mixed pattern). Routing them
   through `service.orders` is a scope-expansion follow-up slice of its own —
   it was deliberately not bundled into the mechanical Wave 1 move.
-- **Strategies.** Route accumulation's 13 distinct strategy imports through
-  the public surface in Phase 5. Review the five reverse pairs, including
-  `strategy_runtime` reading accumulation contracts and the presets bridge.
+- **Strategies (done in Phase 5d).** Accumulation's strategy imports now go
+  through the lazy `service.strategies` public surface. The five reverse
+  pairs remain, including `strategies/runtime.py` reading accumulation
+  contracts and the presets bridge.
 - **Market data.** The two snapshot readers now go through the marketdata
   live-candle seam. Account for `ath` and `data` importing exchange,
   `housekeeper` reading trades, and `indicators` importing strategy
@@ -692,7 +714,9 @@ wiring parity, logger ownership).
   `backend/tests/test_marketdata_package_guards.py`; 5c: the `signals`
   lazy-surface resolution, cold-import, plugin-resolution, and
   public-surface-only guards in
-  `backend/tests/test_signal_package_guards.py`; the context matrix
+  `backend/tests/test_signal_package_guards.py`; 5d: the `strategies`
+  lazy-surface resolution, cold-import, and public-surface-only guards in
+  `backend/tests/test_strategy_package_guards.py`; the context matrix
   and two-way pairs are unchanged).
 - **Phase 6:** god-class split guards (wiring parity, single log-file handler
   ownership — the `dca/` guard pattern).
@@ -750,6 +774,9 @@ contain multiple slices; the TODO entries schedule them.
    Slice 5c (`signals`, 5 files moved — four 1:1, admission gains the
    `pending_admission_boundary` seam — + lazy surface, ★77 floor
    migrated to `signals/admission.py`) landed on `codex/phase-5c-signals`.
+   Slice 5d (`strategies`, 9 files → 8 modules + lazy surface, ★76/★67
+   floors migrated to `strategies/ir.py` and
+   `strategies/persistence.py`) landed on `codex/phase-5d-strategies`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →
@@ -873,9 +900,9 @@ top-level functions; 108 top-level `service/*.py` files.
 
 ## Open items (resolved at slice time, not blockers)
 
-1. `shared_accumulation.py` → `strategies/presets.py`: confirmed it imports
-   `service.accumulation.strategy` (`:6`), so it cannot live in `trading`; alternative
-   (accumulation owns it) revisited when strategies land.
+1. `shared_accumulation.py` → `strategies/presets.py`: resolved in Phase 5d.
+   It imports `service.accumulation.strategy`, so it cannot live in
+   `trading`; the presets bridge stays in `strategies/presets.py`.
 2. Phase 4 inversion designs (#1–#7): each is its own TODOS entry with seam +
    invariant + tests; the protocol/injection shapes are decided there with full
    evidence.

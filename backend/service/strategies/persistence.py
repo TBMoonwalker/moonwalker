@@ -13,7 +13,9 @@ import helper
 import model
 from helper.utils import canonical_json
 from service.accumulation.strategy import BUILTIN_ACCUMULATION_SLUG, CATALOG_PREFIX
-from service.strategy_catalog import (
+from tortoise.transactions import in_transaction
+
+from .catalog import (
     BUILTIN_STRATEGIES,
     BUILTIN_STRATEGY_BY_SLUG,
     CUSTOM_SLUG_PREFIX,
@@ -24,8 +26,7 @@ from service.strategy_catalog import (
     SUPPORTED_INDICATORS,
     BuiltinStrategySpec,
 )
-from service.strategy_ir import validate_strategy_ir_document
-from tortoise.transactions import in_transaction
+from .ir import validate_strategy_ir_document
 
 logging = helper.LoggerFactory.get_logger("logs/config.log", "config")
 
@@ -56,7 +57,7 @@ def _json_loads(value: str | None, fallback: Any) -> Any:
 def build_builtin_ir(spec: BuiltinStrategySpec) -> dict[str, Any]:
     """Return the Moonwalker IR for a built-in strategy."""
     if spec.slug == "regime_accumulation":
-        from service.shared_accumulation import regime_accumulation_graph
+        from .presets import regime_accumulation_graph
 
         return regime_accumulation_graph()
     if spec.slug in {"ema20_swing", "ema20_swing_reverse"}:
@@ -732,7 +733,8 @@ def validate_strategy_ir(ir: dict[str, Any]) -> dict[str, Any]:
         ]
         if any(timeframes):
             from service.marketdata import timeframe_to_milliseconds
-            from service.strategy_conditions import TIMEFRAMES, graph_history
+
+            from .conditions import TIMEFRAMES, graph_history
 
             try:
                 base = min(
@@ -821,7 +823,7 @@ async def _seed_builtin_strategies() -> None:
                 definition.validation_status = validation["status"]
                 await definition.save(using_db=connection)
 
-            from service.strategy_runtime import invalidate_strategy_runtime_cache
+            from .runtime import invalidate_strategy_runtime_cache
 
             invalidate_strategy_runtime_cache(spec.slug)
             continue
@@ -863,7 +865,7 @@ async def _delete_retired_builtin_strategies() -> None:
     if not retired_rows:
         return
 
-    from service.strategy_runtime import invalidate_strategy_runtime_cache
+    from .runtime import invalidate_strategy_runtime_cache
 
     for definition in retired_rows:
         slug = str(definition.slug)
@@ -985,7 +987,7 @@ async def duplicate_strategy(
         explanation=explanation,
         activated_at=datetime.now(timezone.utc),
     )
-    from service.strategy_runtime import invalidate_strategy_runtime_cache
+    from .runtime import invalidate_strategy_runtime_cache
 
     invalidate_strategy_runtime_cache(slug)
     detail = await get_strategy_detail(slug)
@@ -1017,7 +1019,7 @@ async def create_blank_strategy(name: str) -> dict[str, Any]:
         explanation=build_strategy_explanation(ir, validation),
         activated_at=datetime.now(timezone.utc),
     )
-    from service.strategy_runtime import invalidate_strategy_runtime_cache
+    from .runtime import invalidate_strategy_runtime_cache
 
     invalidate_strategy_runtime_cache(slug)
     detail = await get_strategy_detail(slug)
@@ -1049,7 +1051,7 @@ async def delete_custom_strategy(slug: str) -> None:
     await model.StrategyGraphState.filter(strategy_slug=slug).delete()
     await definition.delete()
 
-    from service.strategy_runtime import invalidate_strategy_runtime_cache
+    from .runtime import invalidate_strategy_runtime_cache
 
     invalidate_strategy_runtime_cache(slug)
 
@@ -1134,7 +1136,7 @@ async def promote_strategy_version(
             definition.lock_version += 1
             await definition.save(using_db=connection)
 
-    from service.strategy_runtime import invalidate_strategy_runtime_cache
+    from .runtime import invalidate_strategy_runtime_cache
 
     invalidate_strategy_runtime_cache(slug)
     return await get_strategy_detail(slug) or {}, 200

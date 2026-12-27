@@ -231,7 +231,7 @@ def _validate_indicator_node(
     """Validate generic indicator nodes only reference supported indicators."""
     params = node.get("params") if isinstance(node.get("params"), dict) else {}
     indicator = str(params.get("indicator") or "").strip()
-    from service.strategy_conditions import (
+    from .conditions import (
         TIMEFRAMES,
         indicator_history,
     )
@@ -309,7 +309,7 @@ def node_runtime_requirements(
     params = node.get("params") if isinstance(node.get("params"), dict) else {}
     if node_type == "indicator":
         indicator = str(params.get("indicator") or "")
-        from service.strategy_conditions import SHARED_INDICATORS, indicator_history
+        from .conditions import SHARED_INDICATORS, indicator_history
 
         if indicator in SHARED_INDICATORS:
             try:

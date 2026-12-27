@@ -1,4 +1,4 @@
-from service.strategy_capability import (
+from service.strategies.capability import (
     filter_supported_strategies,
     get_configured_strategy_history_lookback_days,
     get_configured_strategy_min_history_candles,

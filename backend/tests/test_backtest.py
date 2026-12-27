@@ -9,11 +9,11 @@ from typing import Any
 
 import pandas as pd
 import pytest
+import service.strategies.runtime as strategy_runtime
 from controller import backtest as backtest_controller
 from litestar import Litestar
 from litestar.testing import TestClient
 from service import backtest as backtest_service
-from service import strategy_runtime
 from service.analytics import compute_stats_from_trades
 from service.backtest import (
     Backtest,
@@ -28,8 +28,8 @@ from service.backtest import (
 from service.dca.math import BacktestTradeState
 from service.dca.recovery_sizing import RECOVERY_TARGET_MODE, RecoverySizingPolicy
 from service.orders.exchange.transport import Exchange
-from service.strategy_builder import BUILTIN_STRATEGY_BY_SLUG, build_builtin_ir
-from service.strategy_runtime import EvaluationContext
+from service.strategies import BUILTIN_STRATEGY_BY_SLUG, build_builtin_ir
+from service.strategies.runtime import EvaluationContext
 
 
 def _candle(index: int, close: float = 100.0) -> OhlcvCandle:

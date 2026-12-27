@@ -33,8 +33,8 @@ from service.accumulation.strategy import (
 )
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.orders.maintenance import TradingMaintenanceBarrier
-from service.strategy_capability import get_accumulation_strategy_support_error
-from service.strategy_runtime import load_accumulation_strategy_version
+from service.strategies.capability import get_accumulation_strategy_support_error
+from service.strategies.runtime import load_accumulation_strategy_version
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
 
@@ -509,7 +509,7 @@ async def test_consumed_candidate_cannot_buy_again_and_missing_guard_blocks(
 
 @pytest.mark.asyncio
 async def test_strategy_document_cannot_run_through_dca_adapter(monkeypatch):
-    from service.strategy_runtime import (
+    from service.strategies.runtime import (
         StrategySnapshot,
         evaluate_strategy_graph,
         get_strategy_adapter,
@@ -523,7 +523,7 @@ async def test_strategy_document_cannot_run_through_dca_adapter(monkeypatch):
         "experimental",
     )
     monkeypatch.setattr(
-        "service.strategy_runtime._load_strategy_snapshot",
+        "service.strategies.runtime._load_strategy_snapshot",
         AsyncMock(return_value=snapshot),
     )
     with pytest.raises(AccumulationStateError, match="dedicated runtime"):
@@ -586,7 +586,7 @@ def test_first_csv_dip_and_recovery_do_not_inherit_peak_maximum_size():
 
 def test_exchange_timeframe_resolves_graph_warmup_without_rewriting_saved_graph():
     from service.accumulation.strategy import effective_accumulation_parameters
-    from service.shared_accumulation import regime_accumulation_graph
+    from service.strategies.presets import regime_accumulation_graph
 
     graph = regime_accumulation_graph()
     saved = parse_accumulation_strategy_document(graph)

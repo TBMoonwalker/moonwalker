@@ -26,7 +26,7 @@ from service.orders.admission.trading_controls import GLOBAL_TRADING_PAUSED_KEY
 from service.orders.maintenance import trading_maintenance_barrier
 from service.runtime_services import runtime_service_proxy
 from service.signals import SignalSettingsError, canonicalize_signal_settings
-from service.strategy_builder import list_strategy_options, list_strategy_summaries
+from service.strategies import list_strategy_options, list_strategy_summaries
 from service.trading import TradeModeConfigError
 
 logging = helper.LoggerFactory.get_logger("logs/config.log", "config")

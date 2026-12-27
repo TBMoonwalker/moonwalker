@@ -62,7 +62,7 @@ from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.transport import Exchange
 from service.orders.maintenance import trading_maintenance_barrier
 from service.statistic import Statistic
-from service.strategy_runtime import get_strategy_adapter
+from service.strategies import get_strategy_adapter
 from service.trades import Trades
 from tenacity import RetryError
 from tortoise.exceptions import BaseORMException

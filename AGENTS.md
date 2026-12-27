@@ -293,7 +293,7 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~45 top-level modules: `watcher*.py`, `strategy_*.py`,
+  (~36 top-level modules: `watcher*.py`,
   `ai_*.py`, analytics/replay/backtest, and the schema migration ledger),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
   intents, calculations, and trade-mode configuration errors, with a lazy
@@ -306,7 +306,10 @@ target placement; refactor slices follow the migration plan.
   bound by `app.py`, with a lazy public surface), the packaged
   `signals/` context (Phase 5c: `runner`, `admission`, `settings`,
   `csv_import`, and `filter`, with a lazy public surface; the plugins
-  stay in `backend/signals/`), the packaged mode engines
+  stay in `backend/signals/`), the packaged `strategies/` context
+  (Phase 5d: `catalog`, `capability`, `ir`, `conditions`, `runtime`,
+  `persistence`, `charts`, and `presets`, with a lazy public surface),
+  the packaged mode engines
   `dca/` and
   `accumulation/`,
   and the packaged `orders/` context
