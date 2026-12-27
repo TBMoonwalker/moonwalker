@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from service.accumulation.notifications import AccumulationInputNotifications
 from service.accumulation.runtime import AccumulationRuntime
+from service.orchestration import Watcher
 from service.orders.exchange.balances import ExchangeBalanceManager
-from service.watcher import Watcher
 
 
 def test_single_owner_disconnect_and_observer_failure_are_safe(caplog, monkeypatch):
@@ -42,7 +42,7 @@ async def test_quote_and_wallet_producers_publish_only_change_hints(monkeypatch)
     hints = []
     notifications.attach(object(), hints.append)
     monkeypatch.setattr(
-        "service.watcher.accumulation_input_notifications", notifications
+        "service.orchestration.engine.accumulation_input_notifications", notifications
     )
     watcher = Watcher.__new__(Watcher)
     watcher.last_price, watcher.event_queue = {}, asyncio.Queue()
@@ -156,7 +156,7 @@ async def test_worker_owns_subscription_and_cleans_up_on_cancel_or_failure(
 #     order lifecycle's self-wired exchange, and Watcher does so for
 #     both Dca exchanges;
 #     fails_when=the balance_notifier argument is dropped from any one
-#     of the four construction sites in watcher.py / signals/*;
+#     of the four construction sites in orchestration/engine.py / signals/*;
 #     why_new=existing plugin tests instantiate the plugins but assert
 #     nothing about their lifecycle exchange, so a dropped argument
 #     leaves them green while balance hints stop reaching listeners;

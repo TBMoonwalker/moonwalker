@@ -328,7 +328,7 @@ def test_production_paths_excludes_only_the_ledger_context(
     Value: protects=test_production_code_imports_ledger_only_through_the_public_surface
         from silently scanning nothing: exclusion is by repo-relative
         parts, so a checkout rooted under a directory named ``ledger``
-        must still yield ``service/watcher.py`` while still excluding
+        must still yield ``service/orchestration/engine.py`` while still excluding
         ``service/ledger/*``; fails_when=_production_paths matches
         ``ledger`` anywhere in the absolute path (or drops a root);
         why_new=no test exercised _production_paths directly -- the
@@ -340,7 +340,7 @@ def test_production_paths_excludes_only_the_ledger_context(
     backend = tmp_path / "ledger" / "backend"
     for relative in (
         "controller/view.py",
-        "service/watcher.py",
+        "service/orchestration/engine.py",
         "service/ledger/trades.py",
         "service/ledger/realized.py",
         "service/orders/admission/trading_controls.py",
@@ -355,7 +355,7 @@ def test_production_paths_excludes_only_the_ledger_context(
         "app.py",
         "controller/view.py",
         "service/orders/admission/trading_controls.py",
-        "service/watcher.py",
+        "service/orchestration/engine.py",
     }
 
 

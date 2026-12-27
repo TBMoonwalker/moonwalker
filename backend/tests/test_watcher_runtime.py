@@ -3,9 +3,9 @@ import types
 
 import helper
 import pytest
-import service.watcher as watcher_module
-import service.watcher_runtime as watcher_runtime
-from service.watcher import Watcher
+import service.orchestration.engine as watcher_module
+import service.orchestration.runtime as watcher_runtime
+from service.orchestration import Watcher
 
 
 def test_normalize_symbols_flattens_and_deduplicates() -> None:

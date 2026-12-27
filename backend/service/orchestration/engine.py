@@ -20,17 +20,12 @@ from service.database import run_sqlite_write_with_retry
 from service.dca import Dca
 from service.ledger import Trades
 from service.marketdata import Data, timeframe_to_seconds
-from service.strategies import (
-    get_configured_strategy_history_lookback_days,
-    get_configured_strategy_min_history_candles,
-    run_strategy_health_check,
-)
-from service.watcher_queue import (
+from service.orchestration.queue import (
     pop_pending_dca_payload,
     queue_bounded_payload,
     queue_dca_payload,
 )
-from service.watcher_runtime import (
+from service.orchestration.runtime import (
     WatcherRuntimeState,
     compose_ticker_symbols,
     get_active_runtime_state,
@@ -39,10 +34,15 @@ from service.watcher_runtime import (
     prepare_ohlcv_write,
     set_active_runtime_state,
 )
-from service.watcher_tasks import (
+from service.orchestration.tasks import (
     ensure_worker_tasks,
     start_worker_tasks,
     sync_symbol_tasks,
+)
+from service.strategies import (
+    get_configured_strategy_history_lookback_days,
+    get_configured_strategy_min_history_candles,
+    run_strategy_health_check,
 )
 from tortoise import BaseDBAsyncClient
 from tortoise.signals import post_save

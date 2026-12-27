@@ -53,7 +53,12 @@ MEMBERS = {
         "marketdata.housekeeper",
         "marketdata.live_candles",
     ],
-    "orchestration": ["watcher", "watcher_queue", "watcher_runtime", "watcher_tasks"],
+    "orchestration": [
+        "orchestration.engine",
+        "orchestration.queue",
+        "orchestration.runtime",
+        "orchestration.tasks",
+    ],
     "signals": [
         "signals.runner",
         "signals.admission",
@@ -430,12 +435,15 @@ def test_context_boundaries() -> None:
             "service.orders.admission.capital_budget",
         ),
         # Phase 5 prerequisite: the marketdata snapshot seam replaced
-        # both live-candle readers' watcher_runtime imports; they must
-        # stay rejected.
-        ("service.marketdata.data", "service.watcher_runtime"),
-        ("service.replay_candles", "service.watcher_runtime"),
+        # both live-candle readers' orchestration.runtime imports; they
+        # must stay rejected, directly or via the public package.
+        ("service.marketdata.data", "service.orchestration.runtime"),
+        ("service.replay_candles", "service.orchestration.runtime"),
+        ("service.marketdata.data", "service.orchestration"),
+        ("service.replay_candles", "service.orchestration"),
         # The snapshot seam itself must not reach back into orchestration.
-        ("service.marketdata.live_candles", "service.watcher_runtime"),
+        ("service.marketdata.live_candles", "service.orchestration.runtime"),
+        ("service.marketdata.live_candles", "service.orchestration"),
     ],
 )
 def test_forbidden_edge(edge: Edge) -> None:
@@ -620,7 +628,7 @@ def test_nested_relative_imports() -> None:
 
 
 def test_lazy_watcher_runtime_import_is_rejected() -> None:
-    """A function-local watcher_runtime import must not bypass D5.
+    """A function-local orchestration.runtime import must not bypass D5.
 
     Value: protects=the marketdata snapshot seam against a lazy-import
     revival of either former reader; fails_when=_targets stops seeing
@@ -631,13 +639,13 @@ def test_lazy_watcher_runtime_import_is_rejected() -> None:
     """
     tree = ast.parse(
         "def _read_live_candle(symbol):\n"
-        "    from service.watcher_runtime import get_live_candle_snapshot\n"
+        "    from service.orchestration.runtime import get_live_candle_snapshot\n"
         "    return get_live_candle_snapshot(symbol)\n"
     )
-    modules = {"service.watcher_runtime"}
+    modules = {"service.orchestration.runtime"}
     for source in ("service.marketdata.data", "service.replay_candles"):
         targets = _targets(tree, source, modules)
-        assert targets == {"service.watcher_runtime"}
+        assert targets == {"service.orchestration.runtime"}
         with pytest.raises(AssertionError, match="Unexpected dependencies"):
             _check_boundaries(EXCEPTIONS | {(source, targets.pop())})
 

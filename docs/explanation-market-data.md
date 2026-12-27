@@ -12,9 +12,10 @@ extend the same story.
 For troubleshooting missing history see
 [diagnose market data](howto-diagnose-market-data.md); for the exchange fetch
 layer see [exchange reference](reference-exchange.md). Implementation:
-[watcher.py](../backend/service/watcher.py),
-[watcher_runtime.py](../backend/service/watcher_runtime.py),
-[watcher_queue.py](../backend/service/watcher_queue.py),
+[orchestration/engine.py](../backend/service/orchestration/engine.py),
+[orchestration/runtime.py](../backend/service/orchestration/runtime.py),
+[orchestration/queue.py](../backend/service/orchestration/queue.py),
+[orchestration/tasks.py](../backend/service/orchestration/tasks.py),
 [marketdata/data.py](../backend/service/marketdata/data.py),
 [marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py),
 [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py).
@@ -181,19 +182,23 @@ The nine market-data modules above now live as one `service/marketdata/`
 package (Phase 5b) behind a lazy public surface: production code outside
 the package imports them as `from service.marketdata import ...`, member
 modules import siblings through deep `service.marketdata.<member>` paths,
-and tests use deep paths. The watcher modules stay at the `service/`
-root (orchestration, not market data) and keep sole ownership of live
-candles; consolidating the data helpers into a single `data.py` and the
-enrichment modules into one module is deferred to Phase 6.
+and tests use deep paths. The watcher modules now live as one
+`service/orchestration/` package (Phase 5f) behind a lazy public surface
+exposing only `Watcher`: only the composition root (`app.py`) imports
+it through that surface, member modules import siblings through deep
+`service.orchestration.<member>` paths, and tests use deep paths. The
+orchestration keeps sole ownership of live candles; consolidating the
+data helpers into a single `data.py` and the enrichment modules into one
+module is deferred to Phase 6.
 
 ## Implementation map
 
 | Boundary | Main implementation |
 | --- | --- |
-| Streams, watchdog, reclaim | [watcher.py](../backend/service/watcher.py) |
-| Runtime state, candle merge | [watcher_runtime.py](../backend/service/watcher_runtime.py) |
-| Queue helpers | [watcher_queue.py](../backend/service/watcher_queue.py) |
-| Worker/symbol task sync | [watcher_tasks.py](../backend/service/watcher_tasks.py) |
+| Streams, watchdog, reclaim | [orchestration/engine.py](../backend/service/orchestration/engine.py) |
+| Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
+| Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
+| Worker/symbol task sync | [orchestration/tasks.py](../backend/service/orchestration/tasks.py) |
 | History backfill planning | [marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py) |
 | Window math | [marketdata/data_timeframes.py](../backend/service/marketdata/data_timeframes.py) |
 | Live-candle snapshot seam | [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py) |
