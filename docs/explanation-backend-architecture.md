@@ -204,7 +204,7 @@ This is where the weight is, and it is split eight ways:
   paths. See the
   [backend target architecture](designs/backend-target-architecture.md)
   and the [trade ledger data model](reference-trade-ledger.md).
-- **~36 flat `service/*.py` modules** — everything else, organized by name
+- **~34 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `ai_*` (5),
   `watcher_*` (3). Each domain's god class is the unpinned base
   module (`watcher.py`) sitting alongside its prefixed

@@ -154,6 +154,36 @@ def test_public_surface_access_loads_only_the_owner_module(tmp_path: Path) -> No
     assert stdout == "['service.ledger.realized']"
 
 
+def test_public_surface_access_loads_only_the_owner_module_for_trades(
+    tmp_path: Path,
+) -> None:
+    """Accessing a ``trades`` export loads that owner and nothing else.
+
+    Value: protects=the lazy surface against an eager cascade from a
+        ``trades`` export to the ``realized`` member (the realized
+        direction is pinned by the sibling test; ``trades.py`` does
+        not import ``realized`` today, so a future cross-import would
+        pass every other guard); fails_when=accessing ``Trades`` or
+        ``TradeStateUnavailableError`` loads additional member modules
+        or either value stops resolving; why_new=the only-owner probe
+        exercised only the realized export; seam=none (fresh-process
+        probe); no_claim=runtime behavior beyond the import inventory.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.ledger\n"
+        "assert not [n for n in sys.modules if n.startswith('service.ledger.')]\n"
+        "assert service.ledger.Trades is not None\n"
+        "assert service.ledger.TradeStateUnavailableError is not None\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.ledger.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.ledger.trades']"
+
+
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     """Every curated class/function resolves to its owner module on access."""
     assert set(EXPECTED_OWNERS) == set(CURATED_SURFACE)
@@ -288,6 +318,45 @@ def test_member_modules_import_cleanly(tmp_path: Path) -> None:
         "print('members resolved')\n"
     )
     assert _run_probe(probe, tmp_path) == "members resolved"
+
+
+def test_production_paths_excludes_only_the_ledger_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The deep-import scan covers non-ledger code, even under a ``ledger`` checkout.
+
+    Value: protects=test_production_code_imports_ledger_only_through_the_public_surface
+        from silently scanning nothing: exclusion is by repo-relative
+        parts, so a checkout rooted under a directory named ``ledger``
+        must still yield ``service/watcher.py`` while still excluding
+        ``service/ledger/*``; fails_when=_production_paths matches
+        ``ledger`` anywhere in the absolute path (or drops a root);
+        why_new=no test exercised _production_paths directly -- the
+        real-tree scan passes either way because ledger modules use
+        no deep imports; seam=none (monkeypatched BACKEND_DIR, real
+        generator); no_claim=import shapes found in the scanned files
+        (the AST tests pin those).
+    """
+    backend = tmp_path / "ledger" / "backend"
+    for relative in (
+        "controller/view.py",
+        "service/watcher.py",
+        "service/ledger/trades.py",
+        "service/ledger/realized.py",
+        "service/orders/admission/trading_controls.py",
+        "app.py",
+    ):
+        path = backend / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "BACKEND_DIR", backend)
+    found = {path.relative_to(backend).as_posix() for path in _production_paths()}
+    assert found == {
+        "app.py",
+        "controller/view.py",
+        "service/orders/admission/trading_controls.py",
+        "service/watcher.py",
+    }
 
 
 def _production_paths():

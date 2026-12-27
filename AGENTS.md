@@ -293,7 +293,7 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~36 top-level modules: `watcher*.py`,
+  (~34 top-level modules: `watcher*.py`,
   `ai_*.py`, analytics/replay/backtest, and the schema migration ledger),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
   intents, calculations, and trade-mode configuration errors, with a lazy
