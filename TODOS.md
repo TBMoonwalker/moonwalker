@@ -5,7 +5,7 @@
 ### Backend refactor Phase 5e — trade ledger
 
 **Implemented locally** on `codex/phase-5e-ledger` from `d9a9c0ae`
-(focused verification: 746 tests pass — the 733-test baseline plus 13
+(focused verification: 748 tests pass — the 733-test baseline plus 15
 new ledger package guards; full backend suite: 3,707 pass, 9 skipped,
 coverage ratchet green). Full `ci.sh` with E2E, PR, merge SHA and
 CI/CodeQL records remain for the ship step.
