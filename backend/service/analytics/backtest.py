@@ -13,7 +13,6 @@ from typing import Any
 
 import helper
 import pandas as pd
-from service.analytics import compute_stats_from_trades
 from service.dca.math import (
     BacktestTradeState,
     calculate_actual_pnl_percent,
@@ -44,6 +43,8 @@ from service.strategies import (
     evaluate_strategy_graph,
     get_strategy_min_history_candles,
 )
+
+from .overview import compute_stats_from_trades
 
 logging = helper.LoggerFactory.get_logger("logs/backtest.log", "backtest")
 

@@ -52,7 +52,7 @@ fetch costs ~4.4 s (p50) at that size, growing with retention and with the
 number of concurrent clients.
 
 The response is therefore cached in the `Statistic` service
-(`backend/service/statistic.py`, `TIMELINE_CACHE_TTL_SECONDS = 60`):
+(`backend/service/analytics/performance.py`, `TIMELINE_CACHE_TTL_SECONDS = 60`):
 
 - **Single-flight rebuild.** A lock plus a double-checked expiry makes any
   number of concurrent clients share one rebuild per window. The rebuild is
@@ -109,7 +109,7 @@ WHERE performance_verified = 1
 ORDER BY timestamp DESC, id DESC LIMIT 1
 ```
 
-`backend/service/statistic.py` (`_fetch_profit_overall_timeline`):
+`backend/service/analytics/performance.py` (`_fetch_profit_overall_timeline`):
 
 - **Grid.** day: 15 min, week: 4 h, month: 1 d, year: Monday-anchored
   weeks — the same bins as before. The year slice labels each bucket with

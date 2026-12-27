@@ -8,6 +8,7 @@ import helper
 import httpx
 from service.accumulation.entry import AccumulationEntryService
 from service.accumulation.notifications import accumulation_input_notifications
+from service.analytics import Statistic
 from service.autopilot import Autopilot
 from service.config import resolve_history_lookback_days
 from service.dca.order_lifecycle import DcaOrderLifecycle
@@ -23,7 +24,6 @@ from service.signals import (
     resolve_signal_entry_orders,
     update_waiting_log_state,
 )
-from service.statistic import Statistic
 from service.strategies import (
     get_configured_strategy_history_lookback_days,
     get_configured_strategy_min_history_candles,

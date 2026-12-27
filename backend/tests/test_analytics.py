@@ -5,8 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import model
 import pytest
+import service.analytics.overview as analytics_module
 from cachetools import TTLCache
-from service import analytics as analytics_module
 from service.analytics import Analytics
 from tortoise import Tortoise
 

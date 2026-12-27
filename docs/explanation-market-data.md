@@ -95,7 +95,7 @@ show a candle that is not in the `tickers` table yet — it is the live candle,
 not missing data.
 
 Both live-candle readers — chart data (`marketdata/data.py`) and replay
-archives (`replay_candles.py`) — go through the market-data snapshot seam in
+archives (`analytics/replay.py`) — go through the market-data snapshot seam in
 [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py),
 not through the watcher directly. The composition root (`app.py`) binds
 `Watcher.get_live_candle_snapshot` when the watcher is constructed, before
@@ -189,7 +189,11 @@ it through that surface, member modules import siblings through deep
 `service.orchestration.<member>` paths, and tests use deep paths. The
 orchestration keeps sole ownership of live candles; consolidating the
 data helpers into a single `data.py` and the enrichment modules into one
-module is deferred to Phase 6.
+module is deferred to Phase 6. The replay archive and repair-queue
+modules now live as one `service/analytics/` package (Phase 5h) behind a
+lazy public surface: production code imports them as `from
+service.analytics import ...`, while member modules import siblings
+directly and tests use deep paths.
 
 ## Implementation map
 
@@ -204,4 +208,4 @@ module is deferred to Phase 6.
 | Live-candle snapshot seam | [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py) |
 | Chart payloads, resampling | [marketdata/data_ohlcv.py](../backend/service/marketdata/data_ohlcv.py) |
 | Retention | [marketdata/housekeeper.py](../backend/service/marketdata/housekeeper.py) |
-| Replay archives | [replay_candles.py](../backend/service/replay_candles.py) |
+| Replay archives | [analytics/replay.py](../backend/service/analytics/replay.py) |

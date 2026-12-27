@@ -8,7 +8,7 @@ from typing import Any
 from service.accumulation.contracts import canonical_decimal
 from service.accumulation.replay import run_accumulation_replay
 from service.accumulation.strategy import effective_accumulation_parameters
-from service.backtest import (
+from service.analytics import (
     BacktestData,
     BacktestValidationError,
     candles_to_dataframe,

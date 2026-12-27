@@ -12,10 +12,10 @@ from helper.async_completion import finish_before_cancellation
 from litestar.exceptions import HTTPException, WebSocketDisconnect
 from litestar.handlers import get, websocket_stream
 from litestar.params import FromPath, FromQuery
+from service.analytics import PROFIT_TIMELINE_HORIZON
 from service.config import Config
 from service.ledger import has_unverified_manual_stop_profit
 from service.runtime_services import runtime_service_proxy
-from service.statistic import PROFIT_TIMELINE_HORIZON
 from service.websocket_fanout import WebSocketFanout
 
 logging = helper.LoggerFactory.get_logger("logs/controller.log", "controller")

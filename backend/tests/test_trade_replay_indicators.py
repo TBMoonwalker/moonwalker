@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from service import trade_replay_indicators as replay_module
-from service.trade_replay_indicators import (
+import service.analytics.replay_indicators as replay_module
+from service.analytics import (
     ReplayIndicatorCandle,
     TradeReplayIndicatorService,
 )

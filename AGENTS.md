@@ -293,7 +293,7 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~20 top-level modules: analytics/replay/backtest, and the
+  (~14 top-level modules, and the
   schema migration ledger),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
   intents, calculations, and trade-mode configuration errors, with a lazy
@@ -322,7 +322,11 @@ target placement; refactor slices follow the migration plan.
   `green_phase_logic.py`, and `memory.py`, plus the internal
   `trust/` subpackage with `trust.py`, `analytics.py`,
   `calibration.py`, `provider.py`, and `work_queue.py`; with a lazy
-  public surface through `service.autopilot`).
+  public surface through `service.autopilot`), and the packaged
+  `analytics/` context (Phase 5h: `overview.py`, `performance.py`,
+  `backtest.py`, `replay.py`, `repair_queue.py`, and
+  `replay_indicators.py`, with a lazy public surface; the entry layer
+  binds the typed accumulation-performance reader in `performance.py`).
   The target packaging is in the design doc above.
 - `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
   WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.

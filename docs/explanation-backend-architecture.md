@@ -41,7 +41,7 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~20 flat
+        |                                |                       + ~14 flat
         |                                |                       service/*.py
         |                                |                       (...)
         |                                |                       + service/trading/
@@ -67,6 +67,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/autopilot/
         |                                |                         (Phase 5g package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/analytics/
+        |                                |                         (Phase 5h package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -110,7 +113,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split eleven ways:
+This is where the weight is, and it is split twelve ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -168,7 +171,7 @@ This is where the weight is, and it is split eleven ways:
   snapshot seam (`get_live_candle_snapshot`, `bind_live_candle_reader`,
   `unbind_live_candle_reader`), bound by `app.py` to
   `Watcher.get_live_candle_snapshot` so chart data (`marketdata/data.py`)
-  and replay archives (`replay_candles.py`) read the watcher's live candle
+  and replay archives (`analytics/replay.py`) read the watcher's live candle
   without importing orchestration. The package carries a lazy public
   surface (`from service.marketdata import ...`); production code outside
   the context uses only the public surface, while member modules import
@@ -234,9 +237,26 @@ This is where the weight is, and it is split eleven ways:
   [backend target architecture](designs/backend-target-architecture.md),
   [Autopilot Memory](explanation-autopilot-memory.md) and
   [AI Trust](ai-trust.md).
-- **~20 flat `service/*.py` modules** — everything else, organized by name
+- **`service/analytics/`** — reporting, backtests, and trade replay,
+  packaged by backend refactor Phase 5h: `overview` (closed-trade analytics
+  overview and shared trade aggregation), `performance` (`Statistic`:
+  profit/uPNL aggregates and the uPNL timeline, plus the typed
+  accumulation-performance reader seam bound by the entry layer),
+  `backtest` (candle-by-candle DCA simulation), `replay` (replay candle
+  archives), `repair_queue` (the lifespan-owned replay repair queue), and
+  `replay_indicators` (replay chart indicator overlays). The package
+  carries a lazy public surface (`from service.analytics import ...`);
+  production code outside the context uses only the public surface, while
+  member modules import siblings directly and tests use deep paths. The
+  repair queue stays a separate module so its name cannot shadow the
+  public `replay_repair_queue` instance; replay consolidation is
+  scheduled for Phase 6. See the
+  [backend target architecture](designs/backend-target-architecture.md)
+  and the [analytics reference](reference-analytics.md).
+- **~14 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The `ai_*` prefix group moved into
-  `service/autopilot/trust/` in Phase 5g.
+  `service/autopilot/trust/` in Phase 5g and the analytics/replay
+  modules moved into `service/analytics/` in Phase 5h.
   This flat namespace is the backend's main structural pressure
   point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
@@ -311,7 +331,7 @@ have blast radius:
 | `Trades` | `service/ledger/trades.py` | 41 | 1,029 | Trade queries/pagination |
 | `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
 | `Config` | `service/config/settings.py` | 33 | 845 | DB-persisted config singleton |
-| `Statistic` | `service/statistic.py` | 31 | 898 | Analytics/timeline |
+| `Statistic` | `service/analytics/performance.py` | 31 | 957 | Analytics/timeline |
 
 Market data flows through the watcher into candles and tickers — see
 [How market data flows](explanation-market-data.md).
@@ -378,7 +398,9 @@ modules into `service/orchestration/` (4 modules + lazy surface),
 bringing the flat count to 30. Phase 5g moved the ten flat
 autopilot and AI Trust modules into `service/autopilot/` (5 modules
 + the internal `trust/` subpackage with 5 modules + lazy surface),
-bringing the flat count to 20. Re-run the scan before citing
+bringing the flat count to 20. Phase 5h moved the six flat analytics
+and replay modules into `service/analytics/` (6 modules + lazy
+surface), bringing the flat count to 14. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:

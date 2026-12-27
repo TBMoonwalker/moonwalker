@@ -7,8 +7,8 @@ from typing import Any
 
 import model
 import pytest
+from service.analytics import Statistic
 from service.marketdata.housekeeper import Housekeeper
-from service.statistic import Statistic
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
 
@@ -203,7 +203,9 @@ async def test_timeline_cache_expires_after_ttl(tmp_path, monkeypatch) -> None:
         await _seed_history([(timedelta(hours=1), 10.0, 100.0)])
         statistic = Statistic()
         builds = _instrument_builds(statistic)
-        monkeypatch.setattr("service.statistic.TIMELINE_CACHE_TTL_SECONDS", 0)
+        monkeypatch.setattr(
+            "service.analytics.performance.TIMELINE_CACHE_TTL_SECONDS", 0
+        )
 
         await statistic.get_profit_overall_timeline()
         await statistic.get_profit_overall_timeline()
@@ -290,7 +292,7 @@ async def test_timeline_query_error_is_not_cached(tmp_path, monkeypatch) -> None
             def get_connection(_alias: str) -> Any:
                 return _BrokenConnection()
 
-        monkeypatch.setattr("service.statistic.Tortoise", _BrokenTortoise)
+        monkeypatch.setattr("service.analytics.performance.Tortoise", _BrokenTortoise)
 
         assert await statistic.get_profit_overall_timeline() == []
         assert await statistic.get_profit_overall_timeline() == []

@@ -11,8 +11,9 @@ or withheld.
 For the dashboard streams inventory and log locations see
 [operations](operations.md); for AI Trust calibration see
 [ai-trust](ai-trust.md). Implementation:
-[analytics.py](../backend/service/analytics.py),
-[statistic.py](../backend/service/statistic.py).
+[analytics/overview.py](../backend/service/analytics/overview.py)
+and [analytics/performance.py](../backend/service/analytics/performance.py)
+(the `service.analytics` package, Phase 5h).
 
 ## Analytics overview
 

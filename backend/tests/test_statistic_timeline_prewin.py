@@ -17,7 +17,7 @@ from typing import Any
 import model
 import pandas as pd
 import pytest
-from service.statistic import Statistic
+from service.analytics import Statistic
 from tortoise import Tortoise
 
 # A rebuild instant on the 15-minute grid (zero microsecond) and one with a

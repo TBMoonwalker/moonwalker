@@ -321,3 +321,87 @@ async def test_default_runtime_services_deliver_balance_hints(monkeypatch) -> No
     finally:
         accumulation_input_notifications.detach(owner)
     assert not accumulation_input_notifications.connected
+
+
+def _fake_accumulation_runtime(*, ready, report, currency="USDC"):
+    """Stand in for AccumulationRuntime at the reader seam.
+
+    Value: protects=the analytics performance reader from depending on
+        runtime objects; fails_when=activate stops binding the reader or
+        the reader stops checking readiness on demand;
+        seam=the public analytics reader (no DB); no_claim=valuation math.
+    """
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    return SimpleNamespace(
+        ready=ready,
+        adapter=SimpleNamespace(config_provider=lambda: {"currency": currency}),
+        performance=AsyncMock(return_value=report),
+    )
+
+
+@pytest.mark.asyncio
+async def test_performance_reader_absent_without_active_accumulation() -> None:
+    from service.analytics import read_accumulation_performance
+
+    reset_runtime_services_for_testing()
+    try:
+        assert await read_accumulation_performance() is None
+        services = build_runtime_services()
+        activate_runtime_services(services)
+        assert await read_accumulation_performance() is None
+    finally:
+        deactivate_runtime_services(services)
+        reset_runtime_services_for_testing()
+    assert await read_accumulation_performance() is None
+
+
+@pytest.mark.asyncio
+async def test_performance_reader_skips_unready_runtime_until_ready() -> None:
+    """Repair-only startup binds an unready runtime that contributes nothing."""
+    from service.analytics import read_accumulation_performance
+
+    reset_runtime_services_for_testing()
+    runtime = _fake_accumulation_runtime(
+        ready=False, report={"complete": True, "by_quote": []}
+    )
+    services = build_runtime_services(accumulation=runtime)
+    activate_runtime_services(services)
+    try:
+        assert await read_accumulation_performance() is None
+        runtime.ready = True
+        snapshot = await read_accumulation_performance()
+        assert snapshot is not None
+        assert snapshot.report == {"complete": True, "by_quote": []}
+        assert snapshot.quote_currency == "USDC"
+    finally:
+        deactivate_runtime_services(services)
+        reset_runtime_services_for_testing()
+
+
+@pytest.mark.asyncio
+async def test_performance_reader_replacement_and_stale_shutdown() -> None:
+    from service.analytics import read_accumulation_performance
+
+    reset_runtime_services_for_testing()
+    first = _fake_accumulation_runtime(ready=True, report={"tag": "first"})
+    second = _fake_accumulation_runtime(
+        ready=True, report={"tag": "second"}, currency="USDT"
+    )
+    first_services = build_runtime_services(accumulation=first)
+    second_services = build_runtime_services(accumulation=second)
+    try:
+        activate_runtime_services(first_services)
+        assert (await read_accumulation_performance()).report == {"tag": "first"}
+        activate_runtime_services(second_services)
+        snapshot = await read_accumulation_performance()
+        assert snapshot.report == {"tag": "second"}
+        assert snapshot.quote_currency == "USDT"
+        # A stale shutdown of the replaced graph must not unbind the new one.
+        deactivate_runtime_services(first_services)
+        assert (await read_accumulation_performance()).report == {"tag": "second"}
+    finally:
+        deactivate_runtime_services(second_services)
+        reset_runtime_services_for_testing()
+    assert await read_accumulation_performance() is None

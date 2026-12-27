@@ -2,97 +2,118 @@
 
 ## Next up
 
-### Backend refactor Phase 5g — autopilot and AI Trust
+### Backend refactor Phase 5h — analytics
 
-**Implemented locally** on `codex/phase-5g-autopilot` from `330b2eb1`
-(focused verification: 363 tests pass — the 345-test baseline plus 18
-new autopilot package guards; full backend suite: 3,748 pass). Full
-`ci.sh` with E2E, PR, merge SHA and CI/CodeQL records remain for the
-ship step.
-Move ten modules in one behavior-preserving PR using the
-[approved mapping](docs/designs/backend-target-architecture.md#module-mapping).
-Keep `service.autopilot` as the public import path. Preserve trading policy,
-signal admission, provider behavior, persisted records and API responses.
+**Implemented** on `codex/phase-5h-analytics` from `a218d075` and
+shipping via `/gstack-ship` (focused verification: 548 tests pass — the
+525-test baseline plus 23 new reader/package-guard tests; mypy clean;
+ship Step 5: backend lane 3,776 tests pass, pregate lanes including the
+selected `ci.sh` checks and dependency audits pass; three pre-landing
+review passes, last clean at the shipped tree). Full `ci.sh` with E2E
+(`MOONWALKER_RUN_E2E=1`), PR, merge SHA and CI/CodeQL records remain
+for the ship step.
+Move six sources into `service.analytics` and remove both statistics
+lookups of the active accumulation runtime. Preserve reporting, backtest
+and replay behavior. See the [target mapping](docs/designs/backend-target-architecture.md#module-mapping)
+and [analytics reference](docs/reference-analytics.md).
 
-| From `backend/service/` | To `backend/service/autopilot/` | Behavior to preserve |
+**Proposed Phase 5h layout** — The target map shows five final modules.
+The migration schedule reserves replay consolidation for Phase 6. Keep
+the repair queue separate as `repair_queue.py` for now so its module name
+cannot shadow the public `replay_repair_queue` instance.
+
+| From `backend/service/` | To `backend/service/analytics/` | Behavior to preserve |
 | --- | --- | --- |
-| `autopilot.py` | `mode.py` | Mode transitions, thresholds and entry sizing |
-| `autopilot_runtime.py` | `mode_runtime.py` | Shared state, injection and change detection |
-| `green_phase.py` | `green_phase.py` | Balance notifications, available quote override and service lifecycle |
-| `green_phase_logic.py` | `green_phase_logic.py` | Confirmation cycles, reserve checks and locked-fund limits |
-| `autopilot_memory.py` | `memory.py` | Symbol profiles, freshness, adaptive TP and persisted snapshots |
-| `ai_trust.py` | `trust/trust.py` | Entry enforcement, prediction persistence and outcome attribution |
-| `ai_trust_analytics.py` | `trust/analytics.py` | Analytics rows and payloads |
-| `ai_trust_calibration.py` | `trust/calibration.py` | Calibration policy and scoring |
-| `ai_provider.py` | `trust/provider.py` | Provider client lifecycle and request limits |
-| `ai_work_queue.py` | `trust/work_queue.py` | Bounded work and shutdown |
+| `analytics.py` | `overview.py` | Overview statistics, AI Trust payloads and cache invalidation |
+| `statistic.py` | `performance.py` | Profit scope, timeline caching, uPNL history and dashboard refresh |
+| `backtest.py` | `backtest.py` | Validation, simulation results and shared accumulation helpers |
+| `replay_candles.py` | `replay.py` | Archive windows, live candle precedence, repair and database backfill |
+| `replay_repair_queue.py` | `repair_queue.py` | One lifespan-owned queue with capacity 128 and one worker |
+| `trade_replay_indicators.py` | `replay_indicators.py` | Trade replay indicator series and timestamps |
 
-#### Phase 5g execution plan
+#### Phase 5h execution plan
 
-1. [x] **Capture the baseline.** Run the commands below and save the matrix.
-   Inventory external symbols, module aliases, patches and source links.
-   Distinguish existing `from service.autopilot import Autopilot` callers
-   from code that needs a specific module for patching.
-2. [x] **Move the ten files** with `git mv` per the table. Replace the flat
-   `autopilot.py` with the package in the same change. Keep `trust/` internal
-   with an import-safe `__init__.py`. Use sibling imports inside the package.
-   Build the lazy public API in `autopilot/__init__.py` with matching
-   `__all__`, `TYPE_CHECKING` and `_LAZY_EXPORTS`. Leave no flat shims.
-3. [x] **Migrate callers.** Route app startup, the memory controller, DCA,
-   order persistence, signal admission, plugins, statistics and analytics
-   through `service.autopilot`. Preserve the identity of `AVAILABLE_QUOTE_UNSET`,
-   `ai_provider_client` and `ai_work_queue`. Keep provider startup, queue
-   ownership, pending attribution recovery and shutdown in `backend/app.py`.
-   Retarget test aliases and patches to their lookup sites, especially
-   `test_ai_trust.py` and `test_ai_trust_analytics.py`.
-4. [x] **Guard the package.** Replace the flat `MEMBERS["autopilot"]` entries
-   in `test_context_dependency_guards.py` with the ten dotted owner paths,
-   including `autopilot.trust.trust`. Compare the matrix. Preserve the three
-   autopilot → orders pairs and one orders → autopilot pair. Keep
-   `EXCEPTIONS` empty and add no cycles. Model `test_autopilot_package_guards.py`
-   on `test_ledger_package_guards.py`. Check cold imports, export identity,
-   typing parity and rejection of external deep imports at both package levels.
-5. [x] **Move the branch coverage floors** in `scripts/check_coverage_thresholds.py`
-   to `backend/service/autopilot/trust/`. Keep **71%** on `trust.py`,
-   **95%** on `analytics.py` and **90%** on `calibration.py`. Remove the old
-   keys. Re-run the commands below. The autopilot wildcard includes the new guards.
-6. [ ] **Verify and close.** Check for stale paths. Update the target map,
-   [current architecture](docs/explanation-backend-architecture.md), `AGENTS.md`
-   and links in [Autopilot Memory](docs/explanation-autopilot-memory.md),
-   [AI Trust](docs/ai-trust.md), [signal admission](docs/explanation-signal-admission.md)
-   and [development](docs/development.md). Run
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before Phase 5h (analytics).
+1. [x] **Pin the baseline.** Run the commands below and save the dependency
+   matrix. Trace `Statistic._accumulation_history` and the profit calculation
+   in `_get_profit_base`. Add characterization tests for absent,
+   unready and replaced runtimes, mixed quotes and incomplete reports before
+   changing the two reads. Inventory external names, local imports and patches.
+2. [x] **Remove analytics → entry.** The proposed design exposes a typed
+   performance reader from analytics. Bind it in `activate_runtime_services`
+   and clear it only when the matching graph deactivates. Have the entry
+   layer supply the ready runtime's report and configured quote currency
+   on demand. Keep runtime objects out of analytics. Ensure existing
+   `Statistic()` instances in DCA and plugins see the current reader too.
+   Preserve read timing, error handling and cache behavior. Test replacement,
+   stale shutdown and repair-only startup through the real lifecycle.
+3. [x] **Move the six files** with `git mv` per the table. Replace flat
+   `analytics.py` with a lazy package in the same change. Align `__all__`,
+   `TYPE_CHECKING` and `_LAZY_EXPORTS`. Use sibling imports internally.
+   Preserve `from service.analytics import Analytics`. Retarget the module
+   alias in `test_analytics.py` to the overview owner and update the
+   runtime getter patch in `test_accumulation_accounting.py` to exercise
+   the new reader. Leave no flat forwarding modules.
+4. [x] **Migrate callers.** Route app and runtime services, controllers,
+   database, orders, DCA, accumulation, signals and plugins through the
+   public API. Keep the queue shared by app and order persistence. Verify
+   cold imports of database and analytics in both orders. Defer the
+   database backfill ownership review to Phase 6. Retarget replay patches
+   and the private helper import in `test_watcher_ohlcv_merge.py`.
+5. [x] **Enforce boundaries.** In `test_context_dependency_guards.py` replace
+   the six flat `MEMBERS["analytics"]` entries with the six dotted owners.
+   Remove only `("analytics", "entry")` from `BIDIRECTIONAL`. Reject direct
+   and function-local imports back into entry. Update the D5 fixtures to
+   `service.analytics.replay` and keep orchestration inaccessible. Compare
+   the matrix, preserving entry → analytics and keeping `EXCEPTIONS` empty.
+   Add `test_analytics_package_guards.py` following the autopilot guards.
+   Check lazy loading, owner identity, typing parity and external deep imports.
+6. [ ] **Verify and close.** Re-run the commands below with the new guards
+   included by the analytics wildcard. No individual floor moves. Keep the
+   95% floor on `autopilot/trust/analytics.py`. Check for stale paths and
+   update the target map, [current architecture](docs/explanation-backend-architecture.md),
+   [market data guide](docs/explanation-market-data.md), analytics reference,
+   [delta loading design](docs/designs/delta-loading.md) and `AGENTS.md`.
+   Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record
+   the PR, merge SHA and green main CI and CodeQL before Phase 5i (operations).
 
-**Acceptance checks** — Use isolated fixtures and fake provider responses.
+**Acceptance checks** — Use the following suites under `backend/tests/`.
 
-- [ ] Constructing a second autopilot preserves shared thresholds. Injected
-  state remains isolated. Passing an available quote avoids an exchange read.
-- [ ] Fresh and stale memory produce the same admission, sizing and TP
-  decisions as before. Green phase still respects confirmation and reserves.
-- [ ] Disabled, malformed, unscored and scored predictions preserve existing
-  enforcement decisions. A filled entry persists its evaluation once.
-  Verify outcome recovery, analytics and calibration against the same fixtures.
-- [ ] Importing the package starts no tasks. Startup and shutdown use the
-  same client and queue as AI Trust. Queue saturation stays bounded.
+| Tests | Required evidence |
+| --- | --- |
+| `test_accumulation_accounting.py`, `test_runtime_services.py`, `test_app_startup.py` | Merge only complete single-quote data. Check history and current totals independently. Preserve DCA subtotals on unavailable valuation and incomplete scope for unverified manual stops. |
+| `test_analytics.py`, `test_statistic_*.py`, `test_trades_delete_invalidation.py` | Preserve timeline windows, concurrent refresh, strict read failures and invalidation after trade changes. |
+| `test_backtest.py`, `test_accumulation_backtest.py`, `test_trade_replay_indicators.py` | Preserve strategy validation, execution results and indicator alignment. |
+| `test_trade_replay_archive.py`, `test_order_persistence.py`, `test_database_init_regression.py` | Preserve inclusive replay endpoints, live-row precedence, archive repair and backfill without duplicate work. |
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-The baseline on `330b2eb1` passed 345 tests before the move.
+The baseline on `a218d075` passed 525 tests before the move.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q -rs backend/tests/test_autopilot*.py backend/tests/test_ai_*.py \
-    backend/tests/test_{green_phase,analytics,app_startup,context_dependency_guards}.py \
-    backend/tests/test_signal_*.py backend/tests/test_csv_signal_basis.py \
-    backend/tests/test_dca_{exit_price_guard,tp_spike_confirmation,trailing_tp_state}.py \
-    backend/tests/test_manual_orders_{cancel,exposure,limit}.py \
-    backend/tests/test_orders_{durable_placement,pause_controls}.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_analytics*.py \
+    backend/tests/test_statistic_*.py backend/tests/test_trade_replay_*.py \
+    backend/tests/test_{backtest,shared_strategy_conditions,watcher_ohlcv_merge}.py \
+    backend/tests/test_accumulation_{accounting,api,backtest,replay}.py \
+    backend/tests/test_{runtime_services,app_startup,context_dependency_guards}.py \
+    backend/tests/test_{database_init_regression,order_persistence,trades_delete_invalidation}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 5g — autopilot and AI Trust
+
+**Complete** — [PR #256](https://github.com/TBMoonwalker/moonwalker/pull/256)
+merged at `a218d075`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52145754465)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52145754610)
+passed on `main`.
+
+The ten modules now live under `backend/service/autopilot/` with a lazy
+public API. The 71%, 95% and 90% branch floors follow `trust/trust.py`,
+`trust/analytics.py` and `trust/calibration.py` respectively. See
+`test_autopilot_package_guards.py` and the [AI Trust guide](docs/ai-trust.md).
 
 ### Backend refactor Phase 5f — orchestration
 

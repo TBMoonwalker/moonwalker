@@ -6,7 +6,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
 from service.accumulation.notifications import accumulation_input_notifications
-from service.analytics import Analytics
+from service.analytics import (
+    AccumulationPerformanceReader,
+    AccumulationPerformanceSnapshot,
+    Analytics,
+    Statistic,
+    TradeReplayIndicatorService,
+    bind_accumulation_performance_reader,
+    unbind_accumulation_performance_reader,
+)
 from service.backup_restore import BackupService
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.ledger import Trades
@@ -20,8 +28,6 @@ from service.orders.placement.recovery_entry import (
     entry_for_lifecycle,
 )
 from service.orders.placement.repair import PlacementRepairService
-from service.statistic import Statistic
-from service.trade_replay_indicators import TradeReplayIndicatorService
 
 if TYPE_CHECKING:
     from service.accumulation.runtime import AccumulationRuntime
@@ -135,10 +141,42 @@ def build_runtime_services(
     )
 
 
+def _accumulation_performance_reader(
+    runtime: AccumulationRuntime,
+) -> AccumulationPerformanceReader:
+    """Supply the ready runtime's valuation on demand, without leaking it.
+
+    The reader checks readiness at read time, so a runtime that stops
+    being ready after its graph activates stops contributing immediately,
+    and the currency is read from the same configuration source as before
+    the analytics package seam.
+    """
+
+    class _RuntimePerformanceReader:
+        async def read(self) -> AccumulationPerformanceSnapshot | None:
+            if not runtime.ready:
+                return None
+            report = await runtime.performance()
+            currency = str(
+                runtime.adapter.config_provider().get("currency", "")
+            ).upper()
+            return AccumulationPerformanceSnapshot(
+                report=report, quote_currency=currency
+            )
+
+    return _RuntimePerformanceReader()
+
+
 def activate_runtime_services(services: RuntimeServices) -> None:
     """Expose the ready lifespan graph to controllers."""
     global _active_services
     _active_services = services
+    bind_accumulation_performance_reader(
+        _accumulation_performance_reader(services.accumulation)
+        if services.accumulation is not None
+        else None,
+        owner=services,
+    )
 
 
 def deactivate_runtime_services(services: RuntimeServices) -> None:
@@ -146,6 +184,9 @@ def deactivate_runtime_services(services: RuntimeServices) -> None:
     global _active_services
     if _active_services is services:
         _active_services = None
+    # Unbinding is owner-gated in analytics, so a stale graph's shutdown
+    # cannot clear a newer graph's reader.
+    unbind_accumulation_performance_reader(services)
 
 
 def get_runtime_services() -> RuntimeServices:
@@ -176,6 +217,7 @@ def reset_runtime_services_for_testing() -> None:
     global _compatibility_services
     _active_services = None
     _compatibility_services = None
+    unbind_accumulation_performance_reader()
 
 
 class RuntimeServiceProxy(Generic[ServiceT]):

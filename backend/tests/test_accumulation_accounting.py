@@ -1132,7 +1132,13 @@ async def test_closed_native_performance_survives_holding_deletion(accounting_db
 async def test_statistics_combines_verified_native_returns_without_double_counting_cost(
     accounting_db, monkeypatch
 ):
-    from service.statistic import Statistic
+    from service.analytics import Statistic
+    from service.runtime_services import (
+        activate_runtime_services,
+        build_runtime_services,
+        deactivate_runtime_services,
+        reset_runtime_services_for_testing,
+    )
 
     await _buy()
     await _persist(_order(fees=[{"currency": "USDC", "cost": "1"}]))
@@ -1142,15 +1148,22 @@ async def test_statistics_combines_verified_native_returns_without_double_counti
     owner = SimpleNamespace(
         ready=True, adapter=adapter, performance=AsyncMock(return_value=report)
     )
-    monkeypatch.setattr(
-        "service.runtime_services.get_active_accumulation_runtime", lambda: owner
-    )
-    statistic = Statistic()
-    monkeypatch.setattr(statistic, "_get_sum_value", AsyncMock(return_value=3))
-    monkeypatch.setattr(statistic, "_get_profit_rows_since", AsyncMock(return_value=[]))
-    monkeypatch.setattr(statistic, "_store_upnl_snapshot", AsyncMock())
-    await statistic.invalidate_profit_caches()
-    result = await statistic._get_profit_base_cached()
+    # Bind through the real lifespan graph, as app.py does; a Statistic
+    # constructed after activation must see the bound reader.
+    services = build_runtime_services(accumulation=owner)
+    activate_runtime_services(services)
+    try:
+        statistic = Statistic()
+        monkeypatch.setattr(statistic, "_get_sum_value", AsyncMock(return_value=3))
+        monkeypatch.setattr(
+            statistic, "_get_profit_rows_since", AsyncMock(return_value=[])
+        )
+        monkeypatch.setattr(statistic, "_store_upnl_snapshot", AsyncMock())
+        await statistic.invalidate_profit_caches()
+        result = await statistic._get_profit_base_cached()
+    finally:
+        deactivate_runtime_services(services)
+        reset_runtime_services_for_testing()
     assert (
         result["performance_complete"] and result["performance_scope"] == "all_trades"
     )

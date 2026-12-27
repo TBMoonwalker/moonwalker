@@ -156,7 +156,8 @@ backend/
     autopilot/                          autopilot + AI trust (10 files)
       mode.py  mode_runtime.py  green_phase.py  green_phase_logic.py  memory.py
       trust/{trust,analytics,calibration,provider,work_queue}.py
-    analytics/                          analytics + backtest + replay (6 files → 5 modules)
+    analytics/                          analytics + backtest + replay (6 files → 6 modules, Phase 5h)
+      overview.py  performance.py  backtest.py  replay.py  repair_queue.py  replay_indicators.py
     operations/                         operations (3 files → 2 modules)
     infra/                              shared infrastructure (8 files)
     dca/                                UNCHANGED package (+ sell_fallback.py joins)
@@ -311,7 +312,7 @@ directly or through the public package. No coverage floor was migrated:
 no watcher file carried one.
 
 **Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
-`replay_candles.py` no longer import `watcher_runtime`. Both read through
+`analytics/replay.py` no longer import `watcher_runtime`. Both read through
 the marketdata-owned snapshot seam in `marketdata/live_candles.py`
 (`service.marketdata.get_live_candle_snapshot`, with
 `bind_live_candle_reader` / `unbind_live_candle_reader`), exposed through
@@ -549,10 +550,19 @@ module, and its members are exported through `service.autopilot`.
 | Source (LOC) | Target |
 |---|---|
 | `analytics.py` (469) | `analytics/overview.py` |
-| `statistic.py` (898) | `analytics/performance.py` (`Statistic`) |
+| `statistic.py` (898) | `analytics/performance.py` (`Statistic`, +typed accumulation-performance reader) |
 | `backtest.py` (1,203) | `analytics/backtest.py` |
-| `replay_candles.py` (405) + `replay_repair_queue.py` (17) | `analytics/replay.py` (consolidated) |
+| `replay_candles.py` (405) | `analytics/replay.py` |
+| `replay_repair_queue.py` (17) | `analytics/repair_queue.py` (kept separate so its name cannot shadow the public `replay_repair_queue` instance) |
 | `trade_replay_indicators.py` (358) | `analytics/replay_indicators.py` |
+
+Phase 5h (landed on `codex/phase-5h-analytics`): six files moved 1:1 with a
+lazy public surface and no coverage-floor moves. Replay consolidation into
+one `replay.py` remains a Phase 6 slice. The two
+`get_active_accumulation_runtime` reads in `performance.py` were replaced by
+the typed `AccumulationPerformanceReader` seam bound in
+`activate_runtime_services` (entry layer) and cleared only when the matching
+graph deactivates; the `analytics → entry` bidirectional pair is removed.
 
 ### `service/operations/` (Phase 5)
 
@@ -686,7 +696,7 @@ context that `model` may import.
 
 ### Observed bidirectional dependencies
 
-The fixture pins these 14 pairs under the D5 mapping (baseline `c739bf73`;
+The fixture pins these 13 pairs under the D5 mapping (baseline `c739bf73`;
 the `ledger → orders` pair was removed 2026-12-20 when Phase 4 #7 made that
 edge one-way, the `accumulation ↔ orders` pair was removed 2026-12-22 when
 Phase 4 #5 made that edge one-way, the `dca ↔ orders` pair was removed
@@ -694,7 +704,9 @@ Phase 4 #5 made that edge one-way, the `dca ↔ orders` pair was removed
 `marketdata ↔ orchestration` pair was removed 2026-12-26 when the
 live-candle snapshot seam removed the marketdata → orchestration edge;
 the analytics → orchestration edge from `replay_candles` left the matrix
-in the same change). Each row lists
+in the same change, and the `analytics ↔ entry` pair was removed in
+Phase 5h when the accumulation-performance reader seam replaced the two
+runtime lookups). Each row lists
 the partners that have not appeared in an earlier row. Review any added or
 removed pair when updating `BIDIRECTIONAL`. A pair describes dependencies
 between contexts and need not be a Python import cycle.
@@ -702,7 +714,7 @@ between contexts and need not be a Python import cycle.
 | Context | Partners |
 |---|---|
 | accumulation | analytics, config, signals, strategies |
-| analytics | dca, entry, infra, orders |
+| analytics | dca, infra, orders |
 | autopilot | orders |
 | config | dca, signals |
 | controller | entry |
@@ -728,10 +740,11 @@ between contexts and need not be a Python import cycle.
   live-candle seam. Account for `ath` and `data` importing exchange,
   `housekeeper` reading trades, and `indicators` importing strategy
   conditions before enforcing the target rules.
-- **Analytics and infrastructure.** `statistic` reads runtime services at two
-  call sites (one module pair). Phase 5 replaces those reads with persisted
-  state or an explicit interface. Review `database` → `replay_candles` in
-  the Phase 6 database split.
+- **Analytics and infrastructure.** The two `statistic` reads of runtime
+  services were replaced in Phase 5h by the typed accumulation-performance
+  reader bound by the entry layer (`activate_runtime_services`); analytics
+  no longer imports entry. Review `database` → `analytics/replay` in the
+  Phase 6 database split.
 - **Configuration.** Phase 6 separates mode validation and strategy/signal
   serialization. Include `config/views.py` → `dca.recovery_sizing` in that review.
 
@@ -763,8 +776,12 @@ wiring parity, logger ownership).
   public-surface-only guards in
   `backend/tests/test_signal_package_guards.py`; 5d: the `strategies`
   lazy-surface resolution, cold-import, and public-surface-only guards in
-  `backend/tests/test_strategy_package_guards.py`; the context matrix
-  and two-way pairs are unchanged).
+  `backend/tests/test_strategy_package_guards.py`; 5e: the `ledger`
+  guards; 5f: the `orchestration` guards; 5g: the `autopilot` guards;
+  5h: the `analytics` lazy-surface, singleton-identity, import-order,
+  and public-surface-only guards in
+  `backend/tests/test_analytics_package_guards.py`, plus the removal of
+  the `analytics → entry` pair from the context matrix).
 - **Phase 6:** god-class split guards (wiring parity, single log-file handler
   ownership — the `dca/` guard pattern).
 
@@ -830,7 +847,10 @@ contain multiple slices; the TODO entries schedule them.
    migrated) landed on `codex/phase-5f-orchestration`.
    Slice 5g (`autopilot`, 10 files moved 1:1 + lazy surface, ★95/★90/★71 floors
    migrated to `autopilot/trust/{analytics,calibration,trust}.py`)
-   landed on `codex/phase-5g-autopilot`.
+   landed on `codex/phase-5g-autopilot`. Slice 5h (`analytics`, 6 files
+   moved 1:1 + lazy surface, no floor moves, accumulation-performance
+   reader seam removing the `analytics → entry` pair) landed on
+   `codex/phase-5h-analytics`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →

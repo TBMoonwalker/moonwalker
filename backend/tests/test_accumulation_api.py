@@ -554,7 +554,7 @@ async def test_stopped_order_history_retains_exact_cumulative_evidence_without_s
 async def test_accumulation_suppresses_unverified_legacy_performance_and_chart_samples(
     status_db,
 ):
-    from service.statistic import Statistic
+    from service.analytics import Statistic
 
     statistic = Statistic()
     await model.OpenTrades.create(symbol="ETH/USDC", profit=2, cost=10)
