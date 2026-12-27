@@ -9,7 +9,7 @@ from service.config import (
     parse_denylist_tokens,
     to_base_token,
 )
-from service.filter import Filter
+from service.signals.filter import Filter
 from tortoise import Tortoise
 
 

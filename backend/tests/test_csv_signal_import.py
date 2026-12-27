@@ -1,8 +1,8 @@
 from typing import Any
 
 import pytest
-import service.csv_signal_import as csv_import_module
-from service.csv_signal_import import CSVSignalImportService
+import service.signals.csv_import as csv_import_module
+from service.signals.csv_import import CSVSignalImportService
 
 
 class _DummyFilter:

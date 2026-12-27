@@ -11,7 +11,6 @@ from typing import Any
 import ccxt.async_support as ccxt
 import model
 from helper.async_completion import finish_before_cancellation
-from service import signal_runtime
 from service.accumulation.commands import AccumulationCommandResult
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
 from service.accumulation.exchange import (
@@ -27,6 +26,7 @@ from service.accumulation.lifecycle import (
 from service.accumulation.staged_entry import StagedEntryCommand, stage_entry_command
 from service.orders.admission.trading_controls import is_global_trading_paused
 from service.orders.contracts.order_requests import normalize_order_symbol
+from service.signals import get_active_open_symbols, pending_admission_boundary
 from service.strategy_runtime import load_accumulation_strategy_version
 
 
@@ -146,7 +146,7 @@ class AccumulationEntryService:
         operation_id = "entry-" + hashlib.sha256(identity.encode()).hexdigest()[:56]
         # Share ordinary signal admission's reservation boundary. No exchange reads
         # occur while this lock is held; validating activations already occupy slots.
-        async with signal_runtime._PENDING_ADMISSION_LOCK:
+        async with pending_admission_boundary() as pending:
             if self.adapter.config() != config:
                 raise AccumulationStateError("Entry configuration changed.")
             existing = await model.AccumulationActivation.get_or_none(symbol=symbol)
@@ -167,10 +167,7 @@ class AccumulationEntryService:
                     prior.operation_id if prior else None,
                     "STOPPED" if existing.state == "stopped" else "ALREADY_REGISTERED",
                 )
-            occupied = (
-                set(await signal_runtime.get_active_open_symbols())
-                | signal_runtime._PENDING_ADMISSION_SYMBOLS
-            )
+            occupied = set(await get_active_open_symbols()) | pending.pending_symbols
             if symbol in occupied:
                 raise AccumulationStateError("Symbol is already managed or reserved.")
             if len(occupied) >= config["max_bots"]:

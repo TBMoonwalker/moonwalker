@@ -3,9 +3,9 @@ import types
 
 import model
 import pytest
-import service.signal_runtime as signal_runtime_module
+import service.signals.admission as signal_runtime_module
 from service.autopilot_memory import SymbolAdmissionProfile
-from service.signal_runtime import (
+from service.signals.admission import (
     SignalAdmissionBatch,
     SignalAdmissionDecision,
     SignalAdmissionLease,
@@ -100,6 +100,59 @@ def test_build_common_runtime_settings_treats_false_string_lists_as_empty() -> N
 def test_resolve_max_bots_log_interval_clamps_invalid_values() -> None:
     assert resolve_max_bots_log_interval({"max_bots_log_interval_sec": "0"}) == 1.0
     assert resolve_max_bots_log_interval({"max_bots_log_interval_sec": "bad"}) == 60.0
+
+
+# Value: protects=pending_admission_boundary sharing the single admission
+#     lock and reservation set through a live, read-only view;
+#     fails_when=the view snapshots at entry, __contains__/__len__ drift
+#     from the live set, pending_symbols returns the mutable set itself,
+#     or the lock is not held for the whole body / not released on
+#     exception; why_new=Phase 5c added this seam for accumulation entry
+#     but only exercised pending_symbols on the happy path;
+#     seam=none (module globals monkeypatched, as in _entry_service).
+@pytest.mark.asyncio
+async def test_pending_admission_boundary_exposes_live_read_only_view(
+    monkeypatch,
+) -> None:
+    reservations = {"BTC/USDC"}
+    lock = asyncio.Lock()
+    monkeypatch.setattr(
+        signal_runtime_module, "_PENDING_ADMISSION_SYMBOLS", reservations
+    )
+    monkeypatch.setattr(signal_runtime_module, "_PENDING_ADMISSION_LOCK", lock)
+
+    async with signal_runtime_module.pending_admission_boundary() as pending:
+        assert isinstance(pending.pending_symbols, frozenset)
+        assert pending.pending_symbols == frozenset({"BTC/USDC"})
+        assert "BTC/USDC" in pending
+        assert "ETH/USDC" not in pending
+        assert len(pending) == 1
+        snapshot = pending.pending_symbols
+        reservations.add("ETH/USDC")
+        # Live read, not a snapshot taken at entry; the earlier copy
+        # must not grow with the underlying set.
+        assert pending.pending_symbols == frozenset({"BTC/USDC", "ETH/USDC"})
+        assert len(pending) == 2
+        assert snapshot == frozenset({"BTC/USDC"})
+
+        async def _reenter():
+            async with signal_runtime_module.pending_admission_boundary() as view:
+                assert len(view) == 2
+                return view.pending_symbols
+
+        reentry = asyncio.create_task(_reenter())
+        await asyncio.sleep(0.01)
+        assert not reentry.done()
+
+    assert await asyncio.wait_for(reentry, timeout=1) == frozenset(
+        {"BTC/USDC", "ETH/USDC"}
+    )
+    assert not lock.locked()
+
+    with pytest.raises(RuntimeError, match="boom"):
+        async with signal_runtime_module.pending_admission_boundary():
+            raise RuntimeError("boom")
+    assert not lock.locked()
 
 
 class _DummyOpenTradesModel:

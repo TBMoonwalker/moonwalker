@@ -15,12 +15,12 @@ from typing import Any
 
 import helper
 from service.config import Config, parse_denylist_tokens, to_base_token
-from service.filter import Filter
 from service.orders.contracts.order_requests import normalize_order_symbol
 from service.orders.placement.intents import (
     PlacementIntentState,
     deserialize_placement_payload,
 )
+from service.signals import Filter
 
 logging = helper.LoggerFactory.get_logger("logs/orders.log", "orders")
 

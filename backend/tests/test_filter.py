@@ -2,12 +2,12 @@ import asyncio
 
 import httpx
 import pytest
-from service.filter import Filter
 from service.marketdata.coin_market_cap import (
     SNAPSHOT_MAX_STALE_SECONDS,
     SNAPSHOT_REFRESH_SECONDS,
     CoinMarketCapRankService,
 )
+from service.signals.filter import Filter
 
 
 @pytest.mark.asyncio

@@ -11,9 +11,9 @@ from service.accumulation.notifications import accumulation_input_notifications
 from service.autopilot import Autopilot
 from service.config import resolve_history_lookback_days
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.filter import Filter
 from service.marketdata import Data, Indicators
-from service.signal_runtime import (
+from service.signals import (
+    Filter,
     build_common_runtime_settings,
     execute_signal_entry_batch,
     get_active_open_symbols,

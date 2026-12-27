@@ -354,8 +354,8 @@ async def test_csv_signal_upgrade_seeds_legacy_import_identity(
     await Tortoise.generate_schemas()
 
     import model
-    from service.csv_signal_import import CSVSignalImportService
     from service.database import Database
+    from service.signals.csv_import import CSVSignalImportService
 
     csv_content = (
         "date;symbol;price;amount\n"

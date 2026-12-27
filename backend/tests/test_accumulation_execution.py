@@ -2343,7 +2343,7 @@ async def test_runtime_retry_timer_only_requeues_terminal_exchange_zero_fill(
 
 
 async def _entry_service(env, monkeypatch, *, signal="csv_signal"):
-    from service import signal_runtime
+    import service.signals.admission as signal_runtime
     from service.accumulation.entry import AccumulationEntryService
 
     adapter, _, _, config, *_ = env
@@ -2425,6 +2425,80 @@ async def test_csv_entry_adopts_exact_owned_inventory_without_fabricating_fills(
 
 
 @pytest.mark.asyncio
+async def test_csv_entry_shares_signal_admission_capacity(env, monkeypatch):
+    """A signal lease on the last slot blocks accumulation entry until release.
+
+    The signal batch runs the real admission resolver; only the memory
+    service is stubbed (as in test_signal_runtime.py) so the lease is
+    deterministic and no singleton state leaks between tests. Entry
+    performs no exchange I/O while the admission boundary is held.
+    """
+    from types import SimpleNamespace
+
+    import service.signals.admission as admission_module
+    from service.signals.admission import resolve_signal_admission_batch
+
+    service, _ = await _entry_service(env, monkeypatch)
+    _, client, _, config, *_ = env
+    config["max_bots"] = 1
+
+    class _StubMemoryService:
+        @staticmethod
+        def build_admission_profiles(symbols, *, enabled):
+            return {
+                symbol: admission_module.SymbolAdmissionProfile(
+                    symbol=symbol,
+                    memory_status="disabled",
+                    trust_direction="neutral",
+                    trust_score=None,
+                    reason_code="autopilot_disabled",
+                    uses_trust_ranking=False,
+                )
+                for symbol in symbols
+            }
+
+    async def _fake_memory_instance():
+        return _StubMemoryService()
+
+    monkeypatch.setattr(
+        admission_module.AutopilotMemoryService,
+        "instance",
+        staticmethod(_fake_memory_instance),
+    )
+
+    async def _profit():
+        return {}
+
+    async def _runtime_state(*_args, **_kwargs):
+        return {}
+
+    batch = await resolve_signal_admission_batch(
+        config,
+        SimpleNamespace(get_profit=_profit),
+        SimpleNamespace(resolve_runtime_state=_runtime_state),
+        ["BTC/USDC"],
+    )
+    try:
+        assert batch.admitted_symbols == ["BTC/USDC"]
+        assert batch.lease is not None
+        # Duplicate of the leased symbol is rejected, not staged.
+        with pytest.raises(AccumulationStateError, match="already managed or reserved"):
+            await service.csv(ENTRY_CSV)
+        # A different symbol sees the single slot as taken and waits.
+        eth_result = (await service.csv(ENTRY_CSV.replace("BTC", "ETH")))[0]
+        assert eth_result.reason == "WAIT_CAPACITY"
+        assert not await model.AccumulationActivation.all().exists()
+        assert not client.calls
+    finally:
+        await batch.release()
+    assert admission_module._PENDING_ADMISSION_SYMBOLS == set()
+    # Capacity returns once the lease is released: staging now proceeds.
+    staged = (await service.csv(ENTRY_CSV.replace("BTC", "ETH")))[0]
+    assert staged.reason in {"ENABLED", "WAIT_VALIDATION"}
+    assert await model.AccumulationActivation.filter(symbol="ETH/USDC").exists()
+
+
+@pytest.mark.asyncio
 async def test_csv_shortfall_stays_staged_until_explicit_retry(env, monkeypatch):
     service, notified = await _entry_service(env, monkeypatch)
     adapter, client, *_ = env
@@ -2498,7 +2572,7 @@ async def test_asap_registers_without_buy_and_counts_zero_inventory_slot(
     env, monkeypatch, currency
 ):
     env[3]["currency"] = currency
-    from service.signal_runtime import get_active_open_symbols
+    from service.signals.admission import get_active_open_symbols
 
     service, notified = await _entry_service(env, monkeypatch, signal="asap")
     _, client, _, config, *_ = env
@@ -2608,7 +2682,7 @@ async def test_csv_restart_does_not_reimport_or_enable_staged_inventory(
 
 @pytest.mark.asyncio
 async def test_csv_import_cannot_adopt_a_stopped_accumulation_symbol(env):
-    from service.csv_signal_import import CSVSignalImportService
+    from service.signals.csv_import import CSVSignalImportService
 
     activation, _ = await setup_activation(env)
     activation.state = "stopped"
@@ -3630,8 +3704,8 @@ async def test_demo_inventory_cannot_be_rebound_into_live_ownership(env, action)
 async def test_demo_signal_loader_runs_asap_registration_and_strategy_buy(
     env, monkeypatch
 ):
-    from service.signal import Signal
-    from service.signal_runtime import get_active_open_symbols
+    from service.signals.admission import get_active_open_symbols
+    from service.signals.runner import Signal
 
     adapter, client, clock, config, *_ = env
     await _entry_service(env, monkeypatch, signal="asap")
@@ -3661,7 +3735,7 @@ async def test_demo_signal_loader_runs_asap_registration_and_strategy_buy(
 async def test_asap_reload_cancellation_during_sqlite_begin_keeps_database_available(
     env, monkeypatch, begin_number
 ):
-    from service.signal import Signal
+    from service.signals.runner import Signal
     from tortoise.backends.sqlite.client import SqliteTransactionWrapper
     from tortoise.connection import connections
 
@@ -6006,7 +6080,7 @@ async def test_fee_aware_csv_does_not_trust_missing_or_inconsistent_origin(
 async def test_classic_csv_fee_import_persists_net_coins_and_fee_inclusive_cost(
     env, fields, quantity, cost, fee
 ):
-    from service.csv_signal_import import CSVSignalImportService
+    from service.signals.csv_import import CSVSignalImportService
 
     content = (
         "date;symbol;price;amount;fee;fee_currency;amount_type;fee_quote_value\n1970-01-02;BTC/USDC;60;"

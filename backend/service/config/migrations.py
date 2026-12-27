@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from model import AppConfig, ConfigMigration
-from service.signal_settings import SignalSettingsError, serialize_signal_settings
+from service.signals import SignalSettingsError, serialize_signal_settings
 from tortoise.transactions import in_transaction
 
 SIGNAL_SETTINGS_MIGRATION_VERSION = "2026-07-signal-settings-v1"

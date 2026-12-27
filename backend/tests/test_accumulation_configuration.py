@@ -12,13 +12,13 @@ from service.accumulation import runtime as accumulation_runtime
 from service.accumulation.lifecycle import AccumulationLifecycleService
 from service.accumulation.strategy import build_accumulation_strategy_document
 from service.config import Config
-from service.csv_signal_import import CSVSignalImportService
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.contracts.lifecycle_routing import (
     LifecycleRoute,
     load_lifecycle_route,
 )
 from service.orders.maintenance import TradingMaintenanceBarrier
+from service.signals.csv_import import CSVSignalImportService
 from tortoise import Tortoise
 
 

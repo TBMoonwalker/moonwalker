@@ -4,7 +4,7 @@ import types
 import model
 import pytest
 import signals.sym_signals as sym_module
-from service.signal_runtime import SignalAdmissionBatch, SignalAdmissionDecision
+from service.signals.admission import SignalAdmissionBatch, SignalAdmissionDecision
 from signals.sym_signals import SignalPlugin
 
 

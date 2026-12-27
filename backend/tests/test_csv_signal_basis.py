@@ -11,7 +11,6 @@ from helper.utils import Utils
 from service.autopilot import ResolvedTradingPolicy
 from service.backup_restore import BackupService
 from service.config import Config
-from service.csv_signal_import import CSVSignalImportService
 from service.database import Database
 from service.dca import Dca
 from service.dca.math import calculate_average_entry_price
@@ -21,6 +20,7 @@ from service.dca.recovery_sizing import (
     calculate_projected_average_price,
     calculate_recovery_sizing,
 )
+from service.signals.csv_import import CSVSignalImportService
 from service.trades import Trades
 from tortoise import Tortoise
 

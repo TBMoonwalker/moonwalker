@@ -3,6 +3,8 @@
 import asyncio
 import json
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Protocol, Sequence
 
@@ -12,14 +14,50 @@ from service.autopilot import Autopilot
 from service.autopilot_memory import AutopilotMemoryService, SymbolAdmissionProfile
 from service.config import resolve_timeframe
 from service.orders.admission.trading_controls import is_global_trading_paused
-from service.signal_settings import canonicalize_signal_settings
 from service.statistic import Statistic
 from service.trading import BuyIntent
+
+from .settings import canonicalize_signal_settings
 
 logging = helper.LoggerFactory.get_logger("logs/signal.log", "signal")
 
 _PENDING_ADMISSION_SYMBOLS: set[str] = set()
 _PENDING_ADMISSION_LOCK = asyncio.Lock()
+
+
+class PendingAdmissionView:
+    """Read-only view of pending admission reservations.
+
+    Valid only while ``pending_admission_boundary`` holds the shared lock:
+    the view reads the live reservation set on each access, so callers see
+    the state at the point they read it, never a stale snapshot.
+    """
+
+    @property
+    def pending_symbols(self) -> frozenset[str]:
+        """Return a copy of the currently reserved symbols."""
+        return frozenset(_PENDING_ADMISSION_SYMBOLS)
+
+    def __contains__(self, symbol: object) -> bool:
+        """Return whether a symbol is currently reserved."""
+        return symbol in _PENDING_ADMISSION_SYMBOLS
+
+    def __len__(self) -> int:
+        """Return the number of currently reserved symbols."""
+        return len(_PENDING_ADMISSION_SYMBOLS)
+
+
+@asynccontextmanager
+async def pending_admission_boundary() -> AsyncIterator[PendingAdmissionView]:
+    """Hold the shared admission lock and expose a read-only pending view.
+
+    External callers (accumulation entry) share the single lock and
+    reservation set owned here without touching the private state; the
+    lock stays held for the whole body, including the active-symbol
+    query and any staging the caller performs.
+    """
+    async with _PENDING_ADMISSION_LOCK:
+        yield PendingAdmissionView()
 
 
 @dataclass(frozen=True)

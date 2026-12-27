@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 import signals.asap as asap_module
-from service.signal_runtime import (
+from service.signals.admission import (
     SignalAdmissionBatch,
     SignalAdmissionDecision,
     SignalAdmissionLease,
