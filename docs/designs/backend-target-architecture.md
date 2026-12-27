@@ -516,6 +516,21 @@ TP arming and cancellation writes remain in
 
 ### `service/autopilot/` (Phase 5)
 
+**Landed on `codex/phase-5g-autopilot`**: the ten flat sources moved 1:1
+into the modules below (the source column records the pre-move flat name;
+the ★71, ★95 and ★90 branch floors migrated from `backend/service/ai_trust.py`,
+`backend/service/ai_trust_analytics.py` and
+`backend/service/ai_trust_calibration.py` to
+`backend/service/autopilot/trust/trust.py`,
+`backend/service/autopilot/trust/analytics.py` and
+`backend/service/autopilot/trust/calibration.py`). The lazy
+`service.autopilot` public surface (49 curated names) is the only import
+path production code outside the context may use — the fresh-process
+resolution probes and the public-surface-only AST check live in
+`backend/tests/test_autopilot_package_guards.py`. The internal `trust/`
+subpackage has no public surface of its own: importing it loads no member
+module, and its members are exported through `service.autopilot`.
+
 | Source (LOC) | Target |
 |---|---|
 | `autopilot.py` (409) | `autopilot/mode.py` |
@@ -813,6 +828,9 @@ contain multiple slices; the TODO entries schedule them.
    `codex/phase-5e-ledger`. Slice 5f (`orchestration`, 4 files moved
    1:1 + lazy surface exposing only `Watcher`, no coverage floor
    migrated) landed on `codex/phase-5f-orchestration`.
+   Slice 5g (`autopilot`, 10 files moved 1:1 + lazy surface, ★95/★90/★71 floors
+   migrated to `autopilot/trust/{analytics,calibration,trust}.py`)
+   landed on `codex/phase-5g-autopilot`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →
