@@ -9,7 +9,6 @@ import pytest
 import pytest_asyncio
 from helper.utils import Utils
 from service.autopilot import ResolvedTradingPolicy
-from service.backup_restore import BackupService
 from service.config import Config
 from service.database import Database
 from service.dca import Dca
@@ -21,6 +20,7 @@ from service.dca.recovery_sizing import (
     calculate_recovery_sizing,
 )
 from service.ledger import Trades
+from service.operations.backup import BackupService
 from service.signals.csv_import import CSVSignalImportService
 from tortoise import Tortoise
 

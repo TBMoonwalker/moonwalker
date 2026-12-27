@@ -1,6 +1,73 @@
+import os
+import subprocess
+import sys
 from pathlib import Path
 
-from service.log_viewer import LogSource, LogViewerService
+import helper.logger
+from service.operations.logs import DEFAULT_LOG_SOURCES, LogSource, LogViewerService
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND_DIR.parent
+
+_EXPECTED_SOURCES = [
+    ("watcher", "Watcher"),
+    ("exchange", "Exchange"),
+    ("orders", "Orders"),
+    ("signal", "Signal"),
+    ("delisting_protection", "Delisting Protection"),
+    ("monitoring", "Monitoring"),
+    ("statistics", "Statistics"),
+    ("dca", "DCA"),
+    ("database", "Database"),
+    ("housekeeper", "Housekeeper"),
+    ("trades", "Trades"),
+    ("data", "Data"),
+    ("green_phase", "Green Phase"),
+    ("autopilot", "Autopilot"),
+    ("ath", "ATH"),
+    ("filter", "Filter"),
+    ("strategies", "Strategies"),
+    ("config", "Config"),
+    ("controller", "Controller"),
+    ("run", "Run Output"),
+]
+
+
+_DISCOVERY_CODE = (
+    "import helper.logger\n"
+    "from service.operations.logs import DEFAULT_LOG_SOURCES\n"
+    "for _source in DEFAULT_LOG_SOURCES:\n"
+    "    print(_source.source + '\\t' + _source.label + '\\t' + str(_source.path))\n"
+    "print('LOG_DIR\\t' + str(helper.logger.LOG_DIR))\n"
+    "print('REPO_ROOT\\t' + str(helper.logger.REPO_ROOT))\n"
+)
+
+
+def _discovery_probe(cwd: Path, log_dir: str | None) -> list[tuple[str, str, Path]]:
+    """Import the real log sources in a fresh process from an unrelated CWD."""
+    env = {**os.environ, "PYTHONPATH": str(BACKEND_DIR)}
+    env.pop("PYTHONOPTIMIZE", None)
+    if log_dir is None:
+        env.pop("MOONWALKER_LOG_DIR", None)
+    else:
+        env["MOONWALKER_LOG_DIR"] = log_dir
+    result = subprocess.run(
+        [sys.executable, "-c", _DISCOVERY_CODE],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=str(cwd),
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.strip().splitlines()
+    assert len(lines) == 22, result.stdout
+    sources = [
+        (name, label, Path(path))
+        for name, label, path in (line.split("\t") for line in lines[:20])
+    ]
+    assert sources[-1][0] == "run"
+    return sources
 
 
 def _build_service(log_path: Path) -> LogViewerService:
@@ -10,6 +77,79 @@ def _build_service(log_path: Path) -> LogViewerService:
             LogSource("missing", "Missing", log_path.parent / "missing.log"),
         )
     )
+
+
+def test_default_log_sources_keep_names_labels_and_anchor_run_to_repo_root() -> None:
+    """All 20 real sources keep names/labels; only ``run`` leaves LOG_DIR."""
+    assert [(s.source, s.label) for s in DEFAULT_LOG_SOURCES] == _EXPECTED_SOURCES
+    assert helper.logger.REPO_ROOT == REPO_ROOT
+    for source in DEFAULT_LOG_SOURCES:
+        if source.source == "run":
+            assert source.path == REPO_ROOT / "run.log"
+        else:
+            assert source.path.parent == helper.logger.LOG_DIR
+            assert source.path.name == f"{source.source}.log"
+    assert len(DEFAULT_LOG_SOURCES) == 20
+
+
+def test_default_log_sources_discovery_with_log_dir_override(tmp_path: Path) -> None:
+    """With MOONWALKER_LOG_DIR set, the 19 sources follow it; run.log does not."""
+    override = tmp_path / "custom-logs"
+    sources = _discovery_probe(tmp_path, str(override))
+    assert [(name, label) for name, label, _ in sources] == _EXPECTED_SOURCES
+    for name, _label, path in sources:
+        if name == "run":
+            assert path == REPO_ROOT / "run.log"
+        else:
+            assert path == override.resolve() / path.name
+
+
+def test_default_log_sources_discovery_without_log_dir_override(tmp_path: Path) -> None:
+    """Without the override, sources anchor under backend/logs from any CWD."""
+    sources = _discovery_probe(tmp_path, None)
+    assert [(name, label) for name, label, _ in sources] == _EXPECTED_SOURCES
+    for name, _label, path in sources:
+        if name == "run":
+            assert path == REPO_ROOT / "run.log"
+        else:
+            assert path.parent == REPO_ROOT / "backend" / "logs"
+
+
+# Value: protects=LogViewerService() with no arguments (the construction
+#     runtime_services uses) serves exactly the 20 default sources;
+#     fails_when=the __init__ default stops binding DEFAULT_LOG_SOURCES
+#     (empty or partial tuple), which every explicit-tuple test would miss;
+#     why_new=all existing service tests inject an explicit LogSource tuple;
+#     seam=none (in-process construction); no_claim=file availability or
+#     contents, which depend on the ambient MOONWALKER_LOG_DIR.
+def test_log_viewer_default_construction_uses_all_default_sources() -> None:
+    """Default construction lists all 20 default sources, in order."""
+    listed = LogViewerService().list_sources()
+    assert [(entry["source"], entry["label"]) for entry in listed] == (
+        _EXPECTED_SOURCES
+    )
+    assert len(listed) == 20
+
+
+# Value: protects=a whitespace-only MOONWALKER_LOG_DIR falls back to
+#     REPO_ROOT/backend/logs instead of becoming a literal directory;
+#     fails_when=_resolve_log_dir drops its strip/empty check, so the
+#     19 sources resolve under a directory named by the whitespace;
+#     why_new=discovery coverage only exercised the override set and unset,
+#     not the whitespace-only input class;
+#     seam=none (fresh-process import probe from an unrelated CWD);
+#     no_claim=non-empty override expansion or resolution.
+def test_default_log_sources_discovery_with_whitespace_log_dir_override(
+    tmp_path: Path,
+) -> None:
+    """Whitespace-only override behaves like no override at all."""
+    sources = _discovery_probe(tmp_path, "   ")
+    assert [(name, label) for name, label, _ in sources] == _EXPECTED_SOURCES
+    for name, _label, path in sources:
+        if name == "run":
+            assert path == REPO_ROOT / "run.log"
+        else:
+            assert path.parent == REPO_ROOT / "backend" / "logs"
 
 
 def test_log_viewer_lists_allowlisted_sources_with_availability(tmp_path: Path) -> None:

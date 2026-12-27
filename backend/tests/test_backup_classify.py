@@ -8,7 +8,7 @@ summary against actual payload shapes.
 import copy
 import json
 
-from service.backup_restore import (
+from service.operations.backup import (
     RECOVERY_MANIFEST_DISPOSITION,
     RECOVERY_MANIFEST_SCHEMA_VERSION,
     TRADE_TABLE_MODELS,
@@ -357,3 +357,37 @@ def test_classify_does_not_mutate_the_payload() -> None:
 
     assert payload == original
     assert json.loads(json.dumps(payload)) == original
+
+
+# Value: protects=the moved backup_vintage helpers' edge semantics:
+#     campaign_residue_rows keeps only non-null campaign_id rows, and
+#     campaign_residue_symbols sorts, de-duplicates, and falls back to
+#     "<unknown>" for missing symbols;
+#     fails_when=a rewrite of the sibling-imported helpers preserves
+#     input order/duplicates or drops symbol-less rows, which the
+#     classify test (distinct, already-sorted, present symbols) misses;
+#     why_new=no direct test of service.operations.backup_vintage;
+#     seam=none (pure functions); no_claim=restore/classify integration,
+#     already covered by the classify and restore residue tests.
+def test_backup_vintage_residue_helpers_sort_dedupe_and_fall_back() -> None:
+    """Residue filtering and symbol display are stable for messy rows."""
+    from service.operations.backup_vintage import (
+        campaign_residue_rows,
+        campaign_residue_symbols,
+    )
+
+    rows = [
+        {"symbol": "ZZZ/USDC", "campaign_id": 7},
+        {"symbol": "AAA/USDC", "campaign_id": "legacy-1"},
+        {"symbol": "ZZZ/USDC", "campaign_id": 9},
+        {"symbol": "", "campaign_id": 3},
+        {"campaign_id": 4},
+        {"symbol": "CLEAN/USDC", "campaign_id": None},
+        {"symbol": "CLEAN2/USDC"},
+    ]
+
+    residue = campaign_residue_rows(rows)
+
+    assert residue == rows[:5]
+    assert campaign_residue_symbols(residue) == ["<unknown>", "AAA/USDC", "ZZZ/USDC"]
+    assert campaign_residue_symbols([]) == []

@@ -1428,7 +1428,8 @@ class Database:
         """Fail closed on live open trades that still reference a campaign.
 
         The canonical residue definition is
-        ``service.backup_vintage.campaign_residue_rows`` (``campaign_id`` is
+        ``service.operations.backup_vintage.campaign_residue_rows``
+        (``campaign_id`` is
         not null); this SQL form filters at the table level so it stays
         cheap on large open-trade tables. Keep the two in sync.
         """

@@ -2,106 +2,105 @@
 
 ## Next up
 
-### Backend refactor Phase 5h — analytics
+### Backend refactor Phase 5i — operations
 
-**Implemented** on `codex/phase-5h-analytics` from `a218d075` and
-shipping via `/gstack-ship` (focused verification: 548 tests pass — the
-525-test baseline plus 23 new reader/package-guard tests; mypy clean;
-ship Step 5: backend lane 3,776 tests pass, pregate lanes including the
-selected `ci.sh` checks and dependency audits pass; three pre-landing
-review passes, last clean at the shipped tree). Full `ci.sh` with E2E
-(`MOONWALKER_RUN_E2E=1`), PR, merge SHA and CI/CodeQL records remain
-for the ship step.
-Move six sources into `service.analytics` and remove both statistics
-lookups of the active accumulation runtime. Preserve reporting, backtest
-and replay behavior. See the [target mapping](docs/designs/backend-target-architecture.md#module-mapping)
-and [analytics reference](docs/reference-analytics.md).
+**Implemented** on `codex/phase-5i-operations` from `a7d9d096` (focused
+verification: 578 tests pass — the 560-test baseline plus 3 new
+log-discovery and 15 new package-guard tests; ruff, mypy and isort clean;
+the full `MOONWALKER_RUN_E2E=1 ./ci.sh` gate, PR, merge SHA and CI/CodeQL
+records remain for the ship step).
+Package backup, restore and log viewing in one behavior-preserving PR.
+Keep the [API contracts](docs/api.md) and
+[accumulation recovery rules](docs/accumulation.md#backup-and-restore) unchanged.
 
-**Proposed Phase 5h layout** — The target map shows five final modules.
-The migration schedule reserves replay consolidation for Phase 6. Keep
-the repair queue separate as `repair_queue.py` for now so its module name
-cannot shadow the public `replay_repair_queue` instance.
+**Proposed Phase 5i layout** — The [target map](docs/designs/backend-target-architecture.md#module-mapping)
+shows two final modules. The migration schedule assigns backup consolidation
+to Phase 6. Keep the vintage checks separate until then.
 
-| From `backend/service/` | To `backend/service/analytics/` | Behavior to preserve |
+| From `backend/service/` | To `backend/service/operations/` | Responsibility |
 | --- | --- | --- |
-| `analytics.py` | `overview.py` | Overview statistics, AI Trust payloads and cache invalidation |
-| `statistic.py` | `performance.py` | Profit scope, timeline caching, uPNL history and dashboard refresh |
-| `backtest.py` | `backtest.py` | Validation, simulation results and shared accumulation helpers |
-| `replay_candles.py` | `replay.py` | Archive windows, live candle precedence, repair and database backfill |
-| `replay_repair_queue.py` | `repair_queue.py` | One lifespan-owned queue with capacity 128 and one worker |
-| `trade_replay_indicators.py` | `replay_indicators.py` | Trade replay indicator series and timestamps |
+| `backup_restore.py` | `backup.py` | Export, read-only classification, validation and restore |
+| `backup_vintage.py` | `backup_vintage.py` | Detect legacy campaign rows and affected symbols |
+| `log_viewer.py` | `logs.py` | Allowlisted log discovery, cursor reads and downloads |
 
-#### Phase 5h execution plan
+#### Phase 5i execution plan
 
 1. [x] **Pin the baseline.** Run the commands below and save the dependency
-   matrix. Trace `Statistic._accumulation_history` and the profit calculation
-   in `_get_profit_base`. Add characterization tests for absent,
-   unready and replaced runtimes, mixed quotes and incomplete reports before
-   changing the two reads. Inventory external names, local imports and patches.
-2. [x] **Remove analytics → entry.** The proposed design exposes a typed
-   performance reader from analytics. Bind it in `activate_runtime_services`
-   and clear it only when the matching graph deactivates. Have the entry
-   layer supply the ready runtime's report and configured quote currency
-   on demand. Keep runtime objects out of analytics. Ensure existing
-   `Statistic()` instances in DCA and plugins see the current reader too.
-   Preserve read timing, error handling and cache behavior. Test replacement,
-   stale shutdown and repair-only startup through the real lifecycle.
-3. [x] **Move the six files** with `git mv` per the table. Replace flat
-   `analytics.py` with a lazy package in the same change. Align `__all__`,
-   `TYPE_CHECKING` and `_LAZY_EXPORTS`. Use sibling imports internally.
-   Preserve `from service.analytics import Analytics`. Retarget the module
-   alias in `test_analytics.py` to the overview owner and update the
-   runtime getter patch in `test_accumulation_accounting.py` to exercise
-   the new reader. Leave no flat forwarding modules.
-4. [x] **Migrate callers.** Route app and runtime services, controllers,
-   database, orders, DCA, accumulation, signals and plugins through the
-   public API. Keep the queue shared by app and order persistence. Verify
-   cold imports of database and analytics in both orders. Defer the
-   database backfill ownership review to Phase 6. Retarget replay patches
-   and the private helper import in `test_watcher_ohlcv_merge.py`.
-5. [x] **Enforce boundaries.** In `test_context_dependency_guards.py` replace
-   the six flat `MEMBERS["analytics"]` entries with the six dotted owners.
-   Remove only `("analytics", "entry")` from `BIDIRECTIONAL`. Reject direct
-   and function-local imports back into entry. Update the D5 fixtures to
-   `service.analytics.replay` and keep orchestration inaccessible. Compare
-   the matrix, preserving entry → analytics and keeping `EXCEPTIONS` empty.
-   Add `test_analytics_package_guards.py` following the autopilot guards.
-   Check lazy loading, owner identity, typing parity and external deep imports.
-6. [ ] **Verify and close.** Re-run the commands below with the new guards
-   included by the analytics wildcard. No individual floor moves. Keep the
-   95% floor on `autopilot/trust/analytics.py`. Check for stale paths and
-   update the target map, [current architecture](docs/explanation-backend-architecture.md),
-   [market data guide](docs/explanation-market-data.md), analytics reference,
-   [delta loading design](docs/designs/delta-loading.md) and `AGENTS.md`.
-   Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record
-   the PR, merge SHA and green main CI and CodeQL before Phase 5i (operations).
+   matrix. Inventory imports, string patches, documentation paths and
+   `__file__` usage. Add a regression to `test_log_viewer.py` that checks
+   the real `DEFAULT_LOG_SOURCES` before moving files. Run in fresh processes
+   from an unrelated working directory with the log override unset and set.
+2. [x] **Move the three files** with `git mv` per the table. Use a sibling
+   import for the vintage helpers. Add a lazy `service.operations` surface
+   exposing `BackupService` and `LogViewerService` with matching `__all__`,
+   `TYPE_CHECKING` and `_LAZY_EXPORTS`. Keep accumulation backup logic,
+   placement intent handling and database migrations with their current
+   owners. Leave no flat forwarding modules.
+3. [x] **Preserve log discovery in the same change.** The current
+   `Path(__file__).resolve().parents[2]` in the viewer would point at
+   `backend/` after the move. Anchor the repository root at a stable
+   location such as `helper/logger.py` and reuse that root for `run.log`.
+   Keep the other 19 paths under `helper.logger.LOG_DIR`. The override
+   must never relocate `run.log`. Repeat the discovery test from step 1.
+4. [x] **Switch callers.** Update both imports in `service/runtime_services.py`
+   to use the public package. Retarget test aliases, constants, log result
+   types and `Config.instance` patches in the backup and accumulation suites.
+   Update the vintage helper reference in `service/database.py`. Check for
+   stale module paths without renaming controller routes or service fields.
+5. [x] **Guard ownership.** Set `MEMBERS["operations"]` in
+   `test_context_dependency_guards.py` to `operations.backup`,
+   `operations.backup_vintage` and `operations.logs`. Preserve the two
+   entry → operations module pairs and compare all outgoing edges. Keep
+   `EXCEPTIONS` empty and add no cycles. Model `test_operations_package_guards.py`
+   on the analytics guards. Verify cold imports, export identity, typing
+   parity and rejection of deep imports by external production callers.
+6. [ ] **Verify and close.** Append `backend/tests/test_operations_package_guards.py`
+   to the pytest arguments below and repeat all checks. No per-file coverage
+   floor moves. Check the existing ratchet, update the architecture map,
+   [current architecture](docs/explanation-backend-architecture.md) and
+   `AGENTS.md` log location and package references. Run
+   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
+   PR, merge SHA and green main CI and CodeQL before Phase 5j (infra).
 
-**Acceptance checks** — Use the following suites under `backend/tests/`.
+**Acceptance checks** — Use isolated SQLite fixtures and temporary logs.
 
-| Tests | Required evidence |
-| --- | --- |
-| `test_accumulation_accounting.py`, `test_runtime_services.py`, `test_app_startup.py` | Merge only complete single-quote data. Check history and current totals independently. Preserve DCA subtotals on unavailable valuation and incomplete scope for unverified manual stops. |
-| `test_analytics.py`, `test_statistic_*.py`, `test_trades_delete_invalidation.py` | Preserve timeline windows, concurrent refresh, strict read failures and invalidation after trade changes. |
-| `test_backtest.py`, `test_accumulation_backtest.py`, `test_trade_replay_indicators.py` | Preserve strategy validation, execution results and indicator alignment. |
-| `test_trade_replay_archive.py`, `test_order_persistence.py`, `test_database_init_regression.py` | Preserve inclusive replay endpoints, live-row precedence, archive repair and backfill without duplicate work. |
+- [ ] Classification performs no writes. Malformed input, campaign residue
+  and tampered recovery manifests are rejected before destructive writes.
+- [ ] Config-only restore keeps trades. Full restore preserves accumulation
+  ownership and balances, restores terminal intents, quarantines pending
+  intents and clears stale tickers. Preserve forced pause and dry-run mode.
+- [ ] All 20 log sources retain their names and labels. The run source
+  resolves to the repository's `run.log` in both environments. Verify cursor
+  offsets, incomplete lines, backfill, rotation, missing files and allowlisted
+  downloads through the viewer and monitoring tests.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-The baseline on `a218d075` passed 525 tests before the move.
+The baseline on `a7d9d096` passed 560 tests before the move.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q -rs backend/tests/test_analytics*.py \
-    backend/tests/test_statistic_*.py backend/tests/test_trade_replay_*.py \
-    backend/tests/test_{backtest,shared_strategy_conditions,watcher_ohlcv_merge}.py \
-    backend/tests/test_accumulation_{accounting,api,backtest,replay}.py \
-    backend/tests/test_{runtime_services,app_startup,context_dependency_guards}.py \
-    backend/tests/test_{database_init_regression,order_persistence,trades_delete_invalidation}.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_backup_*.py \
+    backend/tests/test_accumulation_{backup,execution}.py backend/tests/test_csv_signal_basis.py \
+    backend/tests/test_{log_viewer,monitoring,litestar_migration_regressions}.py \
+    backend/tests/test_{app_startup,runtime_services,context_dependency_guards}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 5h — analytics
+
+**Complete** — [PR #257](https://github.com/TBMoonwalker/moonwalker/pull/257)
+merged at `a7d9d096`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52167872367)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52167872088)
+passed on `main`.
+
+Six modules now live under `backend/service/analytics/`. Runtime services
+bind a typed accumulation performance reader. The analytics → entry
+dependency is gone. Replay and its repair queue remain separate until
+Phase 6. See the [analytics reference](docs/reference-analytics.md).
 
 ### Backend refactor Phase 5g — autopilot and AI Trust
 

@@ -14,6 +14,13 @@ from pathlib import Path
 
 TRACE_LEVEL_NUM = 5
 
+# Repository root, anchored from this module's stable location
+# (``backend/helper/logger.py`` -> two levels up). Consumers that need a
+# repo-root path (the monitoring viewer's ``run.log`` source) reuse this
+# constant instead of deriving a root from their own ``__file__`` depth,
+# which changes when a module is moved between packages.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
 
 def _resolve_log_dir() -> Path:
     """Return the absolute directory that holds all service log files.
@@ -21,8 +28,8 @@ def _resolve_log_dir() -> Path:
     Resolution order:
 
     1. ``MOONWALKER_LOG_DIR`` when set and non-empty.
-    2. ``<repo_root>/logs`` (three levels up from this module:
-       ``backend/helper/logger.py`` -> repo root).
+    2. ``<repo_root>/backend/logs`` (``REPO_ROOT``, two levels up from
+       this module: ``backend/helper/logger.py`` -> repo root).
 
     Args:
         None.
@@ -33,7 +40,7 @@ def _resolve_log_dir() -> Path:
     configured = os.getenv("MOONWALKER_LOG_DIR", "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
-    return Path(__file__).resolve().parents[2] / "backend" / "logs"
+    return REPO_ROOT / "backend" / "logs"
 
 
 LOG_DIR = _resolve_log_dir()

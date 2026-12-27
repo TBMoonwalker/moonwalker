@@ -14,7 +14,7 @@ import pytest_asyncio
 from service.accumulation.backup import _custody_decimal_valid
 from service.accumulation.recovery import AccumulationPlacementRecovery
 from service.accumulation.strategy import build_accumulation_strategy_document
-from service.backup_restore import BackupService
+from service.operations.backup import BackupService
 from tortoise import Tortoise
 
 
@@ -30,7 +30,7 @@ async def backup_db(tmp_path, monkeypatch):
         _acquire_write_lock=AsyncMock(return_value=asyncio.Lock()),
     )
     monkeypatch.setattr(
-        "service.backup_restore.Config.instance", AsyncMock(return_value=config)
+        "service.operations.backup.Config.instance", AsyncMock(return_value=config)
     )
     monkeypatch.setattr(
         BackupService, "_refresh_required_history", AsyncMock(return_value=([], []))

@@ -89,10 +89,12 @@ They are persisted in condensed form in [AGENTS.md](../../AGENTS.md).
    import-site updates + coverage-floor migration + guard tests) — **with one
    audited exception class (outside-voice review, 2026-12-19):** a moved file
    that derives runtime paths from its own module depth (`Path(__file__)`)
-   changes its anchors. One such file remains — `log_viewer.py:13` (`ROOT_DIR`,
-   the repo-root `run.log` anchor at `:85`); the other, `config.py:61`
-   (`BACKEND_ROOT`, used for signal-plugin discovery), was re-anchored to
-   `config/settings.py:62` (`parent.parent.parent`) in Phase 5a. Every move
+   changes its anchors. Both such files have been re-anchored — `config.py:61`
+   (`BACKEND_ROOT`, used for signal-plugin discovery) was re-anchored to
+   `config/settings.py:62` (`parent.parent.parent`) in Phase 5a, and
+   `log_viewer.py`'s repo-root `run.log` anchor was re-anchored to
+   `helper/logger.py`'s `REPO_ROOT` (via `operations/logs.py`) in Phase 5i.
+   Every move
    slice must grep the moved files for `Path(__file__)`
    derivations first; affected files re-anchor to a stable owner location in
    the same changeset (the `helper/logger.py` `LOG_DIR` anchor pattern) and
@@ -158,7 +160,8 @@ backend/
       trust/{trust,analytics,calibration,provider,work_queue}.py
     analytics/                          analytics + backtest + replay (6 files → 6 modules, Phase 5h)
       overview.py  performance.py  backtest.py  replay.py  repair_queue.py  replay_indicators.py
-    operations/                         operations (3 files → 2 modules)
+    operations/                         operations (3 files → 3 modules, Phase 5i)
+      backup.py  backup_vintage.py  logs.py
     infra/                              shared infrastructure (8 files)
     dca/                                UNCHANGED package (+ sell_fallback.py joins)
     accumulation/                       UNCHANGED package
@@ -568,8 +571,18 @@ graph deactivates; the `analytics → entry` bidirectional pair is removed.
 
 | Source (LOC) | Target |
 |---|---|
-| `backup_restore.py` (1,149) + `backup_vintage.py` (56) | `operations/backup.py` (consolidated) |
+| `backup_restore.py` (1,149) | `operations/backup.py` |
+| `backup_vintage.py` (56) | `operations/backup_vintage.py` |
 | `log_viewer.py` (341) | `operations/logs.py` |
+
+Phase 5i (landed on `codex/phase-5i-operations`): three files moved 1:1
+with a lazy public surface exposing only `BackupService` and
+`LogViewerService`. The vintage checks stay a separate module until the
+Phase 6 backup consolidation, so `backup.py` imports them via a sibling
+import. `logs.py` re-anchors the `run.log` source to
+`helper/logger.py`'s `REPO_ROOT`; the other 19 log sources stay under
+`helper.logger.LOG_DIR`, and `MOONWALKER_LOG_DIR` never relocates
+`run.log`. No coverage-floor moves.
 
 ### `service/infra/` (Phase 5)
 
@@ -850,7 +863,11 @@ contain multiple slices; the TODO entries schedule them.
    landed on `codex/phase-5g-autopilot`. Slice 5h (`analytics`, 6 files
    moved 1:1 + lazy surface, no floor moves, accumulation-performance
    reader seam removing the `analytics → entry` pair) landed on
-   `codex/phase-5h-analytics`.
+   `codex/phase-5h-analytics`. Slice 5i (`operations`, 3 files moved
+   1:1 + lazy surface exposing only `BackupService` and
+   `LogViewerService`, no floor moves, `run.log` re-anchored to
+   `helper/logger.py`'s `REPO_ROOT`) landed on
+   `codex/phase-5i-operations`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →

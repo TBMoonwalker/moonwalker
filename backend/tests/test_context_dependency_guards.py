@@ -145,7 +145,11 @@ MEMBERS = {
         "analytics.repair_queue",
         "analytics.replay_indicators",
     ],
-    "operations": ["backup_restore", "backup_vintage", "log_viewer"],
+    "operations": [
+        "operations.backup",
+        "operations.backup_vintage",
+        "operations.logs",
+    ],
     "infra": [
         "database",
         "schema_migrations",

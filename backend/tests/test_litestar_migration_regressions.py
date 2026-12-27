@@ -18,7 +18,7 @@ from controller import trades as trades_controller
 from litestar import Litestar
 from litestar.exceptions import LitestarDeprecationWarning
 from litestar.testing import TestClient
-from service.log_viewer import LogReadResult
+from service.operations.logs import LogReadResult
 from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,

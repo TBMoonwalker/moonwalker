@@ -5312,7 +5312,7 @@ async def test_archive_backup_round_trip_retains_exact_record_and_empty_registra
     from types import SimpleNamespace
 
     from service.accumulation.status import get_accumulation_status
-    from service.backup_restore import BackupService
+    from service.operations.backup import BackupService
 
     activation, holding = await close_with_remainder(env, "0.00048")
     await archive_dust(env, activation)
@@ -5325,7 +5325,7 @@ async def test_archive_backup_round_trip_retains_exact_record_and_empty_registra
         "accumulation_inventory_json"
     ]
     monkeypatch.setattr(
-        "service.backup_restore.Config.instance",
+        "service.operations.backup.Config.instance",
         AsyncMock(
             return_value=SimpleNamespace(
                 reload=AsyncMock(),

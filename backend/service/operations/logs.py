@@ -10,7 +10,6 @@ import helper.logger
 MAX_LOG_READ_LIMIT = 500
 DEFAULT_LOG_READ_LIMIT = 200
 LOG_READ_CHUNK_SIZE = 64 * 1024
-ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
@@ -82,7 +81,9 @@ DEFAULT_LOG_SOURCES: tuple[LogSource, ...] = (
     LogSource("strategies", "Strategies", helper.logger.LOG_DIR / "strategies.log"),
     LogSource("config", "Config", helper.logger.LOG_DIR / "config.log"),
     LogSource("controller", "Controller", helper.logger.LOG_DIR / "controller.log"),
-    LogSource("run", "Run Output", ROOT_DIR / "run.log"),
+    # Anchored to the repository root via helper.logger, not this module's
+    # depth, so MOONWALKER_LOG_DIR never relocates run.log.
+    LogSource("run", "Run Output", helper.logger.REPO_ROOT / "run.log"),
 )
 
 

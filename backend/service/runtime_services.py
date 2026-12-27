@@ -15,11 +15,10 @@ from service.analytics import (
     bind_accumulation_performance_reader,
     unbind_accumulation_performance_reader,
 )
-from service.backup_restore import BackupService
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.ledger import Trades
-from service.log_viewer import LogViewerService
 from service.marketdata import Data
+from service.operations import BackupService, LogViewerService
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.admission.trading_controls import TradingControlsService
 from service.orders.exchange.transport import Exchange
