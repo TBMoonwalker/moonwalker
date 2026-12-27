@@ -41,7 +41,7 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~20 flat
+        |                                |                       + ~14 flat
         |                                |                       service/*.py
         |                                |                       (...)
         |                                |                       + service/trading/
@@ -67,6 +67,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/autopilot/
         |                                |                         (Phase 5g package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/analytics/
+        |                                |                         (Phase 5h package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -395,7 +398,9 @@ modules into `service/orchestration/` (4 modules + lazy surface),
 bringing the flat count to 30. Phase 5g moved the ten flat
 autopilot and AI Trust modules into `service/autopilot/` (5 modules
 + the internal `trust/` subpackage with 5 modules + lazy surface),
-bringing the flat count to 20. Re-run the scan before citing
+bringing the flat count to 20. Phase 5h moved the six flat analytics
+and replay modules into `service/analytics/` (6 modules + lazy
+surface), bringing the flat count to 14. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
