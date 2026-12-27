@@ -3,8 +3,8 @@
 from types import SimpleNamespace
 
 import pytest
-import service.strategy_runtime as runtime_module
-from service.strategy_chart_indicators import StrategyChartIndicatorBuilder
+import service.strategies.runtime as runtime_module
+from service.strategies.charts import StrategyChartIndicatorBuilder
 
 
 def test_chart_indicator_builder_reports_long_ema_warmup() -> None:

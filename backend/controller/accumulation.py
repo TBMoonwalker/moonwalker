@@ -334,7 +334,7 @@ async def replay_strategy(request: Request[Any, Any, Any]) -> Any:
     if _runtime() is None:
         return _unavailable()
     from service.accumulation.replay import run_accumulation_replay
-    from service.strategy_runtime import load_accumulation_strategy_version
+    from service.strategies import load_accumulation_strategy_version
 
     try:
         payload = await request.json()

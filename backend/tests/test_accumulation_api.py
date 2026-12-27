@@ -37,11 +37,11 @@ async def status_db(tmp_path, monkeypatch):
     import asyncio
 
     monkeypatch.setattr(
-        "service.strategy_persistence._STRATEGY_SEED_LOCK", asyncio.Lock()
+        "service.strategies.persistence._STRATEGY_SEED_LOCK", asyncio.Lock()
     )
     promotion_lock = asyncio.Lock()
     monkeypatch.setattr(
-        "service.strategy_persistence._STRATEGY_PROMOTION_LOCK", promotion_lock
+        "service.strategies.persistence._STRATEGY_PROMOTION_LOCK", promotion_lock
     )
     await Tortoise.init(
         db_url=f"sqlite://{tmp_path / 'status.sqlite'}", modules={"models": ["model"]}
@@ -429,7 +429,7 @@ async def test_strategy_catalog_scan_pages_only_compatible_documents(
     ]
     assert seen[0]["required_history_candles"] == 253
     assert page["defaults"]["max_fraction"] == "0.20"
-    from service.strategy_catalog import BUILTIN_STRATEGIES
+    from service.strategies.catalog import BUILTIN_STRATEGIES
 
     assert await model.StrategyDefinition.all().count() == len(BUILTIN_STRATEGIES)
 
@@ -678,7 +678,7 @@ async def test_replay_endpoint_uses_exact_pinned_strategy_without_account_action
 async def test_fresh_setup_has_builtin_accumulation_without_configuration_or_builder(
     api_client, runtime, status_db
 ):
-    from service.strategy_persistence import (
+    from service.strategies.persistence import (
         list_strategy_options,
         seed_builtin_strategies,
     )
@@ -710,7 +710,7 @@ async def test_global_builtin_seed_exposes_starter_before_accumulation_setup(
     api_client, runtime, status_db
 ):
     from service.accumulation.strategy import BUILTIN_ACCUMULATION_SLUG
-    from service.strategy_persistence import seed_builtin_strategies
+    from service.strategies.persistence import seed_builtin_strategies
 
     await seed_builtin_strategies()
     assert not await model.StrategyDefinition.filter(
@@ -733,7 +733,7 @@ async def test_concurrent_setup_clients_seed_one_immutable_starter(
     from service.accumulation import catalog as accumulation_catalog
 
     monkeypatch.setattr(
-        "service.strategy_persistence._STRATEGY_SEED_LOCK", asyncio.Lock()
+        "service.strategies.persistence._STRATEGY_SEED_LOCK", asyncio.Lock()
     )
     await asyncio.gather(
         *(accumulation_catalog.list_accumulation_strategies() for _ in range(8))
@@ -930,11 +930,11 @@ async def test_retired_dip_presets_leave_catalogs_without_losing_pinned_history(
     api_client, runtime, status_db
 ):
     from service.accumulation.strategy import BUILTIN_ACCUMULATION_SLUG, CATALOG_PREFIX
-    from service.strategy_persistence import (
+    from service.strategies.persistence import (
         get_strategy_detail,
         list_strategy_summaries,
     )
-    from service.strategy_runtime import load_accumulation_strategy_version
+    from service.strategies.runtime import load_accumulation_strategy_version
 
     original = json.dumps(build_accumulation_strategy_document())
     retained = []

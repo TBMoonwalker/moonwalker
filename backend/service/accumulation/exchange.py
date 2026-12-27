@@ -53,7 +53,7 @@ from service.orders.exchange.capabilities import (
 )
 from service.orders.exchange.risk import get_min_notional_for_market
 from service.orders.exchange.transport import Exchange
-from service.strategy_runtime import load_accumulation_strategy_version
+from service.strategies import load_accumulation_strategy_version
 
 # Exchanges whose spot funds live in a Unified Trading Account that the
 # auto-detected balance read can miss, so admission reconciles against that

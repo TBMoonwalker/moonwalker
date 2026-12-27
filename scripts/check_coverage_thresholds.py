@@ -35,8 +35,8 @@ CRITICAL_MODULE_BRANCH_FLOORS = {
     "backend/service/runtime_services.py": 75.0,
     "backend/service/schema_migrations.py": 85.0,
     "backend/service/signals/admission.py": 77.0,
-    "backend/service/strategy_ir.py": 76.0,
-    "backend/service/strategy_persistence.py": 67.0,
+    "backend/service/strategies/ir.py": 76.0,
+    "backend/service/strategies/persistence.py": 67.0,
 }
 
 

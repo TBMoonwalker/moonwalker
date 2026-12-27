@@ -6,7 +6,8 @@ import math
 from typing import Any, Protocol
 
 from service.marketdata import Indicators, timeframe_to_milliseconds
-from service.strategy_conditions import (
+
+from .conditions import (
     SHARED_INDICATORS,
     aggregate_frame,
     indicator_history,
@@ -57,7 +58,7 @@ class StrategyChartIndicatorBuilder:
         references: list[tuple[str, int | None]],
     ) -> list[str]:
         """Collect indicators from exact historical strategy versions."""
-        from service.strategy_runtime import _load_strategy_snapshot as load_snapshot
+        from .runtime import _load_strategy_snapshot as load_snapshot
 
         loaded: list[str] = []
         seen_references: set[tuple[str, int | None]] = set()

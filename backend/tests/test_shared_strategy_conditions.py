@@ -15,8 +15,7 @@ from service.accumulation.strategy import (
     calculate_accumulation_market,
     parse_accumulation_strategy_document,
 )
-from service.shared_accumulation import regime_accumulation_graph
-from service.strategy_conditions import (
+from service.strategies.conditions import (
     aggregate_frame,
     candle_frame,
     evaluate_conditions,
@@ -24,8 +23,9 @@ from service.strategy_conditions import (
     indicator_history,
     indicator_series,
 )
-from service.strategy_persistence import validate_strategy_ir
-from service.strategy_runtime import EvaluationContext, _evaluate_root
+from service.strategies.persistence import validate_strategy_ir
+from service.strategies.presets import regime_accumulation_graph
+from service.strategies.runtime import EvaluationContext, _evaluate_root
 
 HOUR = 3_600_000
 
@@ -203,7 +203,7 @@ def test_macd_warmup_and_parameter_bounds():
 async def test_chart_exposes_shared_higher_timeframe_conditions_without_partial_bar():
     from service.backtest import BacktestData, OhlcvCandle, candles_to_dataframe
     from service.marketdata.indicators import Indicators
-    from service.strategy_chart_indicators import StrategyChartIndicatorBuilder
+    from service.strategies.charts import StrategyChartIndicatorBuilder
 
     source = candles(1301, -0.5)
     chart = [

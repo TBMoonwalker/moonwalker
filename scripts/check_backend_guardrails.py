@@ -42,8 +42,7 @@ def main() -> int:
     service_dir = backend_dir / "service"
 
     sys.path.insert(0, str(backend_dir))
-    from service.strategy_builder import BUILTIN_STRATEGY_BY_SLUG
-    from service.strategy_capability import REQUIRED_INDICATOR_METHODS
+    from service.strategies import BUILTIN_STRATEGY_BY_SLUG, REQUIRED_INDICATOR_METHODS
 
     errors: list[str] = []
     strategy_names = set(BUILTIN_STRATEGY_BY_SLUG)

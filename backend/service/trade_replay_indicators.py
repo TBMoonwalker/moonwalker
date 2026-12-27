@@ -18,7 +18,7 @@ from service.marketdata import (
     timeframe_to_milliseconds,
 )
 from service.sqlite_timestamps import build_normalized_text_timestamp_sql
-from service.strategy_chart_indicators import StrategyChartIndicatorBuilder
+from service.strategies import StrategyChartIndicatorBuilder
 from service.trades import Trades
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException

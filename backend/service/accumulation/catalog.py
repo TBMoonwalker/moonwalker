@@ -33,7 +33,7 @@ async def list_accumulation_strategies(
         raise AccumulationStateError("Invalid strategy cursor.")
     if type(limit) is not int or not 1 <= limit <= 100:
         raise AccumulationStateError("limit must be between 1 and 100.")
-    from service.strategy_persistence import seed_builtin_strategies
+    from service.strategies import seed_builtin_strategies
 
     await seed_builtin_strategies()
     async with in_transaction() as connection:

@@ -103,7 +103,7 @@ async def stage_entry_command(
     """Journal a decision atomically, without wallet reads or exchange effects."""
     _validate_scope(account_scope)
     if command.target_version_id is not None:
-        from service.strategy_runtime import load_accumulation_strategy_version
+        from service.strategies import load_accumulation_strategy_version
 
         await load_accumulation_strategy_version(command.target_version_id)
     # JSON normalization also gives tuple/list declarations one retry identity.

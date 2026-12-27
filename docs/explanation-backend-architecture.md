@@ -41,9 +41,9 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~45 flat
+        |                                |                       + ~36 flat
         |                                |                       service/*.py (watcher,
-        |                                |                        strategies, ...)
+        |                                |                        ...)
         |                                |                       + service/trading/
         |                                |                         (stdlib-only leaf,
         |                                |                          lazy public surface)
@@ -55,6 +55,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/signals/
         |                                |                         (Phase 5c package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/strategies/
+        |                                |                         (Phase 5d package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -98,7 +101,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split seven ways:
+This is where the weight is, and it is split eight ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -176,9 +179,22 @@ This is where the weight is, and it is split seven ways:
   under `backend/signals/` and load dynamically via
   `signals.<signal_name>`. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **~45 flat `service/*.py` modules** — everything else, organized by name
-  prefix rather than packages. The largest prefix groups: `strategy_*` (8),
-  `ai_*` (5), `watcher_*` (3). Each domain's god class is the unpinned base
+- **`service/strategies/`** — the Strategy Builder context, packaged by
+  backend refactor Phase 5d: `catalog` (built-in specs, node palette,
+  schema version), `capability` (supported strategies and required
+  indicators), `ir` (pure graph validation), `conditions` (shared causal
+  condition graphs), `runtime` (version selection and evaluation),
+  `persistence` (versioned storage, seeding, promotion), `charts`
+  (chart indicator series), and `presets` (the accumulation preset
+  bridge to `accumulation.strategy`). The package carries a lazy public
+  surface (`from service.strategies import ...`); production code
+  outside the context uses only the public surface, while member
+  modules import siblings directly and tests use deep paths. See the
+  [backend target architecture](designs/backend-target-architecture.md)
+  and the [Strategy Builder guide](strategies.md).
+- **~36 flat `service/*.py` modules** — everything else, organized by name
+  prefix rather than packages. The largest prefix groups: `ai_*` (5),
+  `watcher_*` (3). Each domain's god class is the unpinned base
   module (`watcher.py`, `trades.py`) sitting alongside its prefixed
   helpers. This flat namespace is the backend's main structural pressure
   point (see
@@ -312,7 +328,9 @@ to 59. Phase 5b (2026-12-26) moved the nine flat market-data modules into
 `service/marketdata/` (10 modules + lazy surface, including the pre-existing
 `live_candles.py`), bringing the flat count to 50. Phase 5c moved the five
 flat signal-intake modules into `service/signals/` (5 modules + lazy
-surface), bringing the flat count to 45. Re-run the scan before citing
+surface), bringing the flat count to 45. Phase 5d moved the nine flat
+strategy modules into `service/strategies/` (8 modules + lazy
+surface), bringing the flat count to 36. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:

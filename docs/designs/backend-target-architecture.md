@@ -141,7 +141,9 @@ backend/
       engine.py  queue.py  runtime.py  tasks.py
     signals/                            signal intake (5 modules + lazy surface, Phase 5c)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
-    strategies/                         strategy computation (9 files → 8 modules + surface)
+    strategies/                         strategy computation (8 modules + lazy surface, Phase 5d)
+      catalog.py  capability.py  ir.py  conditions.py  runtime.py
+      persistence.py  charts.py  presets.py
     orders/                             the shared order machinery (38 files)
       __init__.py                       lazy public surface
       placement/                        durability (6 files; 5 pinned floors)
@@ -341,7 +343,26 @@ recheck through activation staging); the lock and set stay private to
 | `csv_signal_import.py` (400) | `signals/csv_import.py` |
 | `filter.py` (88) | `signals/filter.py` |
 
-### `service/strategies/` (Phase 5)
+### `service/strategies/` (Phase 5d)
+
+**Landed on `codex/phase-5d-strategies`**: the nine flat sources moved into
+the modules below (eight 1:1, plus the `strategy_builder` facade folding
+into the lazy surface; the source column records the pre-move flat name;
+the ★76 and ★67 branch floors migrated from `backend/service/strategy_ir.py`
+and `backend/service/strategy_persistence.py` to
+`backend/service/strategies/ir.py` and
+`backend/service/strategies/persistence.py`). The lazy `service.strategies`
+public surface (38 curated names: the former 18 facade exports plus the
+capability, condition, IR, runtime, chart, and preset names external
+callers use) is the only import path production code outside the context
+may use — the fresh-process resolution probes and the public-surface-only
+AST check live in `backend/tests/test_strategy_package_guards.py`. Runtime
+now calls the persistence owner directly instead of through the former
+`strategy_builder` alias, while persistence keeps its runtime cache
+invalidation imports function-local to avoid a startup cycle. The
+dependency matrix and two-way pairs are unchanged: `accumulation` and
+`marketdata` keep their two-way links with `strategies`, and the
+`presets` bridge still imports `accumulation.strategy`.
 
 | Source (LOC) | Target |
 |---|---|
@@ -750,6 +771,9 @@ contain multiple slices; the TODO entries schedule them.
    Slice 5c (`signals`, 5 files moved — four 1:1, admission gains the
    `pending_admission_boundary` seam — + lazy surface, ★77 floor
    migrated to `signals/admission.py`) landed on `codex/phase-5c-signals`.
+   Slice 5d (`strategies`, 9 files → 8 modules + lazy surface, ★76/★67
+   floors migrated to `strategies/ir.py` and
+   `strategies/persistence.py`) landed on `codex/phase-5d-strategies`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →

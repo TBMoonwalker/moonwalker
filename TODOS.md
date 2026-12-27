@@ -2,84 +2,103 @@
 
 ## Next up
 
-### Backend refactor Phase 5c — signal intake
+### Backend refactor Phase 5d — strategies
 
-**Implemented locally** on `codex/phase-5c-signals` from `9df91517` (focused verification: 545 tests pass). Full `ci.sh` with E2E, PR, merge SHA and CI/CodeQL records remain for the ship step.
-Package the five signal intake services in one behavior-preserving PR.
-Keep the four plugins in `backend/signals/` and preserve dynamic loading
-via `signals.<signal_name>`. See the [approved mapping](docs/designs/backend-target-architecture.md#module-mapping)
-and [signal admission guide](docs/explanation-signal-admission.md).
+**Implemented locally** on `codex/phase-5d-strategies` from `f7bf071a`
+(focused verification: 497 tests pass, 9 skipped). Full `ci.sh` with E2E,
+PR, merge SHA and CI/CodeQL records remain for the ship step.
+Move the nine sources into one package in a single behavior-preserving PR.
+The public API is `service.strategies`. Keep strategy documents, version
+history, evaluation results and chart output unchanged. See the
+[approved mapping](docs/designs/backend-target-architecture.md#module-mapping)
+and [Strategy Builder guide](docs/strategies.md).
 
-| From `backend/service/` | To `backend/service/signals/` | Acceptance checks |
+| From `backend/service/` | To `backend/service/strategies/` | Behavior to verify |
 | --- | --- | --- |
-| `signal.py` | `runner.py` | Load each plugin by its existing name, coalesce reloads and shut down the old plugin before replacement |
-| `signal_runtime.py` | `admission.py` | Preserve global pause, candidate ordering, capacity, reservations and lease release on failure |
-| `signal_settings.py` | `settings.py` | Preserve validation, canonical serialization and config migration behavior |
-| `csv_signal_import.py` | `csv_import.py` | Preserve symbol and date normalization, cost basis, fees and lifecycle routing |
-| `filter.py` | `filter.py` | Preserve market filters and the denylist policy used by manual orders |
+| `strategy_builder.py` | `__init__.py` | Preserve all 18 facade names as lazy exports |
+| `strategy_catalog.py` | `catalog.py` | Built-in slugs, node palette and schema version |
+| `strategy_capability.py` | `capability.py` | Supported strategies and required indicators |
+| `strategy_ir.py` | `ir.py` | Graph validation and legacy document handling |
+| `strategy_conditions.py` | `conditions.py` | History windows, indicator series and condition results |
+| `strategy_runtime.py` | `runtime.py` | Version selection, evaluation and cache invalidation |
+| `strategy_persistence.py` | `persistence.py` | Idempotent seeding, immutable history and concurrent promotion |
+| `strategy_chart_indicators.py` | `charts.py` | Chart series for backtests and replay |
+| `shared_accumulation.py` | `presets.py` | Accumulation preset construction and parsing |
 
-#### Phase 5c execution plan
+#### Phase 5d execution plan
 
-1. [x] **Pin the baseline.** Run the commands below and save the dependency
-   matrix. Inventory imports, module aliases, string patch targets and
-   coverage paths. Include `from service import signal_runtime` in
-   `accumulation/entry.py` and `test_accumulation_execution.py`.
-2. [x] **Prove shared admission before moving files.** Add a regression in
-   `test_accumulation_execution.py` using real signal admission and accumulation
-   entry. Reserve the last slot with a signal lease. A duplicate symbol must
-   be rejected and a different symbol must return `WAIT_CAPACITY` without
-   staging. Release the lease and verify capacity returns. Keep exchange I/O
-   outside the lock and isolate test state.
-3. [x] **Move the five modules** with `git mv` per the table. Use sibling
-   imports internally. Add a lazy `service.signals` surface with matching
-   `__all__`, `TYPE_CHECKING` and `_LAZY_EXPORTS`. For accumulation, use a
-   narrow async context manager in `admission.py` that uses the existing
-   lock and provides a read-only view of pending symbols. Keep the lock held
-   from the config recheck through activation staging. Preserve the timing
-   of the active-symbol query. Keep one lock and one pending set, both private.
-4. [x] **Switch all callers together.** Route `app.py`, `controller/config.py`,
-   config settings and migrations, accumulation entry, manual orders and
-   the four plugins through `service.signals`. Update test imports and patch
-   names at their lookup sites, including the runner's import loader and
-   admission state. Search for stale paths. Leave no forwarding modules.
-   Keep the existing orders and accumulation dependencies in this slice.
-5. [x] **Enforce the package boundary.** In `test_context_dependency_guards.py`
-   replace the five flat `MEMBERS["signals"]` entries with `signals.runner`,
-   `signals.admission`, `signals.settings`, `signals.csv_import` and
-   `signals.filter`. Keep `ROOTS["signals"] == "plugins"`. Compare the graph
-   with the baseline, retaining the existing two-way links with accumulation,
-   config and orders. Add no cycles or exceptions. Model
-   `test_signal_package_guards.py` on `test_marketdata_package_guards.py`.
-   Verify cold imports, export identity, typing parity, plugin resolution
-   and rejection of deep intake imports by external production callers.
-6. [ ] **Move the coverage floor and verify.** In
-   `scripts/check_coverage_thresholds.py`, transfer the **77%** branch floor
-   from `backend/service/signal_runtime.py` to
-   `backend/service/signals/admission.py`. Re-run the commands below.
-   The wildcard includes the new package guards. Update the target map,
-   [current architecture](docs/explanation-backend-architecture.md),
-   [plugin guide](docs/signals.md), admission guide and affected `AGENTS.md`
-   references. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
-   Record the PR, merge SHA and green main CI and CodeQL before starting
-   Phase 5d (strategies).
+1. [x] **Capture the baseline.** Run the commands below and save the matrix.
+   Inventory external symbols, function-local imports, aliases and string
+   patch targets. Record `strategy_builder.__all__` and the owner of each
+   export before replacing the facade.
+2. [x] **Move the nine sources** with `git mv` per the table. Build a curated
+   lazy `__init__.py` with matching `__all__`, `TYPE_CHECKING` and
+   `_LAZY_EXPORTS`. Add the names required by external callers. Use sibling
+   imports internally. Replace runtime's `strategy_builder` alias with
+   calls to the persistence owner. Keep persistence's runtime cache
+   invalidation imports local to avoid a startup cycle. Leave no flat shims.
+3. [x] **Migrate production callers.** Route all 13 accumulation → strategies
+   module pairs through the public API, including local imports in
+   `accumulation/strategy.py` and `accumulation/backtest.py`. Preserve the
+   five reverse pairs from runtime, persistence, capability and presets.
+   Keep the preset bridge to `accumulation.strategy` and the lazy condition
+   import in `marketdata/indicators.py`. Update controllers, config, DCA,
+   plugins, watcher, analytics and `scripts/check_backend_guardrails.py`.
+   Keep mode-specific strategy code in its current package.
+4. [x] **Update tests and guards.** Retarget module aliases and patches,
+   including `service.strategies.persistence._STRATEGY_SEED_LOCK`. Add
+   `test_strategy_package_guards.py` following `test_signal_package_guards.py`.
+   Verify cold imports, export identity, typing parity and rejection of deep
+   strategy imports by external production callers. In fresh interpreters,
+   import strategies before and after accumulation and market data, then
+   resolve runtime and condition exports and build an accumulation preset.
+5. [x] **Verify ownership and floors.** Replace the nine old entries in
+   `MEMBERS["strategies"]` in `test_context_dependency_guards.py` with the
+   eight `strategies.*` owner modules. Confirm lazy exports resolve to their
+   owners. Compare the matrix, including the two-way links with accumulation
+   and market data. Keep `EXCEPTIONS` empty and add no cycles. In
+   `scripts/check_coverage_thresholds.py`, transfer the branch floors to
+   `backend/service/strategies/ir.py` (**76%**) and
+   `backend/service/strategies/persistence.py` (**67%**).
+6. [ ] **Verify and close.** Re-run the commands below, including the new
+   package guards via the strategy wildcard. Check for stale paths. Update
+   the target map, [current architecture](docs/explanation-backend-architecture.md),
+   `AGENTS.md` and affected strategy references. Run
+   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
+   PR, merge SHA and green main CI and CodeQL before Phase 5e (ledger).
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-The baseline on `9df91517` passed 532 tests before adding the new cases.
+On `f7bf071a`, 482 tests passed and nine cases in
+`test_accumulation_foundation.py` skipped zero where positivity is required.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q backend/tests/test_signal_*.py \
-    backend/tests/test_csv_signal_*.py backend/tests/test_filter.py \
-    backend/tests/test_accumulation_{configuration,csv_fees,execution}.py \
-    backend/tests/test_denylist_append.py backend/tests/test_manual_orders.py \
-    backend/tests/test_config_{contract,migrations}.py backend/tests/test_app_startup.py \
-    backend/tests/test_context_dependency_guards.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_strategy_*.py \
+    backend/tests/test_shared_strategy_conditions.py backend/tests/test_indicators.py \
+    backend/tests/test_accumulation_{api,backtest,foundation,replay,strategy}.py \
+    backend/tests/test_backtest.py backend/tests/test_trade_replay_indicators.py \
+    backend/tests/test_order_dca_strategy_stamp.py backend/tests/test_config_contract.py \
+    backend/tests/test_signal_*.py backend/tests/test_context_dependency_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
+./.venvs/dev/bin/python scripts/check_backend_guardrails.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 5c — signal intake
+
+**Complete** — [PR #252](https://github.com/TBMoonwalker/moonwalker/pull/252)
+merged at `f7bf071a`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52073307429)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52073307048)
+passed on `main`.
+
+The five intake modules now live under `backend/service/signals/` with
+a lazy public API. The four plugins remain under `backend/signals/`.
+The 77% branch floor follows `signals/admission.py`. See
+`test_signal_package_guards.py` and the
+[signal admission guide](docs/explanation-signal-admission.md).
 
 ### Backend refactor Phase 5b — market data package
 

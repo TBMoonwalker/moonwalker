@@ -5,7 +5,7 @@ from typing import Any
 from controller.responses import json_response
 from litestar.handlers import delete, get, post, put
 from litestar.params import FromPath, JSONBody
-from service.strategy_builder import (
+from service.strategies import (
     create_blank_strategy,
     delete_custom_strategy,
     duplicate_strategy,

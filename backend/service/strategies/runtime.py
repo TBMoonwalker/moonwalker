@@ -10,7 +10,6 @@ from typing import Any
 
 import helper
 import model
-import service.strategy_builder as strategy_builder
 import talib
 from helper.utils import canonical_json
 from service.accumulation.contracts import AccumulationStateError
@@ -22,6 +21,12 @@ from service.accumulation.strategy import (
 from service.database import run_sqlite_write_with_retry
 from service.marketdata import Indicators
 from tortoise.exceptions import BaseORMException, ConfigurationError
+
+from .persistence import (
+    build_strategy_explanation,
+    get_strategy_detail,
+    validate_strategy_ir,
+)
 
 logging = helper.LoggerFactory.get_logger("logs/strategies.log", "strategy_runtime")
 
@@ -225,7 +230,7 @@ async def get_strategy_adapter(slug: str, timeframe: str) -> GraphStrategyAdapte
         (node.get("params") or {}).get("timeframe")
         for node in snapshot.ir.get("nodes", [])
     ):
-        from service.strategy_conditions import graph_history
+        from .conditions import graph_history
 
         graph_history(snapshot.ir, timeframe)
     missing_hooks = _missing_indicator_methods(snapshot.validation)
@@ -325,7 +330,7 @@ async def evaluate_strategy_graph(
         return StrategyEvaluationResult(
             False, snapshot.version, "accumulation_requires_dedicated_runtime"
         )
-    validation = strategy_builder.validate_strategy_ir(snapshot.ir)
+    validation = validate_strategy_ir(snapshot.ir)
     if validation["status"] != "valid":
         return StrategyEvaluationResult(False, snapshot.version, "invalid_graph")
     missing_hooks = _missing_indicator_methods(validation)
@@ -369,21 +374,18 @@ async def _load_strategy_snapshot(
         return cached
 
     if version is None:
-        detail = await strategy_builder.get_strategy_detail(slug)
+        detail = await get_strategy_detail(slug)
         if detail is None:
             raise ValueError(f"Strategy '{slug}' was not found.")
         ir = detail["ir"]
-        validation = detail.get("validation") or strategy_builder.validate_strategy_ir(
-            ir
-        )
+        validation = detail.get("validation") or validate_strategy_ir(ir)
         snapshot = StrategySnapshot(
             slug=slug,
             version=int(detail.get("active_version") or 0),
             ir=ir,
             validation=validation,
             explanation=str(
-                detail.get("explanation")
-                or strategy_builder.build_strategy_explanation(ir, validation)
+                detail.get("explanation") or build_strategy_explanation(ir, validation)
             ),
         )
     else:
@@ -404,17 +406,16 @@ async def _load_strategy_snapshot(
         try:
             validation = json.loads(row.validation_json)
         except (json.JSONDecodeError, TypeError):
-            validation = strategy_builder.validate_strategy_ir(ir)
+            validation = validate_strategy_ir(ir)
         if not isinstance(validation, dict):
-            validation = strategy_builder.validate_strategy_ir(ir)
+            validation = validate_strategy_ir(ir)
         snapshot = StrategySnapshot(
             slug=slug,
             version=version,
             ir=ir,
             validation=validation,
             explanation=str(
-                row.explanation
-                or strategy_builder.build_strategy_explanation(ir, validation)
+                row.explanation or build_strategy_explanation(ir, validation)
             ),
         )
     _SNAPSHOT_CACHE[cache_key] = snapshot
@@ -426,7 +427,7 @@ async def _evaluate_root(ir: dict[str, Any], context: EvaluationContext) -> bool
     if "accumulation" in ir or any(
         (node.get("params") or {}).get("timeframe") for node in ir.get("nodes", [])
     ):
-        from service.strategy_conditions import evaluate_conditions, graph_history
+        from .conditions import evaluate_conditions, graph_history
 
         frame = await _condition_frame(context, graph_history(ir, context.timeframe))
         return await asyncio.to_thread(
@@ -583,7 +584,7 @@ async def _resolve_value_node(
         return params.get("value")
     if node_type == "indicator":
         indicator = str(params.get("indicator") or "")
-        from service.strategy_conditions import (
+        from .conditions import (
             SHARED_INDICATORS,
             indicator_history,
             indicator_series,

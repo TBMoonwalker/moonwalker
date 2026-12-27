@@ -5,7 +5,7 @@ import os
 import model
 import pytest
 import pytest_asyncio
-from service.strategy_builder import (
+from service.strategies import (
     create_blank_strategy,
     delete_custom_strategy,
     duplicate_strategy,
@@ -21,7 +21,7 @@ from tortoise import Tortoise
 @pytest_asyncio.fixture
 async def strategy_db(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        "service.strategy_persistence._STRATEGY_SEED_LOCK", asyncio.Lock()
+        "service.strategies.persistence._STRATEGY_SEED_LOCK", asyncio.Lock()
     )
     monkeypatch.chdir(os.path.join(os.path.dirname(__file__), ".."))
     db_path = tmp_path / "strategy_builder.sqlite"
@@ -601,7 +601,7 @@ async def test_delete_historically_referenced_strategy_is_rejected() -> None:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("strategy_db")
 async def test_runtime_loads_exact_historical_strategy_version() -> None:
-    from service.strategy_runtime import (
+    from service.strategies.runtime import (
         _load_strategy_snapshot,
         invalidate_strategy_runtime_cache,
     )
@@ -701,7 +701,7 @@ def test_validation_requires_explicit_comparison_value_ports() -> None:
 async def test_shared_accumulation_versions_keep_exact_pins_and_common_catalog():
     from service.accumulation.catalog import list_accumulation_strategies
     from service.accumulation.strategy import BUILTIN_ACCUMULATION_SLUG
-    from service.strategy_runtime import load_accumulation_strategy_version
+    from service.strategies.runtime import load_accumulation_strategy_version
 
     await seed_builtin_strategies()
     original = await model.StrategyVersion.get(

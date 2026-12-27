@@ -226,7 +226,7 @@ class Indicators:
         self, symbol: str, timeframe: str, params: dict[str, Any]
     ) -> Any:
         """Expose shared ATR/DMI/slope calculations through the indicator library."""
-        from service.strategy_conditions import indicator_history, indicator_series
+        from service.strategies import indicator_history, indicator_series
 
         frame = await self.condition_frame(symbol, timeframe, indicator_history(params))
         if frame.empty:

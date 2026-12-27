@@ -7,7 +7,8 @@ import re
 from typing import Any, Iterable
 
 import helper
-from service.strategy_catalog import BUILTIN_STRATEGY_BY_SLUG
+
+from .catalog import BUILTIN_STRATEGY_BY_SLUG
 
 logging = helper.LoggerFactory.get_logger("logs/config.log", "config")
 

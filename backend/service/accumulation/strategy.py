@@ -129,7 +129,7 @@ def effective_accumulation_parameters(
     if normalized not in SUPPORTED_TIMEFRAMES:
         raise AccumulationStateError("Unsupported exchange accumulation timeframe.")
     if isinstance(parameters, GraphAccumulationParameters):
-        from service.strategy_conditions import graph_history
+        from service.strategies import graph_history
 
         try:
             history = graph_history(parameters.condition_graph or {}, normalized)
@@ -161,9 +161,12 @@ def parse_accumulation_strategy_document(
 ) -> AccumulationParameters:
     """Reject ordinary DCA graphs and unrecognized accumulation implementations."""
     if isinstance(value, dict) and "nodes" in value and "accumulation" in value:
-        from service.strategy_catalog import NODE_PALETTE, SUPPORTED_INDICATORS
-        from service.strategy_conditions import graph_history
-        from service.strategy_ir import validate_strategy_ir_document
+        from service.strategies import (
+            NODE_PALETTE,
+            SUPPORTED_INDICATORS,
+            graph_history,
+            validate_strategy_ir_document,
+        )
 
         base = AccumulationParameters.from_dict(value["accumulation"])
         validation = validate_strategy_ir_document(
@@ -277,7 +280,7 @@ def calculate_accumulation_market(
         conditions_match = True
         condition_explanation: dict[str, Any] | None = None
         if isinstance(parameters, GraphAccumulationParameters):
-            from service.strategy_conditions import candle_frame, evaluate_conditions
+            from service.strategies import candle_frame, evaluate_conditions
 
             condition_explanation = {}
             conditions_match = evaluate_conditions(

@@ -39,9 +39,11 @@ from service.marketdata import (
     timeframe_bucket_origin_milliseconds,
 )
 from service.orders.exchange.transport import Exchange
-from service.strategy_capability import get_strategy_min_history_candles
-from service.strategy_chart_indicators import StrategyChartIndicatorBuilder
-from service.strategy_runtime import evaluate_strategy_graph
+from service.strategies import (
+    StrategyChartIndicatorBuilder,
+    evaluate_strategy_graph,
+    get_strategy_min_history_candles,
+)
 
 logging = helper.LoggerFactory.get_logger("logs/backtest.log", "backtest")
 
