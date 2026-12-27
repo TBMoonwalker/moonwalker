@@ -4,10 +4,14 @@
 
 ### Backend refactor Phase 5h — analytics
 
-**Implemented locally** on `codex/phase-5h-analytics` from `a218d075`
-(focused verification: 548 tests pass — the 525-test baseline plus 23
-new reader/package-guard tests; mypy clean). Full `ci.sh` with E2E, PR,
-merge SHA and CI/CodeQL records remain for the ship step.
+**Implemented** on `codex/phase-5h-analytics` from `a218d075` and
+shipping via `/gstack-ship` (focused verification: 548 tests pass — the
+525-test baseline plus 23 new reader/package-guard tests; mypy clean;
+ship Step 5: backend lane 3,776 tests pass, pregate lanes including the
+selected `ci.sh` checks and dependency audits pass; three pre-landing
+review passes, last clean at the shipped tree). Full `ci.sh` with E2E
+(`MOONWALKER_RUN_E2E=1`), PR, merge SHA and CI/CodeQL records remain
+for the ship step.
 Move six sources into `service.analytics` and remove both statistics
 lookups of the active accumulation runtime. Preserve reporting, backtest
 and replay behavior. See the [target mapping](docs/designs/backend-target-architecture.md#module-mapping)

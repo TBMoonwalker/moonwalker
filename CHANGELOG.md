@@ -39,6 +39,15 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Analytics lives in one package with a single public door.** The overview,
+  performance, backtest, replay, repair-queue, and trade-replay indicator
+  modules are now a single package with one lazy public surface, so callers
+  reach analytics services through one import path and the boundaries
+  between contexts are enforced by tests. Dashboard statistics now read
+  accumulation performance through a typed reader bound by the entry layer
+  instead of reaching into the live runtime, so a replaced or stopped
+  runtime no longer leaks into reporting. Reporting, backtests, and replay
+  behavior are unchanged.
 - **Autopilot and AI Trust live in one package with a single public door.** The
   autopilot, green-phase, memory, and AI Trust modules are now a single package
   with one lazy public surface, so callers reach autopilot and AI Trust services
