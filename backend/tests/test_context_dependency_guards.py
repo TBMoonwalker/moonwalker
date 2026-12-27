@@ -119,7 +119,7 @@ MEMBERS = {
         "orders.maintenance",
         "orders.monitoring",
     ],
-    "ledger": ["trades", "realized_trades"],
+    "ledger": ["ledger.trades", "ledger.realized"],
     "autopilot": [
         "autopilot",
         "autopilot_runtime",

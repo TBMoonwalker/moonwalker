@@ -28,7 +28,7 @@ from service.ai_trust_calibration import (
 )
 from service.ai_work_queue import ai_work_queue
 from service.config import Config
-from service.realized_trades import completed_sale_trades
+from service.ledger import completed_sale_trades
 from tortoise.expressions import Subquery
 
 logging = helper.LoggerFactory.get_logger("logs/ai_trust.log", "ai_trust")

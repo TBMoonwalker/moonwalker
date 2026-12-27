@@ -100,6 +100,7 @@ from service.config import Config
 from service.database import Database
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.ledger import Trades
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from service.orders.placement.intents import (
@@ -111,7 +112,6 @@ from service.schema_migrations import (
     MIGRATION_STATUS_APPLIED,
     bootstrap_sqlite_migration_ledger,
 )
-from service.trades import Trades
 from tortoise import Tortoise
 
 SYMBOL = "BTC/USDC"

@@ -23,6 +23,7 @@ from service.dca.dust import DcaDustContext, handle_unsellable_remainder
 from service.dca.exchange import DcaExchange
 from service.dca.limit_sell import build_partial_status_from_fallback
 from service.dca.recovery_sizing import build_recovery_sizing_policy
+from service.ledger import Trades
 from service.orders.contracts.order_payloads import (
     build_buy_monitor_payload,
     build_buy_trade_payload,
@@ -49,7 +50,6 @@ from service.orders.placement.intents import (
     mark_placements_persisted_in_transaction,
 )
 from service.orders.placement.workflow import PlacementWorkflow
-from service.trades import Trades
 from service.trading import float_error_tolerance, normalize_close_reason, operand_ulp
 from tortoise.exceptions import BaseORMException, ConfigurationError
 from tortoise.transactions import in_transaction

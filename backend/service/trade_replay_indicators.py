@@ -11,6 +11,7 @@ from uuid import UUID
 import helper
 import pandas as pd
 from service.config import Config
+from service.ledger import Trades
 from service.marketdata import (
     Indicators,
     resample_ohlcv_data,
@@ -19,7 +20,6 @@ from service.marketdata import (
 )
 from service.sqlite_timestamps import build_normalized_text_timestamp_sql
 from service.strategies import StrategyChartIndicatorBuilder
-from service.trades import Trades
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
 

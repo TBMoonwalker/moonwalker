@@ -13,7 +13,7 @@ import helper
 import model
 from service.config import Config
 from service.database import run_sqlite_write_with_retry
-from service.realized_trades import completed_sale_trades
+from service.ledger import completed_sale_trades
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger(

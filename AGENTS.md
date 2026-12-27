@@ -308,7 +308,7 @@ target placement; refactor slices follow the migration plan.
   `csv_import`, and `filter`, with a lazy public surface; the plugins
   stay in `backend/signals/`), the packaged `strategies/` context
   (Phase 5d: `catalog`, `capability`, `ir`, `conditions`, `runtime`,
-  `persistence`, `charts`, and `presets`, with a lazy public surface),
+  `persistence`, `charts`, and `presets`, with a lazy public surface), the packaged `ledger/` context (Phase 5e: `trades` and `realized`, with a lazy public surface),
   the packaged mode engines
   `dca/` and
   `accumulation/`,

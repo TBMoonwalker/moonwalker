@@ -10,9 +10,9 @@ import helper
 import model
 from service.config import Config, resolve_history_lookback_days, resolve_timeframe
 from service.database import optimize_sqlite_connection, run_sqlite_write_with_retry
+from service.ledger import Trades
 from service.marketdata.data import Data
 from service.sqlite_timestamps import build_normalized_text_timestamp_sql
-from service.trades import Trades
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
 

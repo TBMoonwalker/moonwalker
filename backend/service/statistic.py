@@ -13,12 +13,12 @@ from service.autopilot import Autopilot
 from service.config import Config
 from service.database import run_sqlite_write_with_retry
 from service.green_phase import AVAILABLE_QUOTE_UNSET
-from service.orders.admission.capital_budget import CapitalBudgetService
-from service.realized_trades import (
+from service.ledger import (
+    Trades,
     has_unverified_manual_stop_profit,
     realized_closed_trades,
 )
-from service.trades import Trades
+from service.orders.admission.capital_budget import CapitalBudgetService
 from service.trading import format_trade_datetime, trade_datetime_from_ms
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException

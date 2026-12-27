@@ -6166,7 +6166,7 @@ async def test_csv_purchase_history_keeps_declared_base_and_native_buy_separate(
     env, monkeypatch, fee_columns
 ):
     from service.accumulation.csv_accounting import declared_purchase_history
-    from service.trades import Trades
+    from service.ledger import Trades
 
     service, _ = await _entry_service(env, monkeypatch)
     env[1].balance["free"]["BTC"] = "5"

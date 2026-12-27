@@ -150,7 +150,7 @@ class TradingControlsService:
     async def _get_trades(self) -> Any:
         """Return the lazily constructed Trades service."""
         if self._trades is None:
-            from service.trades import Trades
+            from service.ledger import Trades
 
             self._trades = Trades()
         return self._trades

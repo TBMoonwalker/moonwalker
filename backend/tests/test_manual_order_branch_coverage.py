@@ -71,8 +71,8 @@ import model
 import pytest
 import pytest_asyncio
 import service.config.settings as config_module
+import service.ledger.trades as trades_module
 import service.orders.contracts.order_persistence as order_persistence_module
-import service.trades as trades_module
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.admission.capital_budget import CapitalBudgetService

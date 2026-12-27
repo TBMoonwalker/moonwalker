@@ -41,7 +41,7 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~36 flat
+        |                                |                       + ~34 flat
         |                                |                       service/*.py (watcher,
         |                                |                        ...)
         |                                |                       + service/trading/
@@ -58,6 +58,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/strategies/
         |                                |                         (Phase 5d package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/ledger/
+        |                                |                         (Phase 5e package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -192,10 +195,19 @@ This is where the weight is, and it is split eight ways:
   modules import siblings directly and tests use deep paths. See the
   [backend target architecture](designs/backend-target-architecture.md)
   and the [Strategy Builder guide](strategies.md).
+- **`service/ledger/`** — the trade-ledger context, packaged by backend
+  refactor Phase 5e: `trades` (trade queries/pagination, SQLite retry and
+  cache invalidation) and `realized` (realized-profit selection for closed
+  trades, including manual-stop valuation handling). The package carries a
+  lazy public surface (`from service.ledger import ...`); production code
+  outside the context uses only the public surface, while tests use deep
+  paths. See the
+  [backend target architecture](designs/backend-target-architecture.md)
+  and the [trade ledger data model](reference-trade-ledger.md).
 - **~36 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `ai_*` (5),
   `watcher_*` (3). Each domain's god class is the unpinned base
-  module (`watcher.py`, `trades.py`) sitting alongside its prefixed
+  module (`watcher.py`) sitting alongside its prefixed
   helpers. This flat namespace is the backend's main structural pressure
   point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
@@ -267,7 +279,7 @@ have blast radius:
 | `DcaOrderLifecycle` | `service/dca/order_lifecycle.py` | 57 | 4,092 | Largest module; DCA execution lifecycle |
 | `Exchange` | `service/orders/exchange/transport.py` | 47 | 1,317 | Already delegates client/order work to the exchange managers |
 | `Database` | `service/database.py` | 46 | 2,059 | Init + schema migration + residue gates |
-| `Trades` | `service/trades.py` | 41 | 1,078 | Trade queries/pagination |
+| `Trades` | `service/ledger/trades.py` | 41 | 1,029 | Trade queries/pagination |
 | `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
 | `Config` | `service/config/settings.py` | 33 | 845 | DB-persisted config singleton |
 | `Statistic` | `service/statistic.py` | 31 | 898 | Analytics/timeline |
@@ -330,7 +342,9 @@ to 59. Phase 5b (2026-12-26) moved the nine flat market-data modules into
 flat signal-intake modules into `service/signals/` (5 modules + lazy
 surface), bringing the flat count to 45. Phase 5d moved the nine flat
 strategy modules into `service/strategies/` (8 modules + lazy
-surface), bringing the flat count to 36. Re-run the scan before citing
+surface), bringing the flat count to 36. Phase 5e moved the two flat
+ledger modules into `service/ledger/` (2 modules + lazy surface),
+bringing the flat count to 34. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:

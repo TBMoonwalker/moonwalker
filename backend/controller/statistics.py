@@ -13,7 +13,7 @@ from litestar.exceptions import HTTPException, WebSocketDisconnect
 from litestar.handlers import get, websocket_stream
 from litestar.params import FromPath, FromQuery
 from service.config import Config
-from service.realized_trades import has_unverified_manual_stop_profit
+from service.ledger import has_unverified_manual_stop_profit
 from service.runtime_services import runtime_service_proxy
 from service.statistic import PROFIT_TIMELINE_HORIZON
 from service.websocket_fanout import WebSocketFanout

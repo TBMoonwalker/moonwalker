@@ -7,10 +7,10 @@ import pytest
 import service.orders.contracts.order_persistence as order_persistence_module
 from service.background_work_queue import BoundedWorkQueue
 from service.database import Database
+from service.ledger import Trades
 from service.marketdata.data import Data
 from service.orders.contracts.order_persistence import persist_closed_trade
 from service.replay_candles import archive_replay_candles_for_deal
-from service.trades import Trades
 from tortoise import Tortoise
 
 

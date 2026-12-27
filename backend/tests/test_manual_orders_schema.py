@@ -42,6 +42,7 @@ import pytest
 import pytest_asyncio
 from controller import trades as trades_controller
 from service.database import Database
+from service.ledger import Trades
 from service.orders.contracts.order_payloads import (
     build_manual_buy_open_trade_payload,
     build_manual_buy_trade_payload,
@@ -54,7 +55,6 @@ from service.schema_migrations import (
     MIGRATION_STATUS_APPLIED,
     bootstrap_sqlite_migration_ledger,
 )
-from service.trades import Trades
 from tortoise import Tortoise
 
 # The single-slot manual limit columns migration 025 must add to OpenTrades,
