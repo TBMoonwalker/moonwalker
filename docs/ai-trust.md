@@ -53,11 +53,12 @@ the existing prediction ledger rather than stored as a separate calibration
 ledger.
 
 The provider, analytics, and pure calibration policy have separate owners:
-[ai_provider.py](../backend/service/ai_provider.py),
-[ai_trust_analytics.py](../backend/service/ai_trust_analytics.py), and
-[ai_trust_calibration.py](../backend/service/ai_trust_calibration.py).
+[provider.py](../backend/service/autopilot/trust/provider.py),
+[analytics.py](../backend/service/autopilot/trust/analytics.py), and
+[calibration.py](../backend/service/autopilot/trust/calibration.py).
 The public orchestration facade remains
-[ai_trust.py](../backend/service/ai_trust.py).
+[trust.py](../backend/service/autopilot/trust/trust.py), reached through the
+lazy `service.autopilot` public surface.
 
 Any future calibrated enforcement needs a separate design and evidence review.
 Prompt memory, model training, invented outcomes for blocked entries, and a

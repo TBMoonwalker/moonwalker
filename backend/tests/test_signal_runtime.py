@@ -4,7 +4,7 @@ import types
 import model
 import pytest
 import service.signals.admission as signal_runtime_module
-from service.autopilot_memory import SymbolAdmissionProfile
+from service.autopilot import SymbolAdmissionProfile
 from service.signals.admission import (
     SignalAdmissionBatch,
     SignalAdmissionDecision,

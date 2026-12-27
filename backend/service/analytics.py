@@ -9,7 +9,7 @@ from typing import Any
 
 import helper
 import model
-from service.ai_trust import build_analytics_payload
+from service.autopilot import build_analytics_payload
 
 # Only touch recent data to keep queries fast on large datasets.
 ANALYTICS_LOOKBACK_YEARS = 2

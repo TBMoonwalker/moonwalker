@@ -9,10 +9,9 @@ from typing import Any
 import helper
 import model
 import pandas as pd
-from service.autopilot import Autopilot
+from service.autopilot import AVAILABLE_QUOTE_UNSET, Autopilot
 from service.config import Config
 from service.database import run_sqlite_write_with_retry
-from service.green_phase import AVAILABLE_QUOTE_UNSET
 from service.ledger import (
     Trades,
     has_unverified_manual_stop_profit,

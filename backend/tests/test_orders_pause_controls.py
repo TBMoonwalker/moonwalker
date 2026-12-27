@@ -1,5 +1,5 @@
 import pytest
-from service.ai_trust import AiTrustEntryGate
+from service.autopilot import AiTrustEntryGate
 from service.dca.order_lifecycle import DcaOrderLifecycle
 
 

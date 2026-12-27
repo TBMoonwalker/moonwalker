@@ -15,21 +15,22 @@ import helper
 import httpx
 import model
 from helper.utils import canonical_json
-from service.ai_provider import ai_provider_client
-from service.ai_trust_analytics import (
+from service.config import Config
+from service.ledger import completed_sale_trades
+from tortoise.expressions import Subquery
+
+from .analytics import (
     bump_analytics_revision,
     load_analytics_rows,
 )
-from service.ai_trust_calibration import (
+from .calibration import (
     AiTrustCalibrationPolicy,
     build_calibration_payload,
     prediction_to_api,
     rate,
 )
-from service.ai_work_queue import ai_work_queue
-from service.config import Config
-from service.ledger import completed_sale_trades
-from tortoise.expressions import Subquery
+from .provider import ai_provider_client
+from .work_queue import ai_work_queue
 
 logging = helper.LoggerFactory.get_logger("logs/ai_trust.log", "ai_trust")
 

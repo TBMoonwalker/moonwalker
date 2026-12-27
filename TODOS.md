@@ -2,88 +2,109 @@
 
 ## Next up
 
-### Backend refactor Phase 5f — orchestration
+### Backend refactor Phase 5g — autopilot and AI Trust
 
-**Implemented locally** on `codex/phase-5f-orchestration` from `7f2b7baf`
-(focused verification: 210 tests pass — the 207-test baseline plus 3 new
-orchestration package guards; full backend suite: 3,730 pass). Full
+**Implemented locally** on `codex/phase-5g-autopilot` from `330b2eb1`
+(focused verification: 363 tests pass — the 345-test baseline plus 18
+new autopilot package guards; full backend suite: 3,748 pass). Full
 `ci.sh` with E2E, PR, merge SHA and CI/CodeQL records remain for the
 ship step.
-Move the four watcher modules together in one behavior-preserving PR.
-Follow the [D5 decision](docs/designs/backend-target-architecture.md#serviceorchestration-phase-5-d5-answered-2026-12-19-option-a).
-Only the composition root imports orchestration. Keep the watcher class
-intact until Phase 6 and leave the market data snapshot API in place.
+Move ten modules in one behavior-preserving PR using the
+[approved mapping](docs/designs/backend-target-architecture.md#module-mapping).
+Keep `service.autopilot` as the public import path. Preserve trading policy,
+signal admission, provider behavior, persisted records and API responses.
 
-| From `backend/service/` | To `backend/service/orchestration/` | Behavior to preserve |
+| From `backend/service/` | To `backend/service/autopilot/` | Behavior to preserve |
 | --- | --- | --- |
-| `watcher.py` | `engine.py` | Watcher lifecycle, stream recovery, DCA dispatch and accumulation notifications |
-| `watcher_queue.py` | `queue.py` | Latest DCA payload per symbol, bounded queues and overflow cleanup |
-| `watcher_runtime.py` | `runtime.py` | Active runtime state, symbol selection, candle merging and rollover |
-| `watcher_tasks.py` | `tasks.py` | Named workers, restart of finished workers and per-symbol task reconciliation |
+| `autopilot.py` | `mode.py` | Mode transitions, thresholds and entry sizing |
+| `autopilot_runtime.py` | `mode_runtime.py` | Shared state, injection and change detection |
+| `green_phase.py` | `green_phase.py` | Balance notifications, available quote override and service lifecycle |
+| `green_phase_logic.py` | `green_phase_logic.py` | Confirmation cycles, reserve checks and locked-fund limits |
+| `autopilot_memory.py` | `memory.py` | Symbol profiles, freshness, adaptive TP and persisted snapshots |
+| `ai_trust.py` | `trust/trust.py` | Entry enforcement, prediction persistence and outcome attribution |
+| `ai_trust_analytics.py` | `trust/analytics.py` | Analytics rows and payloads |
+| `ai_trust_calibration.py` | `trust/calibration.py` | Calibration policy and scoring |
+| `ai_provider.py` | `trust/provider.py` | Provider client lifecycle and request limits |
+| `ai_work_queue.py` | `trust/work_queue.py` | Bounded work and shutdown |
 
-#### Phase 5f execution plan
+#### Phase 5g execution plan
 
-1. [x] **Capture the baseline.** Run the commands below and save the dependency
-   matrix. Inventory imports, module aliases, string patch targets and source
-   links. Confirm `backend/app.py` is the only external production importer.
-2. [x] **Move the four files** with `git mv` per the table. Use sibling imports
-   inside `engine.py`. Add a lazy `service.orchestration` package exposing
-   only `Watcher` through matching `__all__`, `TYPE_CHECKING` and
-   `_LAZY_EXPORTS`. Keep queue helpers and mutable runtime state internal.
-   Leave no flat forwarding modules or duplicate state.
-3. [x] **Switch the entry point and tests.** Use
-   `from service.orchestration import Watcher` in `backend/app.py`. Preserve
-   construction, reader binding before `Watcher.init`, and unbinding on
-   failed startup and shutdown. Retarget test imports and patches at their
-   lookup sites, including `accumulation_input_notifications` in the engine.
-   Refresh the synthetic watcher path in `test_ledger_package_guards.py`
-   while retaining its scan of production files outside the ledger.
-4. [x] **Enforce D5.** Replace the flat `MEMBERS["orchestration"]` entries
-   in `test_context_dependency_guards.py` with `orchestration.engine`,
-   `orchestration.queue`, `orchestration.runtime` and `orchestration.tasks`.
-   Retarget the forbidden edges and lazy import fixture to
-   `service.orchestration.runtime`. Verify chart, replay and snapshot code
-   cannot reach orchestration directly or via the public package. Preserve
-   the single entry → orchestration pair, all outgoing edges and empty
-   `EXCEPTIONS`. Add `test_orchestration_package_guards.py` using the ledger
-   guards as a model. Test cold import, export identity, typing parity,
-   unknown names and rejection of deep imports by external production code.
-5. [x] **Prove the cases below.** Re-run the baseline with
-   `backend/tests/test_orchestration_package_guards.py` appended to pytest.
-   No watcher file has an individual floor in `scripts/check_coverage_thresholds.py`.
-   Verify coverage includes the moved modules and the ratchet still passes.
-6. [ ] **Update references and close.** Fix the source links in the
-   [market data guide](docs/explanation-market-data.md), the watcher entries
-   in [current architecture](docs/explanation-backend-architecture.md),
-   the D5 status, target map and `AGENTS.md`. Check for stale paths. Run
+1. [x] **Capture the baseline.** Run the commands below and save the matrix.
+   Inventory external symbols, module aliases, patches and source links.
+   Distinguish existing `from service.autopilot import Autopilot` callers
+   from code that needs a specific module for patching.
+2. [x] **Move the ten files** with `git mv` per the table. Replace the flat
+   `autopilot.py` with the package in the same change. Keep `trust/` internal
+   with an import-safe `__init__.py`. Use sibling imports inside the package.
+   Build the lazy public API in `autopilot/__init__.py` with matching
+   `__all__`, `TYPE_CHECKING` and `_LAZY_EXPORTS`. Leave no flat shims.
+3. [x] **Migrate callers.** Route app startup, the memory controller, DCA,
+   order persistence, signal admission, plugins, statistics and analytics
+   through `service.autopilot`. Preserve the identity of `AVAILABLE_QUOTE_UNSET`,
+   `ai_provider_client` and `ai_work_queue`. Keep provider startup, queue
+   ownership, pending attribution recovery and shutdown in `backend/app.py`.
+   Retarget test aliases and patches to their lookup sites, especially
+   `test_ai_trust.py` and `test_ai_trust_analytics.py`.
+4. [x] **Guard the package.** Replace the flat `MEMBERS["autopilot"]` entries
+   in `test_context_dependency_guards.py` with the ten dotted owner paths,
+   including `autopilot.trust.trust`. Compare the matrix. Preserve the three
+   autopilot → orders pairs and one orders → autopilot pair. Keep
+   `EXCEPTIONS` empty and add no cycles. Model `test_autopilot_package_guards.py`
+   on `test_ledger_package_guards.py`. Check cold imports, export identity,
+   typing parity and rejection of external deep imports at both package levels.
+5. [x] **Move the branch coverage floors** in `scripts/check_coverage_thresholds.py`
+   to `backend/service/autopilot/trust/`. Keep **71%** on `trust.py`,
+   **95%** on `analytics.py` and **90%** on `calibration.py`. Remove the old
+   keys. Re-run the commands below. The autopilot wildcard includes the new guards.
+6. [ ] **Verify and close.** Check for stale paths. Update the target map,
+   [current architecture](docs/explanation-backend-architecture.md), `AGENTS.md`
+   and links in [Autopilot Memory](docs/explanation-autopilot-memory.md),
+   [AI Trust](docs/ai-trust.md), [signal admission](docs/explanation-signal-admission.md)
+   and [development](docs/development.md). Run
    `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before Phase 5g (autopilot).
+   PR, merge SHA and green main CI and CodeQL before Phase 5h (analytics).
 
-**Acceptance checks** — Use the following suites under `backend/tests/`.
+**Acceptance checks** — Use isolated fixtures and fake provider responses.
 
-| Tests | Required evidence |
-| --- | --- |
-| `test_app_startup.py`, `test_runtime_services.py` | Repair-only startup, failed initialization and a second lifespan leave no stale reader or worker. |
-| `test_watcher_ohlcv_merge.py`, `test_data_ohlcv_serialization.py`, `test_trade_replay_archive.py` | Charts and replay see runtime replacements without rebinding and receive independent snapshots or `None`. Preserve chart start exclusion, inclusive replay endpoints and live-row precedence on duplicate replay timestamps. |
-| `test_watcher_runtime.py`, `test_watcher_ohlcv_merge.py`, `test_accumulation_notifications.py` | Preserve strategy warmup, queue coalescing and overflow behavior, and notification delivery. |
-| `test_watcher_stream_watchdog.py`, `test_watcher_tasks.py` | Healthy streams remain active. Stalled streams trigger recovery and task reconciliation leaves no duplicate workers. |
+- [ ] Constructing a second autopilot preserves shared thresholds. Injected
+  state remains isolated. Passing an available quote avoids an exchange read.
+- [ ] Fresh and stale memory produce the same admission, sizing and TP
+  decisions as before. Green phase still respects confirmation and reserves.
+- [ ] Disabled, malformed, unscored and scored predictions preserve existing
+  enforcement decisions. A filled entry persists its evaluation once.
+  Verify outcome recovery, analytics and calibration against the same fixtures.
+- [ ] Importing the package starts no tasks. Startup and shutdown use the
+  same client and queue as AI Trust. Queue saturation stays bounded.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-The baseline on `7f2b7baf` passed 207 tests before the move.
+The baseline on `330b2eb1` passed 345 tests before the move.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q -rs backend/tests/test_watcher_*.py \
-    backend/tests/test_{app_startup,runtime_services,accumulation_notifications}.py \
-    backend/tests/test_{data_ohlcv_serialization,trade_replay_archive}.py \
-    backend/tests/test_{marketdata,ledger,strategy}_package_guards.py \
-    backend/tests/test_context_dependency_guards.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_autopilot*.py backend/tests/test_ai_*.py \
+    backend/tests/test_{green_phase,analytics,app_startup,context_dependency_guards}.py \
+    backend/tests/test_signal_*.py backend/tests/test_csv_signal_basis.py \
+    backend/tests/test_dca_{exit_price_guard,tp_spike_confirmation,trailing_tp_state}.py \
+    backend/tests/test_manual_orders_{cancel,exposure,limit}.py \
+    backend/tests/test_orders_{durable_placement,pause_controls}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 5f — orchestration
+
+**Complete** — [PR #255](https://github.com/TBMoonwalker/moonwalker/pull/255)
+merged at `330b2eb1`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52127059784)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52127058795)
+passed on `main`.
+
+The four watcher modules now live under `backend/service/orchestration/`.
+The app imports `Watcher` through the lazy public API. Chart and replay
+readers still use market data snapshots. See `test_orchestration_package_guards.py`
+and the [market data guide](docs/explanation-market-data.md).
 
 ### Backend refactor Phase 5e — trade ledger
 

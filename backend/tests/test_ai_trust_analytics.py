@@ -10,8 +10,8 @@ from typing import Any
 
 import model
 import pytest
-import service.ai_trust as ai_trust
-import service.ai_trust_analytics as ai_trust_analytics
+import service.autopilot.trust.analytics as ai_trust_analytics
+import service.autopilot.trust.trust as ai_trust
 from tortoise import Tortoise
 
 PRODUCTION_SHAPED_ROW_COUNT = 5000

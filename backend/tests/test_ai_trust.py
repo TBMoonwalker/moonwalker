@@ -10,9 +10,9 @@ from typing import Any
 import httpx
 import model
 import pytest
-import service.ai_trust as ai_trust
-import service.ai_trust_analytics as ai_trust_analytics
-from service.ai_trust import AiTrustResponseError
+import service.autopilot.trust.analytics as ai_trust_analytics
+import service.autopilot.trust.trust as ai_trust
+from service.autopilot.trust.trust import AiTrustResponseError
 from tortoise import Tortoise
 
 

@@ -10,7 +10,11 @@ from typing import Any
 import helper
 import model
 from service.config import Config
-from service.green_phase_logic import (
+from service.ledger import completed_sale_trades
+from service.orders.exchange.balances import BalanceNotifier
+from service.orders.exchange.transport import Exchange
+
+from .green_phase_logic import (
     analyze_green_phase_rows,
     apply_green_phase_guardrails,
     build_green_phase_override_base,
@@ -20,9 +24,6 @@ from service.green_phase_logic import (
     to_float,
     to_int,
 )
-from service.ledger import completed_sale_trades
-from service.orders.exchange.balances import BalanceNotifier
-from service.orders.exchange.transport import Exchange
 
 logging = helper.LoggerFactory.get_logger("logs/green_phase.log", "green_phase")
 AVAILABLE_QUOTE_UNSET = object()

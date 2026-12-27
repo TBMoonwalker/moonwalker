@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from service.ai_trust_calibration import (
+from service.autopilot.trust.calibration import (
     AiTrustCalibrationPolicy,
     build_calibration_payload,
     prediction_to_api,

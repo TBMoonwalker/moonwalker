@@ -142,6 +142,6 @@ dropped silently, and Python-literal fallbacks are no longer accepted.
 | Settings contract | [signals/settings.py](../backend/service/signals/settings.py) |
 | CSV import | [signals/csv_import.py](../backend/service/signals/csv_import.py) |
 | Market filters | [signals/filter.py](../backend/service/signals/filter.py) |
-| Trust profiles | [autopilot_memory.py](../backend/service/autopilot_memory.py) |
-| Entry policy | [autopilot.py](../backend/service/autopilot.py) |
+| Trust profiles | [memory.py](../backend/service/autopilot/memory.py) |
+| Entry policy | [mode.py](../backend/service/autopilot/mode.py) |
 | Order submission | [dca/order_lifecycle.py](../backend/service/dca/order_lifecycle.py) |
