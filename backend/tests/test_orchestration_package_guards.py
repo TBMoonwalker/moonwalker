@@ -221,6 +221,50 @@ def test_type_checking_imports_match_curated_surface() -> None:
     assert imports == EXPECTED_OWNERS
 
 
+def test_lazy_exports_match_curated_surface() -> None:
+    """The runtime ``_LAZY_EXPORTS`` dict names exactly the curated exports.
+
+    Value: protects=the runtime lazy surface from growing a hidden
+        export (or dropping/mis-pointing a curated one) while
+        ``__all__`` and the TYPE_CHECKING block still look right;
+        the resolution probe pins only the curated names, so an
+        extra ``_LAZY_EXPORTS`` entry -- for example one leaking a
+        queue helper or runtime state through attribute access --
+        would pass every other guard; fails_when=_LAZY_EXPORTS
+        gains, drops, or re-points an entry relative to
+        EXPECTED_OWNERS; seam=none (AST only, reading the dict
+        literal and any subscript registrations);
+        no_claim=runtime resolution (the fresh-process probes pin
+        that separately).
+    """
+    tree = ast.parse(
+        (BACKEND_DIR / "service" / "orchestration" / "__init__.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    lazy_exports: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        if isinstance(node.value, ast.Dict) and any(
+            isinstance(target, ast.Name) and target.id == "_LAZY_EXPORTS"
+            for target in node.targets
+        ):
+            for key, value in zip(node.value.keys, node.value.values):
+                if isinstance(key, ast.Constant) and isinstance(value, ast.Constant):
+                    lazy_exports[str(key.value)] = str(value.value)
+        elif isinstance(node.value, ast.Constant):
+            for target in node.targets:
+                if (
+                    isinstance(target, ast.Subscript)
+                    and isinstance(target.value, ast.Name)
+                    and target.value.id == "_LAZY_EXPORTS"
+                    and isinstance(target.slice, ast.Constant)
+                ):
+                    lazy_exports[str(target.slice.value)] = str(node.value.value)
+    assert lazy_exports == EXPECTED_OWNERS
+
+
 def test_resolved_import_module_edge_cases() -> None:
     """Relative resolution returns None for bare and overflowing imports.
 
@@ -540,3 +584,123 @@ def test_deep_orchestration_imports_catches_function_local_member_imports() -> N
         )
         == []
     )
+
+
+def _member_sibling_import_offenders(path: Path, tree: ast.Module) -> list[str]:
+    """List non-deep orchestration imports inside one orchestration member.
+
+    Members import siblings through deep absolute
+    ``service.orchestration.<member>`` paths only. Reaching a sibling
+    through the lazy package surface (``from service.orchestration
+    import queue``), through a relative import (``from .queue import
+    ...``), or through the parent package (``from service import
+    orchestration``) is an offender: the surface is reserved for the
+    composition root, and a relative form is not the documented
+    deep-path convention. ``_production_paths`` excludes the context,
+    so no other guard sees these forms.
+    """
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = _resolved_import_module(node, path)
+            if module == "service" and any(
+                alias.name == "orchestration" for alias in node.names
+            ):
+                offenders.append(f"{path.name}: from {module} import orchestration ...")
+            elif module and (
+                module == "service.orchestration"
+                or (node.level > 0 and module.startswith("service.orchestration."))
+            ):
+                offenders.append(f"{path.name}: from {module} import ...")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "service.orchestration":
+                    offenders.append(f"{path.name}: import {alias.name}")
+    return offenders
+
+
+def test_orchestration_members_import_siblings_through_deep_absolute_paths() -> None:
+    """Internal members use deep absolute sibling paths, never the surface.
+
+    Value: protects=the ``engine`` sibling imports (queue, runtime,
+        tasks) from drifting to the lazy public surface or to a
+        relative form, both of which still import cleanly and pass
+        the context and production-surface guards; fails_when=a
+        member imports ``service.orchestration`` itself, a sibling
+        relatively, or through ``service``, or the engine drops one
+        of its three sibling imports; seam=none (AST only over the
+        real member files); no_claim=runtime behavior (the behavior
+        tests exercise the moved modules directly).
+    """
+    offenders: list[str] = []
+    for path in sorted((BACKEND_DIR / "service" / "orchestration").glob("*.py")):
+        if path.name == "__init__.py":
+            # The package surface re-exports its member under
+            # TYPE_CHECKING; that is the sanctioned PEP 562 mechanism.
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        offenders.extend(_member_sibling_import_offenders(path, tree))
+    assert not offenders, (
+        "orchestration members must use deep absolute sibling imports: "
+        + "; ".join(offenders)
+    )
+
+    engine = ast.parse(
+        (BACKEND_DIR / "service" / "orchestration" / "engine.py").read_text(
+            encoding="utf-8"
+        )
+    )
+    deep_modules = {
+        node.module
+        for node in ast.walk(engine)
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module
+    }
+    assert {
+        "service.orchestration.queue",
+        "service.orchestration.runtime",
+        "service.orchestration.tasks",
+    } <= deep_modules
+
+
+def test_member_sibling_import_offenders_catch_surface_and_relative_forms() -> None:
+    """The sibling guard flags bare-package, relative, and parent imports.
+
+    Value: protects=_member_sibling_import_offenders from matching
+        only the absolute deep form it is supposed to allow;
+        fails_when=a surface, relative, or parent-package sibling
+        import is treated as an allowed deep import; seam=none
+        (synthetic AST, no file on disk); no_claim=runtime import
+        behavior.
+    """
+    path = BACKEND_DIR / "service" / "orchestration" / "engine.py"
+    assert (
+        _member_sibling_import_offenders(
+            path,
+            ast.parse("from service.orchestration.queue import queue_dca_payload\n"),
+        )
+        == []
+    )
+    assert (
+        _member_sibling_import_offenders(
+            path, ast.parse("import service.orchestration.queue\n")
+        )
+        == []
+    )
+    assert _member_sibling_import_offenders(
+        path, ast.parse("from service.orchestration import queue\n")
+    ) == ["engine.py: from service.orchestration import ..."]
+    assert _member_sibling_import_offenders(
+        path, ast.parse("from .queue import queue_dca_payload\n")
+    ) == ["engine.py: from service.orchestration.queue import ..."]
+    assert _member_sibling_import_offenders(
+        path, ast.parse("from . import queue\n")
+    ) == ["engine.py: from service.orchestration import ..."]
+    assert _member_sibling_import_offenders(
+        path, ast.parse("from .. import orchestration\n")
+    ) == ["engine.py: from service import orchestration ..."]
+    assert _member_sibling_import_offenders(
+        path, ast.parse("from service import orchestration\n")
+    ) == ["engine.py: from service import orchestration ..."]
+    assert _member_sibling_import_offenders(
+        path, ast.parse("import service.orchestration\n")
+    ) == ["engine.py: import service.orchestration"]
