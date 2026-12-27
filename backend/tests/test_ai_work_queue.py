@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from service.ai_work_queue import AiWorkQueue
+from service.autopilot import AiWorkQueue
 
 
 @pytest.mark.asyncio

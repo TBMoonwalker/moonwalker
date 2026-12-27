@@ -3,8 +3,8 @@ from datetime import datetime, timedelta, timezone
 
 import model
 import pytest
-from service.green_phase import GreenPhaseService
-from service.green_phase_logic import (
+from service.autopilot import GreenPhaseService
+from service.autopilot.green_phase_logic import (
     analyze_green_phase_rows,
     apply_green_phase_guardrails,
     build_green_phase_override_base,

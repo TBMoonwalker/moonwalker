@@ -12,7 +12,8 @@ from uuid import uuid4
 
 import helper
 import model
-from service.ai_trust import (
+from service.analytics import Analytics
+from service.autopilot import (
     AiTrustEntryGate,
     has_prediction_for_deal,
     is_entry_observation_enabled,
@@ -20,7 +21,6 @@ from service.ai_trust import (
     schedule_entry_observation,
     schedule_outcome_attribution,
 )
-from service.analytics import Analytics
 from service.database import run_sqlite_write_with_retry
 from service.orders.contracts.persistence_records import (
     ClosedTradePersistenceRecord,

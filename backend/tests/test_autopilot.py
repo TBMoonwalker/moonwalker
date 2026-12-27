@@ -2,8 +2,7 @@ import types
 
 import model
 import pytest
-from service.autopilot import Autopilot
-from service.autopilot_runtime import AutopilotRuntimeState
+from service.autopilot import Autopilot, AutopilotRuntimeState
 
 
 @pytest.mark.asyncio

@@ -23,14 +23,16 @@ from litestar.middleware import ASGIMiddleware
 from litestar.types import ASGIApp, Receive, Scope, Send
 from service.accumulation.notifications import accumulation_input_notifications
 from service.accumulation.runtime import AccumulationRuntime, build_accumulation_runtime
-from service.ai_provider import ai_provider_client
-from service.ai_trust import recover_pending_outcome_attributions
-from service.ai_work_queue import ai_work_queue
-from service.autopilot_memory import AutopilotMemoryService
+from service.autopilot import (
+    AutopilotMemoryService,
+    GreenPhaseService,
+    ai_provider_client,
+    ai_work_queue,
+    recover_pending_outcome_attributions,
+)
 from service.config import Config
 from service.database import Database
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.green_phase import GreenPhaseService
 from service.marketdata import (
     CoinMarketCapRankService,
     Housekeeper,

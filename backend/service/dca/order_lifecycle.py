@@ -17,7 +17,7 @@ from typing import Any
 
 import helper
 import model
-from service.ai_trust import evaluate_entry_enforcement
+from service.autopilot import evaluate_entry_enforcement
 from service.dca.exchange import DcaExchange
 from service.dca.finalization import (
     DcaFinalizationContext,

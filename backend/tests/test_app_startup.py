@@ -7,7 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from litestar import Litestar
 from litestar.handlers import get, post
 from litestar.params import FromPath
-from service.ai_work_queue import AiWorkQueue
+from service.autopilot import AiWorkQueue
 from service.background_work_queue import BoundedWorkQueue
 
 

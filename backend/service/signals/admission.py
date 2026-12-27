@@ -10,8 +10,11 @@ from typing import Any, Awaitable, Callable, Protocol, Sequence
 
 import helper
 import model
-from service.autopilot import Autopilot
-from service.autopilot_memory import AutopilotMemoryService, SymbolAdmissionProfile
+from service.autopilot import (
+    Autopilot,
+    AutopilotMemoryService,
+    SymbolAdmissionProfile,
+)
 from service.config import resolve_timeframe
 from service.orders.admission.trading_controls import is_global_trading_paused
 from service.statistic import Statistic

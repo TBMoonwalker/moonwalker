@@ -7,9 +7,8 @@ import pytest
 from controller import autopilot_memory as autopilot_memory_controller
 from litestar import Litestar
 from litestar.testing import TestClient
-from service.autopilot_memory import (
-    AutopilotMemoryService,
-    SymbolMemorySnapshot,
+from service.autopilot import AutopilotMemoryService, SymbolMemorySnapshot
+from service.autopilot.memory import (
     _base_order_delta_limit,
     _base_order_stretch_multiplier,
 )

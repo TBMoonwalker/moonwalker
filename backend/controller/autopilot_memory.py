@@ -3,7 +3,7 @@
 from typing import Any
 
 from litestar.handlers import get
-from service.autopilot_memory import AutopilotMemoryService
+from service.autopilot import AutopilotMemoryService
 
 
 @get(path="/autopilot/memory")

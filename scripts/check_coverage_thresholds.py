@@ -12,9 +12,9 @@ GLOBAL_LINE_FLOOR = 71.0
 GLOBAL_BRANCH_FLOOR = 57.0
 CRITICAL_MODULE_BRANCH_FLOORS = {
     "backend/controller/config.py": 64.0,
-    "backend/service/ai_trust.py": 71.0,
-    "backend/service/ai_trust_analytics.py": 95.0,
-    "backend/service/ai_trust_calibration.py": 90.0,
+    "backend/service/autopilot/trust/trust.py": 71.0,
+    "backend/service/autopilot/trust/analytics.py": 95.0,
+    "backend/service/autopilot/trust/calibration.py": 90.0,
     "backend/service/marketdata/coin_market_cap.py": 76.0,
     "backend/service/config/settings.py": 72.0,
     "backend/service/dca/decision.py": 100.0,

@@ -41,9 +41,9 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~30 flat
-        |                                |                       service/*.py (ai_*,
-        |                                |                        ...)
+        |                                |                       + ~20 flat
+        |                                |                       service/*.py
+        |                                |                       (...)
         |                                |                       + service/trading/
         |                                |                         (stdlib-only leaf,
         |                                |                          lazy public surface)
@@ -64,6 +64,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/orchestration/
         |                                |                         (Phase 5f package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/autopilot/
+        |                                |                         (Phase 5g package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -218,8 +221,22 @@ This is where the weight is, and it is split ten ways:
   composition root (`backend/app.py`) imports it, while queue helpers
   and mutable runtime state stay internal. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **~30 flat `service/*.py` modules** — everything else, organized by name
-  prefix rather than packages. The largest prefix group is `ai_*` (5).
+- **`service/autopilot/`** — trading-mode decisions and AI Trust,
+  packaged by backend refactor Phase 5g: `mode` (mode transitions,
+  thresholds and entry sizing), `mode_runtime` (shared runtime state),
+  `green_phase` and `green_phase_logic` (guarded deal expansion), and
+  `memory` (symbol profiles and adaptive TP), plus the internal
+  `trust/` subpackage (`trust` entry enforcement and attribution,
+  `analytics`, `calibration`, `provider` and `work_queue`). The
+  package carries a lazy public surface (`from service.autopilot
+  import ...`); production code outside the context uses only the
+  public surface, while tests use deep paths. See the
+  [backend target architecture](designs/backend-target-architecture.md),
+  [Autopilot Memory](explanation-autopilot-memory.md) and
+  [AI Trust](ai-trust.md).
+- **~20 flat `service/*.py` modules** — everything else, organized by name
+  prefix rather than packages. The `ai_*` prefix group moved into
+  `service/autopilot/trust/` in Phase 5g.
   This flat namespace is the backend's main structural pressure
   point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
@@ -358,7 +375,10 @@ surface), bringing the flat count to 36. Phase 5e moved the two flat
 ledger modules into `service/ledger/` (2 modules + lazy surface),
 bringing the flat count to 34. Phase 5f moved the four flat watcher
 modules into `service/orchestration/` (4 modules + lazy surface),
-bringing the flat count to 30. Re-run the scan before citing
+bringing the flat count to 30. Phase 5g moved the ten flat
+autopilot and AI Trust modules into `service/autopilot/` (5 modules
++ the internal `trust/` subpackage with 5 modules + lazy surface),
+bringing the flat count to 20. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:

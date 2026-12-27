@@ -8,8 +8,8 @@ memory failure fails **open** to baseline behavior instead of blocking trading.
 
 For the endpoint payload see [API reference](api.md#autopilot-memory); for the
 cockpit UI see the Autopilot page (`/control-center/autopilot`). Implementation:
-[autopilot_memory.py](../backend/service/autopilot_memory.py), consumed by
-[autopilot.py](../backend/service/autopilot.py) and
+[memory.py](../backend/service/autopilot/memory.py), consumed by
+[mode.py](../backend/service/autopilot/mode.py) and
 [signals/admission.py](../backend/service/signals/admission.py).
 
 ## The problem
@@ -122,7 +122,7 @@ Autopilot Memory is one input to the wider Autopilot stack
 ([configuration](configuration.md) documents the mode thresholds and Green
 Phase):
 
-- **Mode engine** (`autopilot.py`) adjusts max bots / TP / SL by locked-funds
+- **Mode engine** (`autopilot/mode.py`) adjusts max bots / TP / SL by locked-funds
   thresholds against the *effective* capital limit.
 - **Green Phase** temporarily raises max deals on a verified profitable burst,
   guarded by capital headroom.
@@ -148,9 +148,9 @@ beyond what the capital budget admits
 
 | Boundary | Main implementation |
 | --- | --- |
-| Scoring, decay, bands | [autopilot_memory.py](../backend/service/autopilot_memory.py) |
+| Scoring, decay, bands | [memory.py](../backend/service/autopilot/memory.py) |
 | Persistence (state/symbols/events) | [model/autopilotmemorystate.py](../backend/model/autopilotmemorystate.py), [model/autopilotsymbolmemory.py](../backend/model/autopilotsymbolmemory.py), [model/autopilotmemoryevent.py](../backend/model/autopilotmemoryevent.py) |
-| Policy consumption | [autopilot.py](../backend/service/autopilot.py) |
+| Policy consumption | [mode.py](../backend/service/autopilot/mode.py) |
 | Admission profiles | [signals/admission.py](../backend/service/signals/admission.py) |
 | Read model endpoint | [controller/autopilot_memory.py](../backend/controller/autopilot_memory.py) |
 | Cockpit UI | [AutopilotMemoryView.vue](../frontend/src/views/AutopilotMemoryView.vue) |
