@@ -139,7 +139,8 @@ backend/
       housekeeper.py  live_candles.py
     orchestration/                      market-event → trade-action loop (4 files; D5)
       engine.py  queue.py  runtime.py  tasks.py
-    signals/                            signal intake (5 files → 5 modules)
+    signals/                            signal intake (5 modules + lazy surface, Phase 5c)
+      runner.py  admission.py  settings.py  csv_import.py  filter.py
     strategies/                         strategy computation (9 files → 8 modules + surface)
     orders/                             the shared order machinery (38 files)
       __init__.py                       lazy public surface
@@ -309,14 +310,35 @@ edges are gone from the matrix (orchestration → marketdata and analytics
 in `service/marketdata/` in Phase 5b; the watcher files stay in place
 until the orchestration slice.
 
-### `service/signals/` — intake (Phase 5; `signals/` plugins unchanged)
+### `service/signals/` — intake (Phase 5c; `signals/` plugins unchanged)
+
+**Landed on `codex/phase-5c-signals`**: the five flat sources moved into
+the modules below (four 1:1; `admission` gains the
+`pending_admission_boundary` seam; the source column records the pre-move flat
+name; the ★77 branch floor migrated from
+`backend/service/signal_runtime.py` to
+`backend/service/signals/admission.py`). The lazy `service.signals`
+public surface (36 curated names: the plugin `runner`, admission and
+entry-sizing helpers, the signal-settings contract, the CSV importer,
+and `Filter`) is the only import path production code outside the
+context may use — the fresh-process resolution probes and the
+public-surface-only AST check live in
+`backend/tests/test_signal_package_guards.py`. The four plugins stay
+under `backend/signals/` and keep dynamic loading via
+`signals.<signal_name>`. Accumulation entry shares the one admission
+lock and reservation set through the `pending_admission_boundary()`
+context manager (read-only pending view, lock held from the config
+recheck through activation staging); the lock and set stay private to
+`admission.py`. The dependency matrix and two-way pairs are unchanged:
+`accumulation`, `config`, and `orders` keep their two-way links with
+`signals`, while `controller` and the plugins import it one-way.
 
 | Source (LOC) | Target |
 |---|---|
-| `signal.py` (303) | `signals/runner.py` |
+| `signal.py` (302) | `signals/runner.py` |
 | `signal_runtime.py` (736) ★77 | `signals/admission.py` |
 | `signal_settings.py` (143) | `signals/settings.py` |
-| `csv_signal_import.py` (315) | `signals/csv_import.py` |
+| `csv_signal_import.py` (400) | `signals/csv_import.py` |
 | `filter.py` (88) | `signals/filter.py` |
 
 ### `service/strategies/` (Phase 5)
@@ -667,7 +689,10 @@ wiring parity, logger ownership).
   public-surface-only guards in `backend/tests/test_config_package_guards.py`;
   5b: the `marketdata` lazy-surface resolution, cold-import, and
   public-surface-only guards in
-  `backend/tests/test_marketdata_package_guards.py`; the context matrix
+  `backend/tests/test_marketdata_package_guards.py`; 5c: the `signals`
+  lazy-surface resolution, cold-import, plugin-resolution, and
+  public-surface-only guards in
+  `backend/tests/test_signal_package_guards.py`; the context matrix
   and two-way pairs are unchanged).
 - **Phase 6:** god-class split guards (wiring parity, single log-file handler
   ownership — the `dca/` guard pattern).
@@ -722,6 +747,9 @@ contain multiple slices; the TODO entries schedule them.
   2026-12-26 on `codex/phase-5a-config`. Slice 5b (`marketdata`, 9 files
    moved 1:1 + `live_candles.py` + lazy surface, ★76 floor migrated to
    `marketdata/coin_market_cap.py`) landed on `codex/phase-5b-marketdata`.
+   Slice 5c (`signals`, 5 files moved — four 1:1, admission gains the
+   `pending_admission_boundary` seam — + lazy surface, ★77 floor
+   migrated to `signals/admission.py`) landed on `codex/phase-5c-signals`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →

@@ -10,9 +10,11 @@ reason codes that appear in `signal.log`, and why memory failures fail open.
 For plugin setup see [signal plugins](signals.md); for the sizing inputs see
 [Autopilot Memory trust model](explanation-autopilot-memory.md) and
 [capital budget](reference-capital-budget.md). Implementation:
-[signal_runtime.py](../backend/service/signal_runtime.py),
-[signal.py](../backend/service/signal.py),
-[signal_settings.py](../backend/service/signal_settings.py).
+[signals/admission.py](../backend/service/signals/admission.py),
+[signals/runner.py](../backend/service/signals/runner.py),
+[signals/settings.py](../backend/service/signals/settings.py).
+Production code reaches these through the lazy `service.signals`
+public surface.
 
 ## The problem
 
@@ -135,9 +137,11 @@ dropped silently, and Python-literal fallbacks are no longer accepted.
 
 | Boundary | Main implementation |
 | --- | --- |
-| Pipeline orchestration | [signal_runtime.py](../backend/service/signal_runtime.py) |
-| Plugin loading/supervision | [signal.py](../backend/service/signal.py) |
-| Settings contract | [signal_settings.py](../backend/service/signal_settings.py) |
+| Pipeline orchestration | [signals/admission.py](../backend/service/signals/admission.py) |
+| Plugin loading/supervision | [signals/runner.py](../backend/service/signals/runner.py) |
+| Settings contract | [signals/settings.py](../backend/service/signals/settings.py) |
+| CSV import | [signals/csv_import.py](../backend/service/signals/csv_import.py) |
+| Market filters | [signals/filter.py](../backend/service/signals/filter.py) |
 | Trust profiles | [autopilot_memory.py](../backend/service/autopilot_memory.py) |
 | Entry policy | [autopilot.py](../backend/service/autopilot.py) |
 | Order submission | [dca/order_lifecycle.py](../backend/service/dca/order_lifecycle.py) |

@@ -10,7 +10,7 @@ For the endpoint payload see [API reference](api.md#autopilot-memory); for the
 cockpit UI see the Autopilot page (`/control-center/autopilot`). Implementation:
 [autopilot_memory.py](../backend/service/autopilot_memory.py), consumed by
 [autopilot.py](../backend/service/autopilot.py) and
-[signal_runtime.py](../backend/service/signal_runtime.py).
+[signals/admission.py](../backend/service/signals/admission.py).
 
 ## The problem
 
@@ -151,6 +151,6 @@ beyond what the capital budget admits
 | Scoring, decay, bands | [autopilot_memory.py](../backend/service/autopilot_memory.py) |
 | Persistence (state/symbols/events) | [model/autopilotmemorystate.py](../backend/model/autopilotmemorystate.py), [model/autopilotsymbolmemory.py](../backend/model/autopilotsymbolmemory.py), [model/autopilotmemoryevent.py](../backend/model/autopilotmemoryevent.py) |
 | Policy consumption | [autopilot.py](../backend/service/autopilot.py) |
-| Admission profiles | [signal_runtime.py](../backend/service/signal_runtime.py) |
+| Admission profiles | [signals/admission.py](../backend/service/signals/admission.py) |
 | Read model endpoint | [controller/autopilot_memory.py](../backend/controller/autopilot_memory.py) |
 | Cockpit UI | [AutopilotMemoryView.vue](../frontend/src/views/AutopilotMemoryView.vue) |

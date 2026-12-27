@@ -41,7 +41,7 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~50 flat
+        |                                |                       + ~45 flat
         |                                |                       service/*.py (watcher,
         |                                |                        strategies, ...)
         |                                |                       + service/trading/
@@ -52,6 +52,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/marketdata/
         |                                |                         (Phase 5b package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/signals/
+        |                                |                         (Phase 5c package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -95,7 +98,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split six ways:
+This is where the weight is, and it is split seven ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -160,7 +163,20 @@ This is where the weight is, and it is split six ways:
   siblings through deep paths and tests use deep paths. Consolidation of
   the data helpers and enrichment modules remains Phase 6. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **~50 flat `service/*.py` modules** — everything else, organized by name
+- **`service/signals/`** — the signal-intake context, packaged by
+  backend refactor Phase 5c: `runner` (plugin loading/supervision),
+  `admission` (capacity, pause, trust ranking, entry sizing, and the
+  shared `pending_admission_boundary()` lock for accumulation entry),
+  `settings` (the versioned `signal_settings` contract), `csv_import`
+  (CSV trade import), and `filter` (allow/deny and volume checks, also
+  used by manual orders). The package carries a lazy public surface
+  (`from service.signals import ...`); production code outside the
+  context uses only the public surface, while member modules import
+  siblings directly and tests use deep paths. The four plugins stay
+  under `backend/signals/` and load dynamically via
+  `signals.<signal_name>`. See the
+  [backend target architecture](designs/backend-target-architecture.md).
+- **~45 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The largest prefix groups: `strategy_*` (8),
   `ai_*` (5), `watcher_*` (3). Each domain's god class is the unpinned base
   module (`watcher.py`, `trades.py`) sitting alongside its prefixed
@@ -294,7 +310,9 @@ moved the eleven order-contract and persistence modules into
 `service/config/` (six modules + lazy surface), bringing the flat count
 to 59. Phase 5b (2026-12-26) moved the nine flat market-data modules into
 `service/marketdata/` (10 modules + lazy surface, including the pre-existing
-`live_candles.py`), bringing the flat count to 50. Re-run the scan before citing
+`live_candles.py`), bringing the flat count to 50. Phase 5c moved the five
+flat signal-intake modules into `service/signals/` (5 modules + lazy
+surface), bringing the flat count to 45. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
