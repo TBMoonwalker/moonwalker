@@ -54,7 +54,7 @@ from service.runtime_services import (
     build_runtime_services,
     deactivate_runtime_services,
 )
-from service.signal import Signal
+from service.signals import Signal
 from service.watcher import Watcher
 
 logging = helper.LoggerFactory.get_logger("logs/startup.log", "startup")

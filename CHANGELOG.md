@@ -39,6 +39,13 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Signal intake lives in one package with a single public door.** The
+  plugin runner, admission, signal-settings, CSV import, and filter
+  modules are now a single package with one lazy public surface, so
+  callers reach signal intake through one import path and the
+  boundaries between contexts are enforced by tests. The four plugins
+  stay in `backend/signals/` and load dynamically as before. Behavior,
+  admission decisions, and capacity reservations are unchanged.
 - **Market data lives in one package with a single public door.** The
   candle, indicator, enrichment, and housekeeping modules are now a single
   package with one lazy public surface, so callers reach market data

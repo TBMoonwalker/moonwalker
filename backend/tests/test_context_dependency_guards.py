@@ -55,11 +55,11 @@ MEMBERS = {
     ],
     "orchestration": ["watcher", "watcher_queue", "watcher_runtime", "watcher_tasks"],
     "signals": [
-        "signal",
-        "signal_runtime",
-        "signal_settings",
-        "csv_signal_import",
-        "filter",
+        "signals.runner",
+        "signals.admission",
+        "signals.settings",
+        "signals.csv_import",
+        "signals.filter",
     ],
     "strategies": [
         "strategy_builder",

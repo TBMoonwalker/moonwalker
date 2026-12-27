@@ -134,6 +134,27 @@ def test_coin_market_cap_branch_floor_is_76() -> None:
     )
 
 
+# Value: protects=the Phase 5c signals/admission branch floor tracks the
+#     moved module; fails_when=backend/service/signals/admission.py is
+#     removed from CRITICAL_MODULE_BRANCH_FLOORS, its floor drops below
+#     77.0, or the entry reverts to backend/service/signal_runtime.py;
+#     why_new=the generic ratchet tests build their payload from the
+#     current dict, so a removed or lowered renamed entry passed green;
+#     seam=none (loaded script constants only); no_claim=actual
+#     coverage, which the full-suite ratchet measures.
+def test_signals_admission_branch_floor_is_77() -> None:
+    assert (
+        coverage_module.CRITICAL_MODULE_BRANCH_FLOORS[
+            "backend/service/signals/admission.py"
+        ]
+        == 77.0
+    )
+    assert (
+        "backend/service/signal_runtime.py"
+        not in coverage_module.CRITICAL_MODULE_BRANCH_FLOORS
+    )
+
+
 def test_missing_critical_module_fails_the_ratchet() -> None:
     payload = _passing_payload()
     missing_module = next(iter(coverage_module.CRITICAL_MODULE_BRANCH_FLOORS))

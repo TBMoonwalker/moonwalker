@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 import signals.websocket_signal as websocket_signal_module
-from service.signal_runtime import SignalAdmissionBatch, SignalAdmissionDecision
+from service.signals.admission import SignalAdmissionBatch, SignalAdmissionDecision
 from signals.websocket_signal import SignalPlugin
 
 

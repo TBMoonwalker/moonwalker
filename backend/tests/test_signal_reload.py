@@ -2,8 +2,8 @@ import asyncio
 import types
 
 import pytest
-import service.signal as signal_module
-from service.signal import Signal
+import service.signals.runner as signal_module
+from service.signals.runner import Signal
 
 
 @pytest.mark.asyncio

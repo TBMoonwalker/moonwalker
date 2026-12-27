@@ -2,89 +2,98 @@
 
 ## Next up
 
-### Backend refactor Phase 5b — market data package
+### Backend refactor Phase 5c — signal intake
 
-**Ready** — Start on `codex/phase-5b-marketdata` from `dc67b50a`.
-Phase 5a and the [live candle prerequisite](#phase-5-prerequisite--live-candle-snapshots)
-are complete. Ship the package move, import updates, guards and coverage
-path together in one PR. See the [module mapping](docs/designs/backend-target-architecture.md#module-mapping).
+**Implemented locally** on `codex/phase-5c-signals` from `9df91517` (focused verification: 545 tests pass). Full `ci.sh` with E2E, PR, merge SHA and CI/CodeQL records remain for the ship step.
+Package the five signal intake services in one behavior-preserving PR.
+Keep the four plugins in `backend/signals/` and preserve dynamic loading
+via `signals.<signal_name>`. See the [approved mapping](docs/designs/backend-target-architecture.md#module-mapping)
+and [signal admission guide](docs/explanation-signal-admission.md).
 
-**Scope** — Move these nine files from `backend/service/` into the existing
-`backend/service/marketdata/` package. Keep every filename and responsibility.
+| From `backend/service/` | To `backend/service/signals/` | Acceptance checks |
+| --- | --- | --- |
+| `signal.py` | `runner.py` | Load each plugin by its existing name, coalesce reloads and shut down the old plugin before replacement |
+| `signal_runtime.py` | `admission.py` | Preserve global pause, candidate ordering, capacity, reservations and lease release on failure |
+| `signal_settings.py` | `settings.py` | Preserve validation, canonical serialization and config migration behavior |
+| `csv_signal_import.py` | `csv_import.py` | Preserve symbol and date normalization, cost basis, fees and lifecycle routing |
+| `filter.py` | `filter.py` | Preserve market filters and the denylist policy used by manual orders |
 
-| Files | Behavior to preserve |
-| --- | --- |
-| `data.py`, `data_ohlcv.py`, `data_history_sync.py`, `data_timeframes.py` | Candle serialization, history windows, timeframe boundaries and chart reads |
-| `indicators.py` | Shared indicator values for strategies, charts and replay |
-| `coin_market_cap.py`, `ath.py`, `external_volume.py` | Rank cache and retries, all-time highs and external volume parsing |
-| `housekeeper.py` | Ticker retention and cleanup using the same trade data |
+#### Phase 5c execution plan
 
-Keep `marketdata/live_candles.py`, `watcher*.py` and `replay_candles.py`
-in place. Preserve watcher ownership and application startup/shutdown wiring.
-Defer consolidation of data helpers and enrichment to Phase 6.
-
-#### Phase 5b execution plan
-
-1. [x] **Capture the baseline.** Run the commands below and save the dependency
-   matrix for comparison. Inventory imports, lazy imports, string patch targets
-   and path references across the app, controllers, plugins, services, tests
-   and scripts. Identify the symbols each external caller needs.
-2. [x] **Move the nine modules.** Use `git mv` and update imports between
-   package members. Extend `marketdata/__init__.py` with matching
-   `TYPE_CHECKING`, `__all__` and `_LAZY_EXPORTS` entries for the public names.
-   Retain the four existing snapshot exports. Importing the package must
-   load no member modules or create services.
-3. [x] **Migrate callers.** Route external production imports through
-   `service.marketdata`. Update test imports and monkeypatches where each
-   name is looked up, including the retry delay in `test_filter.py`.
-   Search again for all nine old paths. Leave no flat forwarding modules.
-4. [x] **Protect ownership and coverage.** In `test_context_dependency_guards.py`,
-   prefix the nine flat entries in `MEMBERS["marketdata"]` with `marketdata.`
-   and retain `marketdata.live_candles`. Change the chart reader in both
-   the forbidden edge and lazy import fixtures to `service.marketdata.data`.
-   In `scripts/check_coverage_thresholds.py`, move the **76%** branch floor
-   from `backend/service/coin_market_cap.py` to
-   `backend/service/marketdata/coin_market_cap.py`.
-5. [x] **Prove the boundary.** Extend `test_marketdata_package_guards.py`
-   to check the curated exports resolve to their owner objects, cold imports
-   remain lazy and external production callers avoid deep imports. Compare
-   context edges before and after. Keep `EXCEPTIONS` empty and add no cycles.
-   Preserve existing exchange reads by data and ATH, trade reads by the
-   housekeeper and the marketdata ↔ strategies dependency. Neither marketdata
-   nor analytics may import orchestration.
-6. [ ] **Verify and close.** Re-run the checks below. Update the target map,
+1. [x] **Pin the baseline.** Run the commands below and save the dependency
+   matrix. Inventory imports, module aliases, string patch targets and
+   coverage paths. Include `from service import signal_runtime` in
+   `accumulation/entry.py` and `test_accumulation_execution.py`.
+2. [x] **Prove shared admission before moving files.** Add a regression in
+   `test_accumulation_execution.py` using real signal admission and accumulation
+   entry. Reserve the last slot with a signal lease. A duplicate symbol must
+   be rejected and a different symbol must return `WAIT_CAPACITY` without
+   staging. Release the lease and verify capacity returns. Keep exchange I/O
+   outside the lock and isolate test state.
+3. [x] **Move the five modules** with `git mv` per the table. Use sibling
+   imports internally. Add a lazy `service.signals` surface with matching
+   `__all__`, `TYPE_CHECKING` and `_LAZY_EXPORTS`. For accumulation, use a
+   narrow async context manager in `admission.py` that uses the existing
+   lock and provides a read-only view of pending symbols. Keep the lock held
+   from the config recheck through activation staging. Preserve the timing
+   of the active-symbol query. Keep one lock and one pending set, both private.
+4. [x] **Switch all callers together.** Route `app.py`, `controller/config.py`,
+   config settings and migrations, accumulation entry, manual orders and
+   the four plugins through `service.signals`. Update test imports and patch
+   names at their lookup sites, including the runner's import loader and
+   admission state. Search for stale paths. Leave no forwarding modules.
+   Keep the existing orders and accumulation dependencies in this slice.
+5. [x] **Enforce the package boundary.** In `test_context_dependency_guards.py`
+   replace the five flat `MEMBERS["signals"]` entries with `signals.runner`,
+   `signals.admission`, `signals.settings`, `signals.csv_import` and
+   `signals.filter`. Keep `ROOTS["signals"] == "plugins"`. Compare the graph
+   with the baseline, retaining the existing two-way links with accumulation,
+   config and orders. Add no cycles or exceptions. Model
+   `test_signal_package_guards.py` on `test_marketdata_package_guards.py`.
+   Verify cold imports, export identity, typing parity, plugin resolution
+   and rejection of deep intake imports by external production callers.
+6. [ ] **Move the coverage floor and verify.** In
+   `scripts/check_coverage_thresholds.py`, transfer the **77%** branch floor
+   from `backend/service/signal_runtime.py` to
+   `backend/service/signals/admission.py`. Re-run the commands below.
+   The wildcard includes the new package guards. Update the target map,
    [current architecture](docs/explanation-backend-architecture.md),
-   [market data guide](docs/explanation-market-data.md) and affected paths in
-   `AGENTS.md`. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
-   Record the PR, merge SHA and green main CI and CodeQL before opening
-   Phase 5c (signals).
+   [plugin guide](docs/signals.md), admission guide and affected `AGENTS.md`
+   references. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
+   Record the PR, merge SHA and green main CI and CodeQL before starting
+   Phase 5d (strategies).
 
-**Snapshot regression checks** — Charts include a live row only for an
-unbounded request strictly after the start. Replay includes both endpoints,
-sorts rows and prefers live data at duplicate timestamps. Both reject short
-rows, see runtime replacements immediately and return independent snapshots
-or `None`. Verify unbinding on shutdown and failed startup.
-
-**Focused verification** — Run from the repository root. The 16 suites
-passed 193 tests on `dc67b50a` before the move.
+**Focused verification** — Run from the repository root in Bash or Zsh.
+The baseline on `9df91517` passed 532 tests before adding the new cases.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q \
-    backend/tests/test_data_history_sync.py backend/tests/test_data_ohlcv_serialization.py \
-    backend/tests/test_data_timeframes.py backend/tests/test_indicators.py \
-    backend/tests/test_ath.py backend/tests/test_external_volume.py \
-    backend/tests/test_filter.py backend/tests/test_housekeeper.py \
-    backend/tests/test_marketdata_package_guards.py backend/tests/test_strategy_chart_indicators.py \
-    backend/tests/test_trade_replay_archive.py backend/tests/test_trade_replay_indicators.py \
-    backend/tests/test_watcher_ohlcv_merge.py backend/tests/test_watcher_runtime.py \
-    backend/tests/test_app_startup.py backend/tests/test_context_dependency_guards.py
+    -p pytest_asyncio.plugin -q backend/tests/test_signal_*.py \
+    backend/tests/test_csv_signal_*.py backend/tests/test_filter.py \
+    backend/tests/test_accumulation_{configuration,csv_fees,execution}.py \
+    backend/tests/test_denylist_append.py backend/tests/test_manual_orders.py \
+    backend/tests/test_config_{contract,migrations}.py backend/tests/test_app_startup.py \
+    backend/tests/test_context_dependency_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 5b — market data package
+
+**Complete** — [PR #251](https://github.com/TBMoonwalker/moonwalker/pull/251)
+merged at `9df91517`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52011534940)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52011534676)
+passed on `main`. CI passed on retry after the first run failed to observe
+a queued mutation lock waiter in `test_manual_orders_cancel.py`.
+
+The nine market data modules now live alongside `live_candles.py` in
+`backend/service/marketdata/`. The lazy public API is covered by
+`test_marketdata_package_guards.py`. The 76% branch floor follows
+`marketdata/coin_market_cap.py`. Data and enrichment consolidation remains
+scheduled for Phase 6.
 
 ### Phase 5 prerequisite — live candle snapshots
 
