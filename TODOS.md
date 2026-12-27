@@ -4,7 +4,11 @@
 
 ### Backend refactor Phase 5f — orchestration
 
-**Ready** — Start on `codex/phase-5f-orchestration` from `7f2b7baf`.
+**Implemented locally** on `codex/phase-5f-orchestration` from `7f2b7baf`
+(focused verification: 210 tests pass — the 207-test baseline plus 3 new
+orchestration package guards; full backend suite: 3,730 pass). Full
+`ci.sh` with E2E, PR, merge SHA and CI/CodeQL records remain for the
+ship step.
 Move the four watcher modules together in one behavior-preserving PR.
 Follow the [D5 decision](docs/designs/backend-target-architecture.md#serviceorchestration-phase-5-d5-answered-2026-12-19-option-a).
 Only the composition root imports orchestration. Keep the watcher class
