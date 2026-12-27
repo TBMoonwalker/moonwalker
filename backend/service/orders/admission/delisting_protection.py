@@ -13,9 +13,9 @@ from typing import Any, Protocol
 import ccxt.async_support as ccxt
 import helper
 from service.config import Config
+from service.ledger import Trades
 from service.orders.exchange.transport import Exchange
 from service.orders.monitoring import MonitoringService
-from service.trades import Trades
 
 logging = helper.LoggerFactory.get_logger(
     "logs/delisting_protection.log",

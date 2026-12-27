@@ -20,9 +20,9 @@ from service.green_phase_logic import (
     to_float,
     to_int,
 )
+from service.ledger import completed_sale_trades
 from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.transport import Exchange
-from service.realized_trades import completed_sale_trades
 
 logging = helper.LoggerFactory.get_logger("logs/green_phase.log", "green_phase")
 AVAILABLE_QUOTE_UNSET = object()

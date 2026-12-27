@@ -151,7 +151,8 @@ backend/
       contracts/                        mode-neutral order contracts (11 files, 4 floors)
       admission/                        capital + risk gates (4 files)
       manual_orders.py  maintenance.py  monitoring.py
-    ledger/                             trade ledger (2 files)
+    ledger/                             trade ledger (2 modules + lazy surface, Phase 5e)
+      trades.py  realized.py
     autopilot/                          autopilot + AI trust (10 files)
       mode.py  mode_runtime.py  green_phase.py  green_phase_logic.py  memory.py
       trust/{trust,analytics,calibration,provider,work_queue}.py
@@ -477,9 +478,24 @@ follow-up slice).
 
 ### `service/ledger/` (Phase 5; refinement Phase 4)
 
+**Landed on `codex/phase-5e-ledger`**: the two flat sources moved 1:1
+into the modules below (the source column records the pre-move flat
+name; neither source has a pinned branch floor). The lazy
+`service.ledger` public surface (5 curated names: `Trades`,
+`TradeStateUnavailableError`, and the realized-profit helpers
+`realized_closed_trades`, `completed_sale_trades`, and
+`has_unverified_manual_stop_profit`) is the only import path
+production code outside the context may use — the fresh-process
+resolution probes and the public-surface-only AST check live in
+`backend/tests/test_ledger_package_guards.py`. The dependency matrix
+is unchanged: `orders` keeps its four module pairs into `ledger`,
+`ledger` keeps zero imports of `orders`, and `EXCEPTIONS` stays empty.
+TP arming and cancellation writes remain in
+`orders/contracts/order_persistence.py`.
+
 | Source (LOC) | Target |
 |---|---|
-| `trades.py` (1,078) | `ledger/trades.py` (`Trades` — Phase 4 #7 resolved the dual role: the four orders imports are gone and both proactive TP-limit writes live in `orders/contracts/order_persistence.py` as `persist_tp_limit_arming`/`persist_tp_limit_cancellation`; the ledger keeps pure trade records) |
+| `trades.py` (1,029) | `ledger/trades.py` (`Trades` — Phase 4 #7 resolved the dual role: the four orders imports are gone and both proactive TP-limit writes live in `orders/contracts/order_persistence.py` as `persist_tp_limit_arming`/`persist_tp_limit_cancellation`; the ledger keeps pure trade records) |
 | `realized_trades.py` (31) | `ledger/realized.py` |
 
 ### `service/autopilot/` (Phase 5)

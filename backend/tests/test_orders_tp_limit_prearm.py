@@ -548,7 +548,7 @@ async def test_tp_metadata_writes_refresh_cached_reads_only_on_success(
     """Public cached reads must reflect committed TP metadata, not failed writes."""
     import model
     import service.orders.contracts.order_persistence as persistence_module
-    from service.trades import Trades
+    from service.ledger import Trades
     from tortoise import Tortoise
     from tortoise.exceptions import OperationalError
 

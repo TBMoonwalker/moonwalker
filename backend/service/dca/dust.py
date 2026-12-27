@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from logging import Logger
 from typing import Any
 
+from service.ledger import Trades
 from service.orders.contracts.order_close_context import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
@@ -18,7 +19,6 @@ from service.orders.contracts.order_persistence import persist_unsellable_remain
 from service.orders.exchange.evidence_types import PartialSellStatus
 from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import QuarantineResolution
-from service.trades import Trades
 from service.trading import parse_date_to_ms, trade_datetime_from_ms
 
 

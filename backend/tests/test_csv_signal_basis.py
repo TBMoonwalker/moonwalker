@@ -20,8 +20,8 @@ from service.dca.recovery_sizing import (
     calculate_projected_average_price,
     calculate_recovery_sizing,
 )
+from service.ledger import Trades
 from service.signals.csv_import import CSVSignalImportService
-from service.trades import Trades
 from tortoise import Tortoise
 
 HEADER = "date;symbol;price;amount;fee;fee_currency;amount_type;fee_quote_value\n"

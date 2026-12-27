@@ -2,7 +2,7 @@ import os
 
 import model
 import pytest
-from service.trades import Trades, TradeStateUnavailableError
+from service.ledger import Trades, TradeStateUnavailableError
 from tortoise import Tortoise
 from tortoise.exceptions import OperationalError
 

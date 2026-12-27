@@ -10,13 +10,13 @@ import model
 import pytest
 import pytest_asyncio
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.ledger import TradeStateUnavailableError
 from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentity
 from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )
 from service.orders.placement.intents import PlacementIntentState
-from service.trades import TradeStateUnavailableError
 from tortoise import Tortoise
 from tortoise.exceptions import IntegrityError
 
@@ -104,7 +104,7 @@ async def test_operator_stop_records_market_value_without_selling(
     assert closed.profit_percent is None
     assert closed.valuation_quantity == pytest.approx(2)
     assert closed.valuation_price == pytest.approx(price)
-    from service.realized_trades import has_unverified_manual_stop_profit
+    from service.ledger import has_unverified_manual_stop_profit
 
     assert not await has_unverified_manual_stop_profit()
     assert not await model.OpenTrades.exists()
@@ -144,7 +144,7 @@ async def test_operator_stop_includes_fill_during_tp_cancellation(
     assert closed.profit_percent is None
     assert closed.valuation_quantity == pytest.approx(1.5)
     assert closed.valuation_price == pytest.approx(120)
-    from service.realized_trades import has_unverified_manual_stop_profit
+    from service.ledger import has_unverified_manual_stop_profit
 
     assert await has_unverified_manual_stop_profit()
     assert closed.tp_price == pytest.approx(110)
@@ -154,7 +154,7 @@ async def test_operator_stop_includes_fill_during_tp_cancellation(
 
 @pytest.mark.asyncio
 async def test_legacy_manual_stop_profit_is_not_exposed_as_realized(stopped_trade_db):
-    from service.realized_trades import (
+    from service.ledger import (
         has_unverified_manual_stop_profit,
         realized_closed_trades,
     )

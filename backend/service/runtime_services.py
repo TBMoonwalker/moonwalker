@@ -9,6 +9,7 @@ from service.accumulation.notifications import accumulation_input_notifications
 from service.analytics import Analytics
 from service.backup_restore import BackupService
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.ledger import Trades
 from service.log_viewer import LogViewerService
 from service.marketdata import Data
 from service.orders.admission.delisting_protection import DelistingProtectionService
@@ -21,7 +22,6 @@ from service.orders.placement.recovery_entry import (
 from service.orders.placement.repair import PlacementRepairService
 from service.statistic import Statistic
 from service.trade_replay_indicators import TradeReplayIndicatorService
-from service.trades import Trades
 
 if TYPE_CHECKING:
     from service.accumulation.runtime import AccumulationRuntime

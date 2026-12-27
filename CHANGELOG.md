@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **The trade ledger lives in one package with a single public door.** The
+  trade-record and realized-profit modules are now a single package with one
+  lazy public surface, so callers reach ledger services through one import
+  path and the boundaries between contexts are enforced by tests. Behavior,
+  stored trade records, transaction boundaries, and API responses are
+  unchanged.
 - **Strategy Builder lives in one package with a single public door.** The
   catalog, capability, IR validation, condition, runtime, persistence,
   chart, and preset modules are now a single package with one lazy public

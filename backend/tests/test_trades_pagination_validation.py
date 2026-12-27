@@ -14,7 +14,7 @@ from typing import Any
 from controller import trades as trades_controller
 from litestar import Litestar
 from litestar.testing import TestClient
-from service.trades import Trades
+from service.ledger import Trades
 
 
 class _StubTrades:

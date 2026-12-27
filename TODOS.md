@@ -2,90 +2,100 @@
 
 ## Next up
 
-### Backend refactor Phase 5d — strategies
+### Backend refactor Phase 5e — trade ledger
 
-**Implemented locally** on `codex/phase-5d-strategies` from `f7bf071a`
-(focused verification: 497 tests pass, 9 skipped). Full `ci.sh` with E2E,
-PR, merge SHA and CI/CodeQL records remain for the ship step.
-Move the nine sources into one package in a single behavior-preserving PR.
-The public API is `service.strategies`. Keep strategy documents, version
-history, evaluation results and chart output unchanged. See the
-[approved mapping](docs/designs/backend-target-architecture.md#module-mapping)
-and [Strategy Builder guide](docs/strategies.md).
+**Implemented locally** on `codex/phase-5e-ledger` from `d9a9c0ae`
+(focused verification: 748 tests pass — the 733-test baseline plus 15
+new ledger package guards; full backend suite: 3,707 pass, 9 skipped,
+coverage ratchet green). Full `ci.sh` with E2E, PR, merge SHA and
+CI/CodeQL records remain for the ship step.
+Move the two ledger modules in one behavior-preserving PR. The public API
+is `service.ledger`. Preserve the [trade ledger rules](docs/reference-trade-ledger.md)
+and [approved ownership](docs/designs/backend-target-architecture.md#module-mapping).
+Keep database schemas, transaction boundaries and API responses unchanged.
 
-| From `backend/service/` | To `backend/service/strategies/` | Behavior to verify |
+| From `backend/service/` | To `backend/service/ledger/` | Public names |
 | --- | --- | --- |
-| `strategy_builder.py` | `__init__.py` | Preserve all 18 facade names as lazy exports |
-| `strategy_catalog.py` | `catalog.py` | Built-in slugs, node palette and schema version |
-| `strategy_capability.py` | `capability.py` | Supported strategies and required indicators |
-| `strategy_ir.py` | `ir.py` | Graph validation and legacy document handling |
-| `strategy_conditions.py` | `conditions.py` | History windows, indicator series and condition results |
-| `strategy_runtime.py` | `runtime.py` | Version selection, evaluation and cache invalidation |
-| `strategy_persistence.py` | `persistence.py` | Idempotent seeding, immutable history and concurrent promotion |
-| `strategy_chart_indicators.py` | `charts.py` | Chart series for backtests and replay |
-| `shared_accumulation.py` | `presets.py` | Accumulation preset construction and parsing |
+| `trades.py` | `trades.py` | `Trades`, `TradeStateUnavailableError` |
+| `realized_trades.py` | `realized.py` | `realized_closed_trades`, `completed_sale_trades`, `has_unverified_manual_stop_profit` |
 
-#### Phase 5d execution plan
+#### Phase 5e execution plan
 
-1. [x] **Capture the baseline.** Run the commands below and save the matrix.
-   Inventory external symbols, function-local imports, aliases and string
-   patch targets. Record `strategy_builder.__all__` and the owner of each
-   export before replacing the facade.
-2. [x] **Move the nine sources** with `git mv` per the table. Build a curated
-   lazy `__init__.py` with matching `__all__`, `TYPE_CHECKING` and
-   `_LAZY_EXPORTS`. Add the names required by external callers. Use sibling
-   imports internally. Replace runtime's `strategy_builder` alias with
-   calls to the persistence owner. Keep persistence's runtime cache
-   invalidation imports local to avoid a startup cycle. Leave no flat shims.
-3. [x] **Migrate production callers.** Route all 13 accumulation → strategies
-   module pairs through the public API, including local imports in
-   `accumulation/strategy.py` and `accumulation/backtest.py`. Preserve the
-   five reverse pairs from runtime, persistence, capability and presets.
-   Keep the preset bridge to `accumulation.strategy` and the lazy condition
-   import in `marketdata/indicators.py`. Update controllers, config, DCA,
-   plugins, watcher, analytics and `scripts/check_backend_guardrails.py`.
-   Keep mode-specific strategy code in its current package.
-4. [x] **Update tests and guards.** Retarget module aliases and patches,
-   including `service.strategies.persistence._STRATEGY_SEED_LOCK`. Add
-   `test_strategy_package_guards.py` following `test_signal_package_guards.py`.
-   Verify cold imports, export identity, typing parity and rejection of deep
-   strategy imports by external production callers. In fresh interpreters,
-   import strategies before and after accumulation and market data, then
-   resolve runtime and condition exports and build an accumulation preset.
-5. [x] **Verify ownership and floors.** Replace the nine old entries in
-   `MEMBERS["strategies"]` in `test_context_dependency_guards.py` with the
-   eight `strategies.*` owner modules. Confirm lazy exports resolve to their
-   owners. Compare the matrix, including the two-way links with accumulation
-   and market data. Keep `EXCEPTIONS` empty and add no cycles. In
-   `scripts/check_coverage_thresholds.py`, transfer the branch floors to
-   `backend/service/strategies/ir.py` (**76%**) and
-   `backend/service/strategies/persistence.py` (**67%**).
-6. [ ] **Verify and close.** Re-run the commands below, including the new
-   package guards via the strategy wildcard. Check for stale paths. Update
-   the target map, [current architecture](docs/explanation-backend-architecture.md),
-   `AGENTS.md` and affected strategy references. Run
+1. [x] **Capture the baseline.** Run the commands below and save the dependency
+   matrix. Inventory direct imports, function-local imports, aliases and
+   string patch targets. Distinguish module paths from instance attributes
+   such as `service.trades.get_open_trades` in `test_delisting_protection.py`.
+2. [x] **Move both files** with `git mv`. Create `ledger/__init__.py` with
+   matching `__all__`, `TYPE_CHECKING` and `_LAZY_EXPORTS` for the five
+   names above. Keep one owner for each class and query helper. Leave no
+   flat forwarding modules. Preserve SQLite retries, error handling and
+   cache invalidation. Keep TP arming and cancellation writes in
+   `orders/contracts/order_persistence.py`.
+3. [x] **Switch callers together.** Use `from service.ledger import …` in
+   runtime services, watcher, DCA, orders, housekeeper, statistics, replay,
+   autopilot, AI trust, green phase and controllers. Preserve the local
+   import in `orders/admission/trading_controls.py`. Update test imports and
+   patches where names are looked up, including the module alias in
+   `test_manual_order_branch_coverage.py`. Search again for both old paths.
+4. [x] **Guard the boundary.** Set `MEMBERS["ledger"]` to
+   `["ledger.trades", "ledger.realized"]` in `test_context_dependency_guards.py`.
+   Keep the four orders → ledger module pairs, zero ledger → orders imports
+   and empty `EXCEPTIONS`. Compare the full matrix for new edges. Add
+   `test_ledger_package_guards.py` following `test_strategy_package_guards.py`.
+   Test cold imports, export identity, typing parity, unknown names and
+   rejection of cross-context deep imports, including lazy imports.
+5. [x] **Prove the invariants below.** Re-run the baseline and add
+   `backend/tests/test_ledger_package_guards.py` to the pytest arguments.
+   Neither source has a per-file floor in `scripts/check_coverage_thresholds.py`.
+   Confirm coverage includes both new paths and the existing ratchet passes.
+6. [ ] **Update references and close.** Fix the source link in
+   [trade ledger reference](docs/reference-trade-ledger.md), the `Trades`
+   row in [current architecture](docs/explanation-backend-architecture.md),
+   the target map and affected `AGENTS.md` references. Run
    `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before Phase 5e (ledger).
+   PR, merge SHA and green main CI and CodeQL before Phase 5f (orchestration).
+
+**Acceptance checks** — Use the following suites under `backend/tests/`.
+
+| Tests | Required evidence |
+| --- | --- |
+| `test_trades_amounts.py`, `test_trades_pagination_validation.py` | Preserve net and partial-sale amounts, unsellable balances and pagination. Authoritative reads distinguish a database error from an absent trade. |
+| `test_trades_delete_invalidation.py`, `test_statistic_timeline_cache.py` | Trade deletion and bulk invalidation refresh cached analytics. |
+| `test_order_mutation_result.py`, `test_capital_budget.py`, `test_autopilot_memory.py` | Legacy manual stops without valuation evidence stay out of realized profit. Completed sales exclude all manual stops and retain legacy null reasons. Preserve the unverified-profit flag on partial sales. |
+| `test_placement_recovery_entry.py`, `test_placement_repair.py` | TP arming and cancellation recovery remain restart-safe without duplicate exchange actions or double accounting. |
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `f7bf071a`, 482 tests passed and nine cases in
-`test_accumulation_foundation.py` skipped zero where positivity is required.
+The baseline on `d9a9c0ae` passed 733 tests before the move.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q -rs backend/tests/test_strategy_*.py \
-    backend/tests/test_shared_strategy_conditions.py backend/tests/test_indicators.py \
-    backend/tests/test_accumulation_{api,backtest,foundation,replay,strategy}.py \
-    backend/tests/test_backtest.py backend/tests/test_trade_replay_indicators.py \
-    backend/tests/test_order_dca_strategy_stamp.py backend/tests/test_config_contract.py \
-    backend/tests/test_signal_*.py backend/tests/test_context_dependency_guards.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_trades_*.py \
+    backend/tests/test_{open_trades_snapshot,trade_replay_archive,order_mutation_result}.py \
+    backend/tests/test_{manual_order_branch_coverage,manual_orders_exposure,manual_orders_schema}.py \
+    backend/tests/test_{orders_tp_limit_prearm,placement_reconciliation,orders_unsellable_archive}.py \
+    backend/tests/test_{placement_recovery_entry,placement_repair}.py \
+    backend/tests/test_{capital_budget,trading_controls,delisting_protection}.py \
+    backend/tests/test_{autopilot,autopilot_memory,green_phase,housekeeper}.py \
+    backend/tests/test_statistic_*.py backend/tests/test_context_dependency_guards.py \
+    backend/tests/test_ledger_package_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
-./.venvs/dev/bin/python scripts/check_backend_guardrails.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 5d — strategies
+
+**Complete** — [PR #253](https://github.com/TBMoonwalker/moonwalker/pull/253)
+merged at `d9a9c0ae`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52085727144)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52085726402)
+passed on `main`.
+
+The nine strategy sources now live in eight modules and a lazy public API
+under `backend/service/strategies/`. The 76% and 67% branch floors follow
+`strategies/ir.py` and `strategies/persistence.py` respectively. See
+`test_strategy_package_guards.py` and the [Strategy Builder guide](docs/strategies.md).
 
 ### Backend refactor Phase 5c — signal intake
 

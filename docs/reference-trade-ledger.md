@@ -103,7 +103,7 @@ the coins**. Because the proceeds are a valuation, not a realized sale:
 
 - `profit` / `profit_percent` are withheld (`NULL`).
 - `valuation_quantity` / `valuation_price` record the mark instead.
-- [realized_trades.py](../backend/service/realized_trades.py) excludes such
+- [`ledger/realized.py`](../backend/service/ledger/realized.py) excludes such
   rows from realized profit and from Autopilot Memory outcome learning.
 - Legacy stops without valuation fields mark profit snapshots unverified;
   dependent endpoints return HTTP 409 rather than certify the history (see
