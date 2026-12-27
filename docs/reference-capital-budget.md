@@ -110,7 +110,7 @@ release()                            idempotent; also releases on failure
 | `dca/order_lifecycle.py` live buys | `acquire_order_lease` before submission. |
 | Manual buy (`/orders/buy/manual`) | `check_order` for the warning-only path. |
 | `accumulation/execution.py`, `lifecycle.py`, `budget.py`, `portfolio.py` | `reservation_guard` + shared budget checks. |
-| `statistic.py` | `get_runtime_state` feeds the `capital_*` telemetry fields on the statistics WebSocket. |
+| `analytics/performance.py` | `get_runtime_state` feeds the `capital_*` telemetry fields on the statistics WebSocket. |
 
 ## Related
 

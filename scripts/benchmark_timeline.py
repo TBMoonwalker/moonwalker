@@ -47,7 +47,7 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 import model  # noqa: E402
-from service.statistic import Statistic  # noqa: E402
+from service.analytics import Statistic  # noqa: E402  # diff-guard-ok: import must follow sys.path insertion for backend dir
 from tortoise import Tortoise  # noqa: E402
 
 SNAPSHOT_INTERVAL_SECONDS = 60

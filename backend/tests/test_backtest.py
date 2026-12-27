@@ -9,19 +9,19 @@ from typing import Any
 
 import pandas as pd
 import pytest
+import service.analytics.backtest as backtest_service
 import service.strategies.runtime as strategy_runtime
 from controller import backtest as backtest_controller
 from litestar import Litestar
 from litestar.testing import TestClient
-from service import backtest as backtest_service
-from service.analytics import compute_stats_from_trades
-from service.backtest import (
+from service.analytics import (
     Backtest,
     BacktestValidationError,
     DcaSimulator,
     OhlcvCandle,
     calculate_atr_percent_series,
     candles_to_dataframe,
+    compute_stats_from_trades,
     estimate_candle_count,
     validate_backtest_range,
 )

@@ -10,7 +10,7 @@ from litestar.params import JSONBody
 from service.accumulation.backtest import run_accumulation_backtest
 from service.accumulation.contracts import AccumulationStateError
 from service.accumulation.state import AccumulationConflictError
-from service.backtest import Backtest, BacktestValidationError
+from service.analytics import Backtest, BacktestValidationError
 from service.config import Config
 
 logging = helper.LoggerFactory.get_logger("logs/controller.log", "controller")

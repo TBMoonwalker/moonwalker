@@ -138,12 +138,12 @@ MEMBERS = {
         "autopilot.trust.work_queue",
     ],
     "analytics": [
-        "analytics",
-        "statistic",
-        "backtest",
-        "replay_candles",
-        "replay_repair_queue",
-        "trade_replay_indicators",
+        "analytics.overview",
+        "analytics.performance",
+        "analytics.backtest",
+        "analytics.replay",
+        "analytics.repair_queue",
+        "analytics.replay_indicators",
     ],
     "operations": ["backup_restore", "backup_vintage", "log_viewer"],
     "infra": [
@@ -187,7 +187,6 @@ BIDIRECTIONAL = {
     ("accumulation", "signals"),
     ("accumulation", "strategies"),
     ("analytics", "dca"),
-    ("analytics", "entry"),
     ("analytics", "infra"),
     ("analytics", "orders"),
     ("autopilot", "orders"),
@@ -331,6 +330,9 @@ def _check_boundaries(edges: set[Edge]) -> None:
         ("ledger", "orders"),
         ("dca", "accumulation"),
         ("accumulation", "dca"),
+        # Phase 5h: the entry layer supplies the accumulation performance
+        # reader; analytics never imports entry (directly or locally).
+        ("analytics", "entry"),
     }
     violations = set()
     for edge in edges:
@@ -438,9 +440,14 @@ def test_context_boundaries() -> None:
         # both live-candle readers' orchestration.runtime imports; they
         # must stay rejected, directly or via the public package.
         ("service.marketdata.data", "service.orchestration.runtime"),
-        ("service.replay_candles", "service.orchestration.runtime"),
+        ("service.analytics.replay", "service.orchestration.runtime"),
         ("service.marketdata.data", "service.orchestration"),
-        ("service.replay_candles", "service.orchestration"),
+        ("service.analytics.replay", "service.orchestration"),
+        # Phase 5h: the performance reader seam replaced both
+        # get_active_accumulation_runtime reads; they must stay rejected.
+        ("service.analytics.performance", "service.runtime_services"),
+        ("service.analytics.overview", "app"),
+        ("service.analytics.replay", "service.runtime_services"),
         # The snapshot seam itself must not reach back into orchestration.
         ("service.marketdata.live_candles", "service.orchestration.runtime"),
         ("service.marketdata.live_candles", "service.orchestration"),
@@ -643,9 +650,34 @@ def test_lazy_watcher_runtime_import_is_rejected() -> None:
         "    return get_live_candle_snapshot(symbol)\n"
     )
     modules = {"service.orchestration.runtime"}
-    for source in ("service.marketdata.data", "service.replay_candles"):
+    for source in ("service.marketdata.data", "service.analytics.replay"):
         targets = _targets(tree, source, modules)
         assert targets == {"service.orchestration.runtime"}
+        with pytest.raises(AssertionError, match="Unexpected dependencies"):
+            _check_boundaries(EXCEPTIONS | {(source, targets.pop())})
+
+
+def test_lazy_analytics_entry_import_is_rejected() -> None:
+    """A function-local runtime_services import must not bypass Phase 5h.
+
+    Value: protects=the analytics performance-reader seam against a
+    lazy-import revival of either former get_active_accumulation_runtime
+    read; fails_when=_targets stops seeing function-local imports or
+    _check_boundaries stops rejecting analytics -> entry; seam=none
+    (AST only).
+    """
+    tree = ast.parse(
+        "def _read_runtime():\n"
+        "    from service.runtime_services import get_active_accumulation_runtime\n"
+        "    return get_active_accumulation_runtime()\n"
+    )
+    modules = {"service.runtime_services"}
+    for source in (
+        "service.analytics.performance",
+        "service.analytics.overview",
+    ):
+        targets = _targets(tree, source, modules)
+        assert targets == {"service.runtime_services"}
         with pytest.raises(AssertionError, match="Unexpected dependencies"):
             _check_boundaries(EXCEPTIONS | {(source, targets.pop())})
 

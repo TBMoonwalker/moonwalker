@@ -10,6 +10,7 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
+from service.analytics import Statistic
 from service.autopilot import Autopilot, ResolvedTradingPolicy
 from service.config import DcaRuntimeConfigView, resolve_timeframe
 from service.dca.decision import (
@@ -62,7 +63,6 @@ from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentit
 from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.transport import Exchange
 from service.orders.maintenance import trading_maintenance_barrier
-from service.statistic import Statistic
 from service.strategies import get_strategy_adapter
 from tenacity import RetryError
 from tortoise.exceptions import BaseORMException

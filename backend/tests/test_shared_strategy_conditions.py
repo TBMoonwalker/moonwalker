@@ -201,7 +201,7 @@ def test_macd_warmup_and_parameter_bounds():
 
 @pytest.mark.asyncio
 async def test_chart_exposes_shared_higher_timeframe_conditions_without_partial_bar():
-    from service.backtest import BacktestData, OhlcvCandle, candles_to_dataframe
+    from service.analytics import BacktestData, OhlcvCandle, candles_to_dataframe
     from service.marketdata.indicators import Indicators
     from service.strategies.charts import StrategyChartIndicatorBuilder
 

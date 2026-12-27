@@ -23,6 +23,7 @@ from litestar.middleware import ASGIMiddleware
 from litestar.types import ASGIApp, Receive, Scope, Send
 from service.accumulation.notifications import accumulation_input_notifications
 from service.accumulation.runtime import AccumulationRuntime, build_accumulation_runtime
+from service.analytics import replay_repair_queue
 from service.autopilot import (
     AutopilotMemoryService,
     GreenPhaseService,
@@ -50,7 +51,6 @@ from service.origin_policy import (
     parse_allowed_origins,
 )
 from service.redis import redis_client, start_redis
-from service.replay_repair_queue import replay_repair_queue
 from service.runtime_services import (
     RuntimeServices,
     activate_runtime_services,

@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import helper
 import model
+from service.analytics import archive_replay_candles_for_deal
 from service.msv import (
     FLOOR_CONFIG_MIGRATION_ROW,
     MINIMUM_SUPPORTED_VERSION,
@@ -22,7 +23,6 @@ from service.msv import (
     preflight_msv,
     record_msv_floor_marker,
 )
-from service.replay_candles import archive_replay_candles_for_deal
 from service.schema_migrations import (
     CONTRACT_DROP_COMPATIBILITY,
     LEDGER_PRUNE_VERSION,

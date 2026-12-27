@@ -5,8 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import model
 import pytest
+from service.analytics import Statistic
 from service.config import Config
-from service.statistic import Statistic
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
 
@@ -32,14 +32,16 @@ async def test_forced_dashboard_refresh_rejects_failed_open_trade_read(monkeypat
         return []
 
     monkeypatch.setattr(model.OpenTrades, "all", lambda: BrokenQuery())
-    monkeypatch.setattr("service.statistic.realized_closed_trades", lambda: object())
+    monkeypatch.setattr(
+        "service.analytics.performance.realized_closed_trades", lambda: object()
+    )
     monkeypatch.setattr(statistic, "_get_sum_value", zero)
     monkeypatch.setattr(statistic, "_get_profit_rows_since", rows)
     monkeypatch.setattr(
         statistic, "_performance_complete", AsyncMock(return_value=True)
     )
     monkeypatch.setattr(
-        "service.statistic.has_unverified_manual_stop_profit",
+        "service.analytics.performance.has_unverified_manual_stop_profit",
         AsyncMock(return_value=False),
     )
     monkeypatch.setattr(
@@ -229,7 +231,7 @@ async def test_get_sum_value_logs_traceback_and_returns_zero_on_orm_error(
         async def values_list(self, *_args, **_kwargs):
             raise _FakeOrmError("boom")
 
-    import service.statistic as statistic_module
+    import service.analytics.performance as statistic_module
 
     def fake_error(message: str, *args, **kwargs) -> None:
         captured["message"] = message % args if args else message
@@ -266,7 +268,7 @@ async def test_get_profit_rows_since_logs_traceback_and_returns_empty_on_orm_err
         async def values_list(self, *_args, **_kwargs):
             raise _FakeOrmError("boom")
 
-    import service.statistic as statistic_module
+    import service.analytics.performance as statistic_module
 
     def fake_error(message: str, *args, **kwargs) -> None:
         captured["message"] = message % args if args else message

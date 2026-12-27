@@ -3,8 +3,9 @@
 import asyncio
 import copy
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Protocol
 
 import helper
 import model
@@ -56,6 +57,71 @@ _TIMELINE_BUCKET_QUERY = (
     " AND timestamp >= ? AND timestamp < ?"
     " ORDER BY timestamp DESC, id DESC LIMIT 1"
 )
+
+
+@dataclass(frozen=True)
+class AccumulationPerformanceSnapshot:
+    """One ready accumulation runtime's valuation, read on demand.
+
+    The entry layer supplies the report and the configured quote currency
+    together so analytics never reads a runtime object or its adapter
+    directly; both values describe the same valuation read.
+    """
+
+    report: dict[str, Any]
+    quote_currency: str
+
+
+class AccumulationPerformanceReader(Protocol):
+    """Entry-layer seam for the active accumulation runtime's valuation."""
+
+    async def read(self) -> AccumulationPerformanceSnapshot | None:
+        """Return the ready runtime's snapshot, or ``None`` when unavailable.
+
+        ``None`` covers no active graph, no accumulation runtime, and a
+        runtime that is not ready (including repair-only startup). The
+        report and currency are read on demand, so a runtime that turns
+        unready after binding stops contributing immediately.
+        """
+        ...
+
+
+_active_performance_reader: AccumulationPerformanceReader | None = None
+_active_performance_reader_owner: object | None = None
+
+
+def bind_accumulation_performance_reader(
+    reader: AccumulationPerformanceReader | None, *, owner: object
+) -> None:
+    """Bind the performance reader owned by one activated service graph.
+
+    Activating a graph always rebinds, including binding ``None`` when the
+    graph has no accumulation runtime, so a replacement graph cannot keep
+    serving a previous runtime's valuations.
+    """
+    global _active_performance_reader, _active_performance_reader_owner
+    _active_performance_reader = reader
+    _active_performance_reader_owner = owner
+
+
+def unbind_accumulation_performance_reader(owner: object | None = None) -> None:
+    """Clear the bound reader when ``owner`` owns it.
+
+    Passing an owner clears the reader only when that owner bound it, so a
+    stale graph's shutdown cannot unbind a newer graph's reader. Passing
+    no owner clears unconditionally (test resets).
+    """
+    global _active_performance_reader, _active_performance_reader_owner
+    if owner is None or _active_performance_reader_owner is owner:
+        _active_performance_reader = None
+        _active_performance_reader_owner = None
+
+
+async def read_accumulation_performance() -> AccumulationPerformanceSnapshot | None:
+    """Return the bound reader's snapshot, or ``None`` when unbound."""
+    if _active_performance_reader is None:
+        return None
+    return await _active_performance_reader.read()
 
 
 def _advance_timeline_generation() -> None:
@@ -432,13 +498,11 @@ class Statistic:
         self, since: str | None = None
     ) -> tuple[dict[str, float], bool]:
         """Merge only a complete single-quote native execution history."""
-        from service.runtime_services import get_active_accumulation_runtime
-
-        runtime = get_active_accumulation_runtime()
-        if runtime is None or not runtime.ready:
+        snapshot = await read_accumulation_performance()
+        if snapshot is None:
             return {}, await self._performance_complete()
-        report = await runtime.performance()
-        currency = str(runtime.adapter.config_provider().get("currency", "")).upper()
+        report = snapshot.report
+        currency = snapshot.quote_currency
         from service.accumulation.performance import accumulated_daily_history
 
         history = (
@@ -532,18 +596,14 @@ class Statistic:
             strict=strict
         )
         if not profit_data["performance_complete"]:
-            from service.runtime_services import get_active_accumulation_runtime
-
-            runtime = get_active_accumulation_runtime()
-            if runtime is not None and runtime.ready:
-                try:
-                    report = await runtime.performance()
+            try:
+                snapshot = await read_accumulation_performance()
+                if snapshot is not None:
+                    report = snapshot.report
                     profit_data["accumulation_performance"] = report
-                    currency = str(
-                        runtime.adapter.config_provider().get("currency", "")
-                    ).upper()
                     if report["complete"] and all(
-                        group["quote"] == currency for group in report["by_quote"]
+                        group["quote"] == snapshot.quote_currency
+                        for group in report["by_quote"]
                     ):
                         upnl_value += sum(
                             float(group["unrealized"]) for group in report["by_quote"]
@@ -552,10 +612,10 @@ class Statistic:
                             float(group["realized"]) for group in report["by_quote"]
                         )
                         profit_data["performance_complete"] = True
-                except (ValueError, OSError, TimeoutError):
-                    logging.warning(
-                        "Accumulation valuation unavailable; retaining Dynamic DCA subtotals."
-                    )
+            except (ValueError, OSError, TimeoutError):
+                logging.warning(
+                    "Accumulation valuation unavailable; retaining Dynamic DCA subtotals."
+                )
         manual_stop_incomplete = await has_unverified_manual_stop_profit()
         if manual_stop_incomplete:
             profit_data["performance_complete"] = False

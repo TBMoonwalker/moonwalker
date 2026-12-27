@@ -5816,7 +5816,7 @@ async def test_verified_dust_transfer_restores_dashboard_profit_and_chart_snapsh
     from types import SimpleNamespace
 
     from service.accumulation import performance as performance
-    from service.statistic import Statistic
+    from service.analytics import Statistic
 
     activation, _ = await close_with_remainder(env, "0.0000048")
     await archive_dust(env, activation)
@@ -5831,14 +5831,28 @@ async def test_verified_dust_transfer_restores_dashboard_profit_and_chart_snapsh
     runtime = SimpleNamespace(
         ready=True, adapter=env[0], performance=AsyncMock(return_value=report)
     )
-    monkeypatch.setattr(
-        "service.runtime_services.get_active_accumulation_runtime", lambda: runtime
+    # Bind through the real lifespan graph, as app.py does; the
+    # Statistic instance below must see the bound performance reader.
+    from service.runtime_services import (
+        activate_runtime_services,
+        build_runtime_services,
+        deactivate_runtime_services,
+        reset_runtime_services_for_testing,
     )
-    statistic = Statistic()
-    monkeypatch.setattr(statistic, "_get_sum_value", AsyncMock(return_value=0))
-    monkeypatch.setattr(statistic, "_get_profit_rows_since", AsyncMock(return_value=[]))
-    await statistic.invalidate_profit_caches()
-    result = await statistic._get_profit_base_cached()
+
+    services = build_runtime_services(accumulation=runtime)
+    activate_runtime_services(services)
+    try:
+        statistic = Statistic()
+        monkeypatch.setattr(statistic, "_get_sum_value", AsyncMock(return_value=0))
+        monkeypatch.setattr(
+            statistic, "_get_profit_rows_since", AsyncMock(return_value=[])
+        )
+        await statistic.invalidate_profit_caches()
+        result = await statistic._get_profit_base_cached()
+    finally:
+        deactivate_runtime_services(services)
+        reset_runtime_services_for_testing()
     assert result["performance_complete"]
     assert result["performance_scope"] == "all_trades"
     assert result["profit_history_scope"] == "all_verified_executions"

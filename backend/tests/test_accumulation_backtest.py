@@ -9,7 +9,7 @@ from controller import backtest as controller
 from service.accumulation import backtest as adapter
 from service.accumulation.contracts import AccumulationStateError
 from service.accumulation.strategy import AccumulationParameters
-from service.backtest import BacktestValidationError, OhlcvCandle
+from service.analytics import BacktestValidationError, OhlcvCandle
 from service.strategies.runtime import AccumulationStrategyVersion
 
 

@@ -5,12 +5,12 @@ import os
 import ccxt.async_support as ccxt
 import pytest
 import service.orders.contracts.order_persistence as order_persistence_module
+from service.analytics import archive_replay_candles_for_deal
 from service.background_work_queue import BoundedWorkQueue
 from service.database import Database
 from service.ledger import Trades
 from service.marketdata.data import Data
 from service.orders.contracts.order_persistence import persist_closed_trade
-from service.replay_candles import archive_replay_candles_for_deal
 from tortoise import Tortoise
 
 
@@ -87,7 +87,7 @@ async def test_archive_replay_candles_for_closed_deal_persists_bounded_window(
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_PRE_ROLL_MS", 60_000)
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_POST_ROLL_MS", 120_000)
@@ -199,7 +199,7 @@ async def test_archive_replay_candles_persists_live_close_candle(
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_PRE_ROLL_MS", 60_000)
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_POST_ROLL_MS", 120_000)
@@ -318,7 +318,7 @@ def test_get_live_archive_row_enforces_inclusive_bounds_and_shape(
     end_ms: int,
     expected: dict | None,
 ) -> None:
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     monkeypatch.setattr(
         replay_module, "get_live_candle_snapshot", lambda _symbol: live_candle
@@ -333,7 +333,7 @@ def test_get_live_archive_row_enforces_inclusive_bounds_and_shape(
 
 
 def test_merge_archive_source_rows_prefers_live_row_and_sorts() -> None:
-    from service.replay_candles import _merge_archive_source_rows
+    from service.analytics.replay import _merge_archive_source_rows
 
     rows = _merge_archive_source_rows(
         [
@@ -384,7 +384,7 @@ async def test_archive_replay_candles_repairs_existing_incomplete_archive(
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_PRE_ROLL_MS", 60_000)
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_POST_ROLL_MS", 120_000)
@@ -480,7 +480,7 @@ async def test_archive_replay_candles_repairs_sparse_archive_from_exchange_histo
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     class _FakeConfig:
         def snapshot(self) -> dict[str, str]:
@@ -610,7 +610,7 @@ async def test_archive_replay_candles_skips_exchange_repair_for_missing_archive(
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     class _FailingExchange:
         async def get_history_for_symbol(
@@ -698,7 +698,7 @@ async def test_persist_closed_trade_repairs_sparse_archive_after_commit(
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     class _FakeConfig:
         def snapshot(self) -> dict[str, str]:
@@ -829,7 +829,7 @@ async def test_background_replay_backfill_repairs_missing_archive_before_reads(
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     class _FakeConfig:
         def snapshot(self) -> dict[str, str]:
@@ -997,7 +997,7 @@ async def test_archive_replay_candles_keeps_sparse_archive_when_exchange_repair_
     await _init_test_db(tmp_path, monkeypatch)
 
     import model
-    import service.replay_candles as replay_module
+    import service.analytics.replay as replay_module
 
     class _FakeConfig:
         def snapshot(self) -> dict[str, str]:

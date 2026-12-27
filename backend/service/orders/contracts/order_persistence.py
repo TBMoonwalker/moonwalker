@@ -12,7 +12,11 @@ from uuid import uuid4
 
 import helper
 import model
-from service.analytics import Analytics
+from service.analytics import (
+    Analytics,
+    archive_replay_candles_for_deal,
+    replay_repair_queue,
+)
 from service.autopilot import (
     AiTrustEntryGate,
     has_prediction_for_deal,
@@ -43,8 +47,6 @@ from service.orders.placement.intents import (
     mark_placements_persisted_in_transaction,
     validate_repair_target_in_transaction,
 )
-from service.replay_candles import archive_replay_candles_for_deal
-from service.replay_repair_queue import replay_repair_queue
 from service.trading import (
     LEGACY_SIZING_MODE,
     RecoverySizingPolicy,
