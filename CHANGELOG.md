@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Autopilot and AI Trust live in one package with a single public door.** The
+  autopilot, green-phase, memory, and AI Trust modules are now a single package
+  with one lazy public surface, so callers reach autopilot and AI Trust services
+  through one import path and the boundaries between contexts are enforced by
+  tests. Trading policy, signal admission, provider behavior, and API responses
+  are unchanged.
 - **The market-event loop lives in one package with a single public door.** The
   watcher engine, queue, runtime, and task modules are now a single package
   with one lazy public surface, so the composition root reaches the trading
