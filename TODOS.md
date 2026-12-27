@@ -2,88 +2,101 @@
 
 ## Next up
 
-### Backend refactor Phase 5e — trade ledger
+### Backend refactor Phase 5f — orchestration
 
-**Implemented locally** on `codex/phase-5e-ledger` from `d9a9c0ae`
-(focused verification: 748 tests pass — the 733-test baseline plus 15
-new ledger package guards; full backend suite: 3,707 pass, 9 skipped,
-coverage ratchet green). Full `ci.sh` with E2E, PR, merge SHA and
-CI/CodeQL records remain for the ship step.
-Move the two ledger modules in one behavior-preserving PR. The public API
-is `service.ledger`. Preserve the [trade ledger rules](docs/reference-trade-ledger.md)
-and [approved ownership](docs/designs/backend-target-architecture.md#module-mapping).
-Keep database schemas, transaction boundaries and API responses unchanged.
+**Implemented locally** on `codex/phase-5f-orchestration` from `7f2b7baf`
+(focused verification: 210 tests pass — the 207-test baseline plus 3 new
+orchestration package guards; full backend suite: 3,730 pass). Full
+`ci.sh` with E2E, PR, merge SHA and CI/CodeQL records remain for the
+ship step.
+Move the four watcher modules together in one behavior-preserving PR.
+Follow the [D5 decision](docs/designs/backend-target-architecture.md#serviceorchestration-phase-5-d5-answered-2026-12-19-option-a).
+Only the composition root imports orchestration. Keep the watcher class
+intact until Phase 6 and leave the market data snapshot API in place.
 
-| From `backend/service/` | To `backend/service/ledger/` | Public names |
+| From `backend/service/` | To `backend/service/orchestration/` | Behavior to preserve |
 | --- | --- | --- |
-| `trades.py` | `trades.py` | `Trades`, `TradeStateUnavailableError` |
-| `realized_trades.py` | `realized.py` | `realized_closed_trades`, `completed_sale_trades`, `has_unverified_manual_stop_profit` |
+| `watcher.py` | `engine.py` | Watcher lifecycle, stream recovery, DCA dispatch and accumulation notifications |
+| `watcher_queue.py` | `queue.py` | Latest DCA payload per symbol, bounded queues and overflow cleanup |
+| `watcher_runtime.py` | `runtime.py` | Active runtime state, symbol selection, candle merging and rollover |
+| `watcher_tasks.py` | `tasks.py` | Named workers, restart of finished workers and per-symbol task reconciliation |
 
-#### Phase 5e execution plan
+#### Phase 5f execution plan
 
 1. [x] **Capture the baseline.** Run the commands below and save the dependency
-   matrix. Inventory direct imports, function-local imports, aliases and
-   string patch targets. Distinguish module paths from instance attributes
-   such as `service.trades.get_open_trades` in `test_delisting_protection.py`.
-2. [x] **Move both files** with `git mv`. Create `ledger/__init__.py` with
-   matching `__all__`, `TYPE_CHECKING` and `_LAZY_EXPORTS` for the five
-   names above. Keep one owner for each class and query helper. Leave no
-   flat forwarding modules. Preserve SQLite retries, error handling and
-   cache invalidation. Keep TP arming and cancellation writes in
-   `orders/contracts/order_persistence.py`.
-3. [x] **Switch callers together.** Use `from service.ledger import …` in
-   runtime services, watcher, DCA, orders, housekeeper, statistics, replay,
-   autopilot, AI trust, green phase and controllers. Preserve the local
-   import in `orders/admission/trading_controls.py`. Update test imports and
-   patches where names are looked up, including the module alias in
-   `test_manual_order_branch_coverage.py`. Search again for both old paths.
-4. [x] **Guard the boundary.** Set `MEMBERS["ledger"]` to
-   `["ledger.trades", "ledger.realized"]` in `test_context_dependency_guards.py`.
-   Keep the four orders → ledger module pairs, zero ledger → orders imports
-   and empty `EXCEPTIONS`. Compare the full matrix for new edges. Add
-   `test_ledger_package_guards.py` following `test_strategy_package_guards.py`.
-   Test cold imports, export identity, typing parity, unknown names and
-   rejection of cross-context deep imports, including lazy imports.
-5. [x] **Prove the invariants below.** Re-run the baseline and add
-   `backend/tests/test_ledger_package_guards.py` to the pytest arguments.
-   Neither source has a per-file floor in `scripts/check_coverage_thresholds.py`.
-   Confirm coverage includes both new paths and the existing ratchet passes.
-6. [ ] **Update references and close.** Fix the source link in
-   [trade ledger reference](docs/reference-trade-ledger.md), the `Trades`
-   row in [current architecture](docs/explanation-backend-architecture.md),
-   the target map and affected `AGENTS.md` references. Run
+   matrix. Inventory imports, module aliases, string patch targets and source
+   links. Confirm `backend/app.py` is the only external production importer.
+2. [x] **Move the four files** with `git mv` per the table. Use sibling imports
+   inside `engine.py`. Add a lazy `service.orchestration` package exposing
+   only `Watcher` through matching `__all__`, `TYPE_CHECKING` and
+   `_LAZY_EXPORTS`. Keep queue helpers and mutable runtime state internal.
+   Leave no flat forwarding modules or duplicate state.
+3. [x] **Switch the entry point and tests.** Use
+   `from service.orchestration import Watcher` in `backend/app.py`. Preserve
+   construction, reader binding before `Watcher.init`, and unbinding on
+   failed startup and shutdown. Retarget test imports and patches at their
+   lookup sites, including `accumulation_input_notifications` in the engine.
+   Refresh the synthetic watcher path in `test_ledger_package_guards.py`
+   while retaining its scan of production files outside the ledger.
+4. [x] **Enforce D5.** Replace the flat `MEMBERS["orchestration"]` entries
+   in `test_context_dependency_guards.py` with `orchestration.engine`,
+   `orchestration.queue`, `orchestration.runtime` and `orchestration.tasks`.
+   Retarget the forbidden edges and lazy import fixture to
+   `service.orchestration.runtime`. Verify chart, replay and snapshot code
+   cannot reach orchestration directly or via the public package. Preserve
+   the single entry → orchestration pair, all outgoing edges and empty
+   `EXCEPTIONS`. Add `test_orchestration_package_guards.py` using the ledger
+   guards as a model. Test cold import, export identity, typing parity,
+   unknown names and rejection of deep imports by external production code.
+5. [x] **Prove the cases below.** Re-run the baseline with
+   `backend/tests/test_orchestration_package_guards.py` appended to pytest.
+   No watcher file has an individual floor in `scripts/check_coverage_thresholds.py`.
+   Verify coverage includes the moved modules and the ratchet still passes.
+6. [ ] **Update references and close.** Fix the source links in the
+   [market data guide](docs/explanation-market-data.md), the watcher entries
+   in [current architecture](docs/explanation-backend-architecture.md),
+   the D5 status, target map and `AGENTS.md`. Check for stale paths. Run
    `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before Phase 5f (orchestration).
+   PR, merge SHA and green main CI and CodeQL before Phase 5g (autopilot).
 
 **Acceptance checks** — Use the following suites under `backend/tests/`.
 
 | Tests | Required evidence |
 | --- | --- |
-| `test_trades_amounts.py`, `test_trades_pagination_validation.py` | Preserve net and partial-sale amounts, unsellable balances and pagination. Authoritative reads distinguish a database error from an absent trade. |
-| `test_trades_delete_invalidation.py`, `test_statistic_timeline_cache.py` | Trade deletion and bulk invalidation refresh cached analytics. |
-| `test_order_mutation_result.py`, `test_capital_budget.py`, `test_autopilot_memory.py` | Legacy manual stops without valuation evidence stay out of realized profit. Completed sales exclude all manual stops and retain legacy null reasons. Preserve the unverified-profit flag on partial sales. |
-| `test_placement_recovery_entry.py`, `test_placement_repair.py` | TP arming and cancellation recovery remain restart-safe without duplicate exchange actions or double accounting. |
+| `test_app_startup.py`, `test_runtime_services.py` | Repair-only startup, failed initialization and a second lifespan leave no stale reader or worker. |
+| `test_watcher_ohlcv_merge.py`, `test_data_ohlcv_serialization.py`, `test_trade_replay_archive.py` | Charts and replay see runtime replacements without rebinding and receive independent snapshots or `None`. Preserve chart start exclusion, inclusive replay endpoints and live-row precedence on duplicate replay timestamps. |
+| `test_watcher_runtime.py`, `test_watcher_ohlcv_merge.py`, `test_accumulation_notifications.py` | Preserve strategy warmup, queue coalescing and overflow behavior, and notification delivery. |
+| `test_watcher_stream_watchdog.py`, `test_watcher_tasks.py` | Healthy streams remain active. Stalled streams trigger recovery and task reconciliation leaves no duplicate workers. |
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-The baseline on `d9a9c0ae` passed 733 tests before the move.
+The baseline on `7f2b7baf` passed 207 tests before the move.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q -rs backend/tests/test_trades_*.py \
-    backend/tests/test_{open_trades_snapshot,trade_replay_archive,order_mutation_result}.py \
-    backend/tests/test_{manual_order_branch_coverage,manual_orders_exposure,manual_orders_schema}.py \
-    backend/tests/test_{orders_tp_limit_prearm,placement_reconciliation,orders_unsellable_archive}.py \
-    backend/tests/test_{placement_recovery_entry,placement_repair}.py \
-    backend/tests/test_{capital_budget,trading_controls,delisting_protection}.py \
-    backend/tests/test_{autopilot,autopilot_memory,green_phase,housekeeper}.py \
-    backend/tests/test_statistic_*.py backend/tests/test_context_dependency_guards.py \
-    backend/tests/test_ledger_package_guards.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_watcher_*.py \
+    backend/tests/test_{app_startup,runtime_services,accumulation_notifications}.py \
+    backend/tests/test_{data_ohlcv_serialization,trade_replay_archive}.py \
+    backend/tests/test_{marketdata,ledger,strategy}_package_guards.py \
+    backend/tests/test_context_dependency_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 5e — trade ledger
+
+**Complete** — [PR #254](https://github.com/TBMoonwalker/moonwalker/pull/254)
+merged at `7f2b7baf`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52102284044)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52102284062)
+passed on `main`.
+
+Trade records and realized-profit queries now live in `ledger/trades.py`
+and `ledger/realized.py` under `backend/service/`. Callers use the lazy
+`service.ledger` API. Orders retains TP arming and cancellation writes.
+See `test_ledger_package_guards.py` and the
+[trade ledger reference](docs/reference-trade-ledger.md).
 
 ### Backend refactor Phase 5d — strategies
 

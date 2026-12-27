@@ -137,7 +137,7 @@ backend/
       data.py  data_ohlcv.py  data_history_sync.py  data_timeframes.py
       indicators.py  coin_market_cap.py  ath.py  external_volume.py
       housekeeper.py  live_candles.py
-    orchestration/                      market-event → trade-action loop (4 files; D5)
+    orchestration/                      market-event → trade-action loop (4 modules + lazy surface, Phase 5f; D5)
       engine.py  queue.py  runtime.py  tasks.py
     signals/                            signal intake (5 modules + lazy surface, Phase 5c)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
@@ -294,6 +294,22 @@ name confirmed at slice time or earlier by the user.
 **D5 target.** Only the composition root imports orchestration. The
 orchestrator reads market data and coordinates the trading contexts.
 
+**Landed on `codex/phase-5f-orchestration`**: the four flat sources moved
+1:1 into the modules below (the source column records the pre-move flat
+name). The lazy `service.orchestration` public surface (1 curated name:
+`Watcher`) is the only import path production code outside the context
+may use — and only `backend/app.py`, the composition root, imports it at
+all; the fresh-process resolution probes and the public-surface-only AST
+check live in `backend/tests/test_orchestration_package_guards.py`.
+Member modules import siblings through deep `service.orchestration.<member>`
+paths; queue helpers and mutable runtime state stay internal. The
+dependency matrix and two-way pairs are unchanged: `entry → orchestration`
+remains the single incoming edge, orchestration keeps its reads of
+`accumulation`, `config`, `dca`, `ledger`, `marketdata`, `model`,
+`strategies` and `infra`, and no other context imports orchestration,
+directly or through the public package. No coverage floor was migrated:
+no watcher file carried one.
+
 **Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
 `replay_candles.py` no longer import `watcher_runtime`. Both read through
 the marketdata-owned snapshot seam in `marketdata/live_candles.py`
@@ -310,8 +326,8 @@ non-entry, non-orchestration import of orchestration, including lazy
 imports, and the marketdata ↔ orchestration and analytics → orchestration
 edges are gone from the matrix (orchestration → marketdata and analytics
 → marketdata remain). The nine pre-existing market-data modules landed
-in `service/marketdata/` in Phase 5b; the watcher files stay in place
-until the orchestration slice.
+in `service/marketdata/` in Phase 5b; the watcher files landed in
+`service/orchestration/` in Phase 5f.
 
 ### `service/signals/` — intake (Phase 5c; `signals/` plugins unchanged)
 
@@ -793,6 +809,10 @@ contain multiple slices; the TODO entries schedule them.
    Slice 5d (`strategies`, 9 files → 8 modules + lazy surface, ★76/★67
    floors migrated to `strategies/ir.py` and
    `strategies/persistence.py`) landed on `codex/phase-5d-strategies`.
+   Slice 5e (`ledger`, 2 files moved 1:1 + lazy surface) landed on
+   `codex/phase-5e-ledger`. Slice 5f (`orchestration`, 4 files moved
+   1:1 + lazy surface exposing only `Watcher`, no coverage floor
+   migrated) landed on `codex/phase-5f-orchestration`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →

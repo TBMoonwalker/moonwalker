@@ -2,8 +2,8 @@ import asyncio
 import time
 
 import pytest
-import service.watcher as watcher_module
-from service.watcher import Watcher
+import service.orchestration.engine as watcher_module
+from service.orchestration import Watcher
 
 
 class _Logger:

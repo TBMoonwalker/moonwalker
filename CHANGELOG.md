@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **The market-event loop lives in one package with a single public door.** The
+  watcher engine, queue, runtime, and task modules are now a single package
+  with one lazy public surface, so the composition root reaches the trading
+  loop through one import path and the boundaries between contexts are
+  enforced by tests. Behavior, stream recovery, and API responses are
+  unchanged.
 - **The trade ledger lives in one package with a single public door.** The
   trade-record and realized-profit modules are now a single package with one
   lazy public surface, so callers reach ledger services through one import

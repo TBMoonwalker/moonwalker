@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-import service.watcher_tasks as watcher_tasks
+import service.orchestration.tasks as watcher_tasks
 
 
 class _Logger:

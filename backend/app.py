@@ -38,6 +38,7 @@ from service.marketdata import (
     coin_market_cap_rank_service,
     unbind_live_candle_reader,
 )
+from service.orchestration import Watcher
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
 from service.origin_policy import (
@@ -55,7 +56,6 @@ from service.runtime_services import (
     deactivate_runtime_services,
 )
 from service.signals import Signal
-from service.watcher import Watcher
 
 logging = helper.LoggerFactory.get_logger("logs/startup.log", "startup")
 ALLOWED_ORIGINS = parse_allowed_origins(os.getenv("MOONWALKER_ALLOWED_ORIGINS"))
