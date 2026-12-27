@@ -41,8 +41,8 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~34 flat
-        |                                |                       service/*.py (watcher,
+        |                                |                       + ~30 flat
+        |                                |                       service/*.py (ai_*,
         |                                |                        ...)
         |                                |                       + service/trading/
         |                                |                         (stdlib-only leaf,
@@ -61,6 +61,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/ledger/
         |                                |                         (Phase 5e package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/orchestration/
+        |                                |                         (Phase 5f package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -104,7 +107,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split eight ways:
+This is where the weight is, and it is split ten ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -353,7 +356,9 @@ surface), bringing the flat count to 45. Phase 5d moved the nine flat
 strategy modules into `service/strategies/` (8 modules + lazy
 surface), bringing the flat count to 36. Phase 5e moved the two flat
 ledger modules into `service/ledger/` (2 modules + lazy surface),
-bringing the flat count to 34. Re-run the scan before citing
+bringing the flat count to 34. Phase 5f moved the four flat watcher
+modules into `service/orchestration/` (4 modules + lazy surface),
+bringing the flat count to 30. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
