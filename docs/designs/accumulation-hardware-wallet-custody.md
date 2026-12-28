@@ -421,7 +421,7 @@ decision.
   no `AccumulationCustody` model in `main` (2026-11-26).
 - **No plan reference has gone stale.** Verified against current `main`:
   `sales.py._claim_sale` (the single exit chokepoint), `lifecycle_mutation_coordinator`,
-  `run_sqlite_write_with_retry` (`service/database.py`),
+  `run_sqlite_write_with_retry` (`service/infra/database.py`),
   `accumulation_input_notifications` (balance-change pub/sub),
   `AccumulationReturnTotals`, `dust.py:archive_accumulation_dust`,
   `ownership_declaration.py` — all present and unchanged.

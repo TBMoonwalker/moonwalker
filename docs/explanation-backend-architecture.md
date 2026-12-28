@@ -41,7 +41,7 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~11 flat
+        |                                |                       + 3 flat
         |                                |                       service/*.py
         |                                |                       (...)
         |                                |                       + service/trading/
@@ -73,6 +73,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/operations/
         |                                |                         (Phase 5i package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/infra/
+        |                                |                         (Phase 5j package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -116,7 +119,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split thirteen ways:
+This is where the weight is, and it is split fourteen ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -269,12 +272,32 @@ This is where the weight is, and it is split thirteen ways:
   `run.log` source to `helper/logger.py`'s `REPO_ROOT`; the other 19
   sources stay under `helper.logger.LOG_DIR`. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **~11 flat `service/*.py` modules** — everything else, organized by name
-  prefix rather than packages. The `ai_*` prefix group moved into
+- **`service/infra/`** — shared infrastructure, packaged by backend
+  refactor Phase 5j: `database` (`Database` lifecycle, SQLite retries
+  and transaction boundaries), `schema_migrations` (the ordered
+  migration ledger runner), `msv` (minimum-supported-version
+  preflight and floor marker), `sqlite_timestamps` (mixed timestamp
+  normalization), `redis` (shared server lifetime and the scoped
+  config channel), `websocket_fanout` (multi-client delivery and
+  current-state projection), `origin_policy` (HTTP and WebSocket
+  origin decisions), and `work_queue` (bounded background work, formerly
+  `background_work_queue`). The package carries a lazy public surface
+  (`from service.infra import ...`) exposing only the symbols
+  production callers need; production code outside the context uses
+  only the public surface, while member modules import siblings
+  directly and tests use deep paths. `database` keeps the replay
+  backfill edge into analytics; the `Database` split and backfill
+  ownership review remain Phase 6. See the
+  [backend target architecture](designs/backend-target-architecture.md).
+- **Three flat `service/*.py` modules** — `__init__.py`,
+  `runtime_services.py` (the composition root) and
+  `sell_fallback_workflow.py` (scheduled to move into `service/dca/`).
+  Every other module is packaged: the `ai_*` prefix group moved into
   `service/autopilot/trust/` in Phase 5g, the analytics/replay
-  modules moved into `service/analytics/` in Phase 5h, and the backup
-  and log-viewing modules moved into `service/operations/` in Phase 5i.
-  This flat namespace is the backend's main structural pressure
+  modules into `service/analytics/` in Phase 5h, the backup and
+  log-viewing modules into `service/operations/` in Phase 5i, and
+  the infrastructure modules into `service/infra/` in Phase 5j. This
+  flat namespace was the backend's main structural pressure
   point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
   orders cluster was its first packaged slice.
@@ -344,7 +367,7 @@ have blast radius:
 | `Watcher` | `service/orchestration/engine.py` | 59 | 1,248 | Most methods; publishes shared state at construction |
 | `DcaOrderLifecycle` | `service/dca/order_lifecycle.py` | 57 | 4,092 | Largest module; DCA execution lifecycle |
 | `Exchange` | `service/orders/exchange/transport.py` | 47 | 1,317 | Already delegates client/order work to the exchange managers |
-| `Database` | `service/database.py` | 46 | 2,059 | Init + schema migration + residue gates |
+| `Database` | `service/infra/database.py` | 46 | 2,113 | Init + schema migration + residue gates |
 | `Trades` | `service/ledger/trades.py` | 41 | 1,029 | Trade queries/pagination |
 | `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
 | `Config` | `service/config/settings.py` | 33 | 845 | DB-persisted config singleton |
@@ -419,8 +442,11 @@ bringing the flat count to 20. Phase 5h moved the six flat analytics
 and replay modules into `service/analytics/` (6 modules + lazy
 surface), bringing the flat count to 14. Phase 5i moved the three flat
 backup and log-viewing modules into `service/operations/` (3 modules +
-lazy surface), bringing the flat count to 11. Re-run the scan before citing
-current coupling counts.
+lazy surface), bringing the flat count to 11. Phase 5j moved the eight
+flat infrastructure modules into `service/infra/` (8 modules + lazy
+surface), bringing the flat count to 3 (`__init__.py`,
+`runtime_services.py`, and `sell_fallback_workflow.py`). Re-run the scan
+before citing current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:
 
