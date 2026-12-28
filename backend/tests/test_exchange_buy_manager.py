@@ -5,7 +5,7 @@ import pytest
 from service.dca.exchange import DcaExchange
 from service.orders.exchange.capabilities import ExchangePostSubmissionFailure
 from service.orders.exchange.contexts import BuyFinalizationContext
-from service.orders.exchange.orders_buy import ExchangeBuyManager
+from service.orders.exchange.orders import ExchangeBuyManager
 
 
 class _DummyLogger:

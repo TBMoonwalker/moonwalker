@@ -112,6 +112,95 @@ def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     assert stdout == "resolved"
 
 
+MANAGER_CLASSES = [
+    "ExchangeBuyManager",
+    "ExchangeSellManager",
+    "ExchangeLimitOrderManager",
+    "ExchangeLimitSellManager",
+]
+
+
+def test_exchange_orders_managers_first_import(tmp_path: Path) -> None:
+    """Phase 6a: importing the merged managers must not load transport.
+
+    Value: protects=``service.orders.exchange.orders`` from growing a
+    module-level import of transport (or placement/mode engines) that
+    would create a cycle; fails_when=importing the managers loads
+    transport or any manager resolves to a retired module;
+    why_new=the four manager modules were separate import targets, so a
+    merged module needs its own isolation probe; seam=fresh-process
+    probe; no_claim=runtime wiring beyond module identity.
+    """
+    checks = "\n".join(
+        f"assert getattr(orders, {name!r}).__module__ == "
+        f"'service.orders.exchange.orders', {name!r}"
+        for name in MANAGER_CLASSES
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.orders.exchange import orders\n"
+        f"{checks}\n"
+        "assert len({getattr(orders, n) for n in "
+        f"{MANAGER_CLASSES!r}"
+        "}) == 4\n"
+        "assert 'service.orders.exchange.transport' not in sys.modules\n"
+        "assert not any(n.startswith('service.dca') for n in sys.modules)\n"
+        "assert not any(n.startswith('service.orders.placement') "
+        "for n in sys.modules)\n"
+        "print('managers-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "managers-first-ok"
+
+
+def test_exchange_orders_consumers_first_import(tmp_path: Path) -> None:
+    """Phase 6a: consumers importing first still resolve one merged module.
+
+    Value: protects=transport and the DCA subclasses from resolving the
+    managers from different modules (or stale retired paths) depending
+    on import order; fails_when=a manager resolves to a retired module,
+    a DCA subclass inherits the wrong owner, or transport constructs a
+    different class than ``orders`` exports; why_new=import-order
+    dependence is invisible to the static guard; seam=fresh-process
+    probe with a real ``Exchange`` construction; no_claim=exchange
+    network behavior (no client is attached).
+    """
+    checks = "\n".join(
+        f"assert getattr(orders, {name!r}).__module__ == "
+        f"'service.orders.exchange.orders', {name!r}"
+        for name in MANAGER_CLASSES
+    )
+    # Each DCA subclass's single base must be the matching class
+    # from the merged module.
+    inheritance = (
+        "from service.orders.exchange import orders\n"
+        "from service.dca.sell_execution import DcaSellManager\n"
+        "from service.dca.limit_orders import DcaLimitOrderManager\n"
+        "from service.dca.limit_fills import DcaLimitSellManager\n"
+        "assert DcaSellManager.__bases__ == (orders.ExchangeSellManager,)\n"
+        "assert DcaLimitOrderManager.__bases__ == (\n"
+        "    orders.ExchangeLimitOrderManager,\n"
+        ")\n"
+        "assert DcaLimitSellManager.__bases__ == (\n"
+        "    orders.ExchangeLimitSellManager,\n"
+        ")\n"
+    )
+    stdout = _run_probe(
+        "from service.orders.exchange.transport import Exchange\n"
+        "from service.orders.exchange import orders\n"
+        f"{checks}\n"
+        f"{inheritance}\n"
+        "exchange = Exchange()\n"
+        "assert type(exchange._buy_manager) is orders.ExchangeBuyManager\n"
+        "assert type(exchange._sell_manager) is orders.ExchangeSellManager\n"
+        "assert type(exchange._limit_sell_manager) is "
+        "orders.ExchangeLimitSellManager\n"
+        "print('consumers-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "consumers-first-ok"
+
+
 def test_public_surface_is_curated() -> None:
     """The surface exports the cross-context entry points, nothing else."""
     assert PUBLIC_SURFACE == CURATED_SURFACE

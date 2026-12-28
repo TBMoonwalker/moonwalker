@@ -45,9 +45,7 @@ async def test_wait_for_limit_sell_fill_returns_closed_status(
     async def fake_sleep(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr(
-        "service.orders.exchange.orders_limit_sell.asyncio.sleep", fake_sleep
-    )
+    monkeypatch.setattr("service.orders.exchange.orders.asyncio.sleep", fake_sleep)
 
     status = await manager.wait_for_limit_sell_fill("BTC/USDT", "123", 1)
 
@@ -73,9 +71,7 @@ async def test_cancel_order_and_confirm_returns_final_state_when_canceled(
     async def fake_sleep(_seconds: float) -> None:
         return None
 
-    monkeypatch.setattr(
-        "service.orders.exchange.orders_limit_sell.asyncio.sleep", fake_sleep
-    )
+    monkeypatch.setattr("service.orders.exchange.orders.asyncio.sleep", fake_sleep)
 
     final_state = await manager.cancel_order_and_confirm("BTC/USDT", "123")
 

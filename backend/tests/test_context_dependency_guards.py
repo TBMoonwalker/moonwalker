@@ -86,10 +86,7 @@ MEMBERS = {
     ],
     "orders.exchange": [
         "orders.exchange.transport",
-        "orders.exchange.orders_buy",
-        "orders.exchange.orders_sell",
-        "orders.exchange.orders_limit",
-        "orders.exchange.orders_limit_sell",
+        "orders.exchange.orders",
         "orders.exchange.balances",
         "orders.exchange.clients",
         "orders.exchange.contexts",
@@ -607,6 +604,33 @@ def test_former_flat_sell_fallback_module_is_unmapped() -> None:
     with pytest.raises(AssertionError, match="Unmapped service module"):
         _owner("service.sell_fallback_workflow")
     assert "service.sell_fallback_workflow" not in OWNERS
+
+
+@pytest.mark.parametrize(
+    "former",
+    [
+        "service.orders.exchange.orders_buy",
+        "service.orders.exchange.orders_sell",
+        "service.orders.exchange.orders_limit",
+        "service.orders.exchange.orders_limit_sell",
+    ],
+)
+def test_former_exchange_manager_modules_are_unmapped(former: str) -> None:
+    """Phase 6a consolidated the four manager modules into ``orders``.
+
+    Value: protects=the retired ``orders_buy``/``orders_sell``/
+    ``orders_limit``/``orders_limit_sell`` paths from returning as
+    forwarding or duplicate modules; fails_when=any former name
+    rejoins the inventory or its file reappears; seam=none (inventory
+    and filesystem only — ``_owner`` maps any ``orders.exchange.*``
+    name through the subgroup fallback, so the inventory and file
+    presence are the pin).
+    """
+    assert former not in OWNERS
+    assert former not in {
+        f"service.{member}" for members in MEMBERS.values() for member in members
+    }
+    assert not (BACKEND / Path(*former.split(".")[1:]).with_suffix(".py")).exists()
 
 
 def test_unmapped_service_module() -> None:

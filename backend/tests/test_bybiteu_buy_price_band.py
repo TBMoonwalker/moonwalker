@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import ccxt.async_support as ccxt
 import pytest
 from service.dca.exchange import DcaExchange as Exchange
-from service.orders.exchange.orders_buy import ExchangeBuyManager
+from service.orders.exchange.orders import ExchangeBuyManager
 
 
 def prepare(monkeypatch, bands=("0.07051",), exchange_id="bybiteu"):
