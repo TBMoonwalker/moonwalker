@@ -16,14 +16,18 @@ from uuid import uuid4
 import helper
 import model
 from service.analytics import archive_replay_candles_for_deal
-from service.msv import (
+from tortoise import Tortoise
+from tortoise.context import TortoiseContext
+from tortoise.transactions import in_transaction
+
+from .msv import (
     FLOOR_CONFIG_MIGRATION_ROW,
     MINIMUM_SUPPORTED_VERSION,
     MsvBaseline,
     preflight_msv,
     record_msv_floor_marker,
 )
-from service.schema_migrations import (
+from .schema_migrations import (
     CONTRACT_DROP_COMPATIBILITY,
     LEDGER_PRUNE_VERSION,
     MIGRATION_STATUS_APPLIED,
@@ -31,9 +35,6 @@ from service.schema_migrations import (
     bootstrap_sqlite_migration_ledger,
     run_schema_migrations,
 )
-from tortoise import Tortoise
-from tortoise.context import TortoiseContext
-from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger("logs/database.log", "database")
 

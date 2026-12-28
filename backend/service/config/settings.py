@@ -13,7 +13,7 @@ from model import AppConfig, ConfigRevision
 from redis.exceptions import AuthenticationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from service.redis import CONFIG_CHANNEL, redis_client
+from service.infra import CONFIG_CHANNEL, redis_client
 from service.signals import serialize_signal_settings
 from service.strategies import PUBLIC_BUILTIN_SLUGS, filter_supported_strategies
 from tortoise.expressions import F

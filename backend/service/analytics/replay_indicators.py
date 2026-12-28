@@ -11,6 +11,7 @@ from uuid import UUID
 import helper
 import pandas as pd
 from service.config import Config
+from service.infra import build_normalized_text_timestamp_sql
 from service.ledger import Trades
 from service.marketdata import (
     Indicators,
@@ -18,7 +19,6 @@ from service.marketdata import (
     rows_to_dataframe,
     timeframe_to_milliseconds,
 )
-from service.sqlite_timestamps import build_normalized_text_timestamp_sql
 from service.strategies import StrategyChartIndicatorBuilder
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException

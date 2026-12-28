@@ -9,7 +9,7 @@ from uuid import UUID
 
 import helper
 import model
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.trading import (
     TradeExposureState,
     format_trade_datetime,

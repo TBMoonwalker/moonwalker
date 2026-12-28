@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 
-from service.websocket_fanout import CurrentStateProjection
+from service.infra import CurrentStateProjection
 
 
 class AccumulationStatusEvents:

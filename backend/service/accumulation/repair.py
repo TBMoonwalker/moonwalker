@@ -23,7 +23,7 @@ from service.accumulation.ownership_evidence import (
     recoverable_client_order_id,
 )
 from service.accumulation.state import AccumulationConflictError
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.orders.contracts.order_requests import normalize_order_symbol
 from service.orders.exchange.capabilities import ExchangeOrderLookupStatus

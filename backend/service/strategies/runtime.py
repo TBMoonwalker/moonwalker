@@ -18,7 +18,7 @@ from service.accumulation.strategy import (
     effective_accumulation_parameters,
     parse_accumulation_strategy_document,
 )
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.marketdata import Indicators
 from tortoise.exceptions import BaseORMException, ConfigurationError
 

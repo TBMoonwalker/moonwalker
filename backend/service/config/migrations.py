@@ -15,7 +15,7 @@ async def run_config_migrations() -> None:
     """Apply all configuration migrations once in atomic transactions.
 
     The MSV floor marker is not written here: it is recorded during database
-    init, before schema history, by :func:`service.msv.record_msv_floor_marker`
+    init, before schema history, by :func:`service.infra.msv.record_msv_floor_marker`
     so an interrupted fresh startup cannot leave a false pre-floor baseline.
     """
     async with in_transaction() as connection:

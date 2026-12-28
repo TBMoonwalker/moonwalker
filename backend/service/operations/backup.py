@@ -25,7 +25,7 @@ from service.config import (
     is_removed_config_key,
     resolve_history_lookback_days,
 )
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.marketdata import Data
 from service.orders.placement.intents import (
     NONTERMINAL_PLACEMENT_STATES,

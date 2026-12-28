@@ -10,7 +10,7 @@ from litestar.handlers import get, post
 from litestar.params import FromPath, FromQuery
 from litestar.response import File
 from service.config import Config, merge_redacted_config_overrides
-from service.msv import MINIMUM_SUPPORTED_VERSION, get_msv_baseline
+from service.infra import MINIMUM_SUPPORTED_VERSION, get_msv_baseline
 from service.orders.monitoring import MonitoringService
 from service.runtime_services import runtime_service_proxy
 

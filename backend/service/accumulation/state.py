@@ -17,7 +17,7 @@ from service.accumulation.contracts import (
     decode_observations,
     encode_observations,
 )
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.transactions import in_transaction
 

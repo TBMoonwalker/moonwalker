@@ -1,7 +1,7 @@
 """Lifespan-owned queue for closed-trade replay archive repair."""
 
 import helper
-from service.background_work_queue import BoundedWorkQueue
+from service.infra import BoundedWorkQueue
 
 logging = helper.LoggerFactory.get_logger(
     "logs/order_persistence.log",

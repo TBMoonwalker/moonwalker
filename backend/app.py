@@ -32,8 +32,16 @@ from service.autopilot import (
     recover_pending_outcome_attributions,
 )
 from service.config import Config
-from service.database import Database
 from service.dca.order_lifecycle import DcaOrderLifecycle
+from service.infra import (
+    Database,
+    TrustedLanHttpMiddleware,
+    WebSocketOriginMiddleware,
+    parse_allowed_hosts,
+    parse_allowed_origins,
+    redis_client,
+    start_redis,
+)
 from service.marketdata import (
     CoinMarketCapRankService,
     Housekeeper,
@@ -44,13 +52,6 @@ from service.marketdata import (
 from service.orchestration import Watcher
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.placement.recovery_entry import PlacementRecoveryEntry
-from service.origin_policy import (
-    TrustedLanHttpMiddleware,
-    WebSocketOriginMiddleware,
-    parse_allowed_hosts,
-    parse_allowed_origins,
-)
-from service.redis import redis_client, start_redis
 from service.runtime_services import (
     RuntimeServices,
     activate_runtime_services,

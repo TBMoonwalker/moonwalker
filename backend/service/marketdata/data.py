@@ -11,7 +11,10 @@ import model
 import pandas as pd
 from cachetools import TTLCache
 from service.config import resolve_timeframe
-from service.database import run_sqlite_write_with_retry
+from service.infra import (
+    build_normalized_text_timestamp_sql,
+    run_sqlite_write_with_retry,
+)
 from service.marketdata import get_live_candle_snapshot
 from service.marketdata.data_history_sync import (
     HistorySyncState,
@@ -31,7 +34,6 @@ from service.marketdata.data_timeframes import (
     resolve_required_history_window,
 )
 from service.orders.exchange.transport import Exchange
-from service.sqlite_timestamps import build_normalized_text_timestamp_sql
 from tortoise import Tortoise
 from tortoise.exceptions import BaseORMException
 

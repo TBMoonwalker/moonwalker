@@ -14,9 +14,9 @@ from litestar.handlers import get, websocket_stream
 from litestar.params import FromPath, FromQuery
 from service.analytics import PROFIT_TIMELINE_HORIZON
 from service.config import Config
+from service.infra import WebSocketFanout
 from service.ledger import has_unverified_manual_stop_profit
 from service.runtime_services import runtime_service_proxy
-from service.websocket_fanout import WebSocketFanout
 
 logging = helper.LoggerFactory.get_logger("logs/controller.log", "controller")
 PROFIT_STREAM_INTERVAL_SECONDS = 5
