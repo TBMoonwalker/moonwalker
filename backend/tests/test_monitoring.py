@@ -324,7 +324,7 @@ async def test_monitoring_msv_endpoint_reports_recorded_baseline() -> None:
     from controller import monitoring as monitoring_controller
     from litestar import Litestar
     from litestar.testing import TestClient
-    from service.msv import (
+    from service.infra.msv import (
         FLOOR_CONFIG_MIGRATION_ROW,
         MINIMUM_SUPPORTED_VERSION,
         evaluate_msv_baseline,

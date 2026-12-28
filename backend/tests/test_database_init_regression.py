@@ -2,7 +2,7 @@ import os
 import sqlite3
 
 import pytest
-from service.database import (
+from service.infra.database import (
     Database,
     _build_sqlite_corruption_message,
     _extract_added_column_names,
@@ -11,8 +11,8 @@ from service.database import (
     _integrity_check_is_clean,
     _plan_additive_column_statements,
 )
-from service.schema_migrations import MigrationDefinition
-from service.sqlite_timestamps import coerce_timestamp_like_to_ms
+from service.infra.schema_migrations import MigrationDefinition
+from service.infra.sqlite_timestamps import coerce_timestamp_like_to_ms
 from tortoise import Tortoise
 
 
@@ -187,7 +187,7 @@ async def test_run_sqlite_integrity_check_returns_trimmed_messages(
     )
 
     monkeypatch.setattr(
-        "service.database.Tortoise.get_connection",
+        "service.infra.database.Tortoise.get_connection",
         lambda *_args, **_kwargs: connection,
     )
 
@@ -207,7 +207,7 @@ async def test_run_sqlite_integrity_check_accepts_startup_table_scope(
     connection = _FakeConnection(rows=[("ok",)])
 
     monkeypatch.setattr(
-        "service.database.Tortoise.get_connection",
+        "service.infra.database.Tortoise.get_connection",
         lambda *_args, **_kwargs: connection,
     )
 
@@ -229,7 +229,7 @@ async def test_run_sqlite_integrity_check_returns_ok_for_healthy_database(
     database.db_url = "sqlite:///tmp/healthy.sqlite"
 
     monkeypatch.setattr(
-        "service.database.Tortoise.get_connection",
+        "service.infra.database.Tortoise.get_connection",
         lambda *_args, **_kwargs: _FakeConnection(rows=[("ok",)]),
     )
 
@@ -244,7 +244,7 @@ async def test_run_sqlite_integrity_check_returns_empty_when_query_fails(
     database.db_url = "sqlite:///tmp/broken.sqlite"
 
     monkeypatch.setattr(
-        "service.database.Tortoise.get_connection",
+        "service.infra.database.Tortoise.get_connection",
         lambda *_args, **_kwargs: _FakeConnection(
             error=RuntimeError("integrity check unavailable")
         ),
@@ -266,14 +266,14 @@ async def test_database_init_surfaces_actionable_sqlite_corruption(
     async def raise_malformed(*_args, **_kwargs) -> None:
         raise sqlite3.DatabaseError("database disk image is malformed")
 
-    monkeypatch.setattr("service.database.Tortoise.init", fake_tortoise_init)
-    monkeypatch.setattr("service.database.Tortoise.generate_schemas", _noop)
+    monkeypatch.setattr("service.infra.database.Tortoise.init", fake_tortoise_init)
+    monkeypatch.setattr("service.infra.database.Tortoise.generate_schemas", _noop)
     monkeypatch.setattr(
-        "service.database.bootstrap_sqlite_migration_ledger",
+        "service.infra.database.bootstrap_sqlite_migration_ledger",
         _noop,
     )
     monkeypatch.setattr(
-        "service.database.run_schema_migrations",
+        "service.infra.database.run_schema_migrations",
         _run_migration_callbacks,
     )
     monkeypatch.setattr(Database, "_apply_sqlite_pragmas", _noop)
@@ -331,14 +331,14 @@ async def test_database_init_reraises_non_corruption_failures(
     async def raise_generic(*_args, **_kwargs) -> None:
         raise RuntimeError("generic init failure")
 
-    monkeypatch.setattr("service.database.Tortoise.init", fake_tortoise_init)
-    monkeypatch.setattr("service.database.Tortoise.generate_schemas", _noop)
+    monkeypatch.setattr("service.infra.database.Tortoise.init", fake_tortoise_init)
+    monkeypatch.setattr("service.infra.database.Tortoise.generate_schemas", _noop)
     monkeypatch.setattr(
-        "service.database.bootstrap_sqlite_migration_ledger",
+        "service.infra.database.bootstrap_sqlite_migration_ledger",
         _noop,
     )
     monkeypatch.setattr(
-        "service.database.run_schema_migrations",
+        "service.infra.database.run_schema_migrations",
         _run_migration_callbacks,
     )
     monkeypatch.setattr(Database, "_apply_sqlite_pragmas", _noop)
@@ -399,14 +399,14 @@ async def test_database_init_surfaces_index_rebuild_guidance_for_index_only_corr
             "row 2 missing from index idx_trades_deal_id_88bd51",
         ]
 
-    monkeypatch.setattr("service.database.Tortoise.init", fake_tortoise_init)
-    monkeypatch.setattr("service.database.Tortoise.generate_schemas", _noop)
+    monkeypatch.setattr("service.infra.database.Tortoise.init", fake_tortoise_init)
+    monkeypatch.setattr("service.infra.database.Tortoise.generate_schemas", _noop)
     monkeypatch.setattr(
-        "service.database.bootstrap_sqlite_migration_ledger",
+        "service.infra.database.bootstrap_sqlite_migration_ledger",
         _noop,
     )
     monkeypatch.setattr(
-        "service.database.run_schema_migrations",
+        "service.infra.database.run_schema_migrations",
         _run_migration_callbacks,
     )
     monkeypatch.setattr(Database, "_apply_sqlite_pragmas", _noop)
@@ -480,16 +480,16 @@ async def test_database_init_runs_schema_steps_before_trade_ledger_backfill(
 
         return _step
 
-    monkeypatch.setattr("service.database.Tortoise.init", fake_tortoise_init)
+    monkeypatch.setattr("service.infra.database.Tortoise.init", fake_tortoise_init)
     monkeypatch.setattr(
-        "service.database.Tortoise.generate_schemas", fake_generate_schemas
+        "service.infra.database.Tortoise.generate_schemas", fake_generate_schemas
     )
     monkeypatch.setattr(
-        "service.database.bootstrap_sqlite_migration_ledger",
+        "service.infra.database.bootstrap_sqlite_migration_ledger",
         _record("bootstrap_migration_ledger"),
     )
     monkeypatch.setattr(
-        "service.database.run_schema_migrations",
+        "service.infra.database.run_schema_migrations",
         _run_migration_callbacks,
     )
     monkeypatch.setattr(Database, "_apply_sqlite_pragmas", _record("apply_pragmas"))
@@ -761,7 +761,7 @@ async def test_background_replay_backfill_allows_missing_archive_exchange_repair
     await Tortoise.generate_schemas()
 
     import model
-    import service.database as database_module
+    import service.infra.database as database_module
 
     captured_kwargs: list[dict[str, object]] = []
 
@@ -851,7 +851,7 @@ async def test_database_init_msv_preflight_records_baseline_and_is_report_only(
     for the reporting surface; why_new=the init ordering test records the
     migration steps but never exercises the preflight seam; seam=none;
     no_claim=does not assert warning-log wording."""
-    from service.msv import (
+    from service.infra.msv import (
         evaluate_msv_baseline,
         get_msv_baseline,
         set_msv_baseline,
@@ -876,12 +876,12 @@ async def test_database_init_msv_preflight_records_baseline_and_is_report_only(
         return _step
 
     monkeypatch.setenv("MOONWALKER_DB_URL", "sqlite:///tmp/msv-preflight.sqlite")
-    monkeypatch.setattr("service.database.Tortoise.init", fake_tortoise_init)
+    monkeypatch.setattr("service.infra.database.Tortoise.init", fake_tortoise_init)
     monkeypatch.setattr(
-        "service.database.Tortoise.generate_schemas", _record("generate_schemas")
+        "service.infra.database.Tortoise.generate_schemas", _record("generate_schemas")
     )
     monkeypatch.setattr(
-        "service.database.bootstrap_sqlite_migration_ledger",
+        "service.infra.database.bootstrap_sqlite_migration_ledger",
         _record("bootstrap_migration_ledger"),
     )
     monkeypatch.setattr(Database, "_apply_sqlite_pragmas", _record("apply_pragmas"))
@@ -895,9 +895,9 @@ async def test_database_init_msv_preflight_records_baseline_and_is_report_only(
         Database, "_repair_index_only_corruption_if_needed", _record("repair")
     )
     monkeypatch.setattr(Database, "_run_backfill_init_steps", _record("backfill"))
-    monkeypatch.setattr("service.database.preflight_msv", record_preflight)
+    monkeypatch.setattr("service.infra.database.preflight_msv", record_preflight)
     monkeypatch.setattr(
-        "service.database.record_msv_floor_marker", _record("record_floor_marker")
+        "service.infra.database.record_msv_floor_marker", _record("record_floor_marker")
     )
 
     try:
@@ -920,7 +920,7 @@ async def test_database_init_msv_preflight_records_baseline_and_is_report_only(
         async def failing_preflight() -> object:
             raise RuntimeError("simulated ledger read failure")
 
-        monkeypatch.setattr("service.database.preflight_msv", failing_preflight)
+        monkeypatch.setattr("service.infra.database.preflight_msv", failing_preflight)
         phase_b: list[str] = []
 
         def _record_b(name: str):
@@ -1026,7 +1026,7 @@ async def test_database_init_refuses_orphaned_campaign_rebuild_side_table(
         schemas_called = True
 
     monkeypatch.setattr(
-        "service.database.Tortoise.generate_schemas", fake_generate_schemas
+        "service.infra.database.Tortoise.generate_schemas", fake_generate_schemas
     )
 
     with pytest.raises(RuntimeError, match="opentrades_campaign_drop_rebuild"):

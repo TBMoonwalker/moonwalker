@@ -29,7 +29,7 @@ from service.accumulation.lifecycle import AccumulationLifecycleService
 from service.accumulation.performance import accumulation_performance
 from service.accumulation.recovery import AccumulationPlacementRecovery
 from service.accumulation.state import AccumulationConflictError
-from service.database import Database
+from service.infra.database import Database
 from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
 from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
@@ -1352,7 +1352,7 @@ async def test_committed_fill_emits_only_a_shared_input_hint(
 async def test_routine_reporting_rows_stay_bounded_with_long_execution_history(
     accounting_db, monkeypatch, retained_fills
 ):
-    from service.database import Database
+    from service.infra.database import Database
     from service.orders.admission.capital_budget import CapitalBudgetService
 
     activation, _, _ = await _buy()

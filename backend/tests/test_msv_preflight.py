@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 from model import AppConfig, ConfigMigration
-from service.msv import (
+from service.infra.msv import (
     FLOOR_CONFIG_MIGRATION_ROW,
     MINIMUM_SUPPORTED_VERSION,
     MsvStatus,
@@ -15,7 +15,7 @@ from service.msv import (
     record_msv_floor_marker,
     set_msv_baseline,
 )
-from service.schema_migrations import (
+from service.infra.schema_migrations import (
     MigrationDefinition,
     bootstrap_sqlite_migration_ledger,
     run_schema_migrations,

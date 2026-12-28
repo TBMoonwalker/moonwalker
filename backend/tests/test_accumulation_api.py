@@ -15,7 +15,7 @@ from service.accumulation.commands import AccumulationCommandResult
 from service.accumulation.imports import parse_accumulation_csv
 from service.accumulation.state import AccumulationConflictError
 from service.accumulation.strategy import build_accumulation_strategy_document
-from service.origin_policy import TrustedLanHttpMiddleware
+from service.infra.origin_policy import TrustedLanHttpMiddleware
 from tortoise import Tortoise
 
 

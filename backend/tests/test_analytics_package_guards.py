@@ -154,7 +154,7 @@ def _run_probe(probe: str, tmp_path: Path) -> str:
 def _resolution_probe(owners: dict[str, str]) -> str:
     """Build the probe that resolves every curated export in a fresh process."""
     # replay_repair_queue is a BoundedWorkQueue instance whose class
-    # lives in background_work_queue, so only its identity is checked.
+    # lives in infra.work_queue, so only its identity is checked.
     checks = "\n".join(
         (
             f"_exported = getattr(service.analytics, {name!r})\n"

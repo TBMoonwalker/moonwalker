@@ -192,7 +192,7 @@ async def test_legacy_stop_permanently_marks_existing_profit_snapshots_unverifie
     from controller.statistics import profit_overall_timeline
     from httpx import ASGITransport, AsyncClient
     from litestar import Litestar
-    from service.database import Database
+    from service.infra.database import Database
 
     legacy = await model.ClosedTrades.create(
         symbol="BTC/USDC", close_reason="manual_stop", profit=40

@@ -5382,7 +5382,7 @@ async def test_concurrent_dust_archives_have_one_atomic_winner(env, monkeypatch)
 async def test_existing_database_adds_archive_column_without_losing_unsellable_rows(
     env,
 ):
-    from service.database import Database
+    from service.infra.database import Database
 
     connection = Tortoise.get_connection("default")
     await model.UnsellableTrades.create(symbol="BTC/USDC", amount=0.01, cost=1)

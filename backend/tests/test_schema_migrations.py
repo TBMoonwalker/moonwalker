@@ -14,9 +14,13 @@ import pytest
 import pytest_asyncio
 from model import ConfigMigration, SchemaMigration, UnsellableTrades
 from service.config.migrations import SIGNAL_SETTINGS_MIGRATION_VERSION
-from service.database import INERT_CONFIG_MIGRATION_ROW, Database, _is_provably_pre_era
-from service.msv import FLOOR_CONFIG_MIGRATION_ROW
-from service.schema_migrations import (
+from service.infra.database import (
+    INERT_CONFIG_MIGRATION_ROW,
+    Database,
+    _is_provably_pre_era,
+)
+from service.infra.msv import FLOOR_CONFIG_MIGRATION_ROW
+from service.infra.schema_migrations import (
     EXPAND_ONLY_COMPATIBILITY,
     LEDGER_PRUNE_VERSION,
     MIGRATION_STATUS_APPLIED,
