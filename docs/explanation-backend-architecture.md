@@ -137,7 +137,9 @@ This is where the weight is, and it is split fourteen ways:
 - **`service/orders/`** — the shared order machinery, packaged by backend
   refactor Wave 1 (2026-12-19), Phase 3a (2026-12-20), Phase 3b
   (2026-12-20) and Phase 3c (2026-12-20), with the four exchange order
-  managers consolidated into `exchange/orders.py` in Phase 6a:
+  managers consolidated into `exchange/orders.py` in Phase 6a, and the three
+  lifecycle contract modules consolidated into `contracts/lifecycle.py` in
+  Phase 6b:
   `placement/` (the durable intent journal, workflow, reconciliation,
   recovery, and repair), `exchange/` (`transport.py` — the `Exchange`
   facade — plus `orders.py`, holding `ExchangeBuyManager`,
@@ -489,7 +491,7 @@ whether a seam is safe to move are invisible to it:
 
 A change here is only as safe as the net that catches it. The backend carries
 179 test modules (~84k LOC, more than 1:1 against source), a file-path-pinned
-coverage ratchet (`scripts/check_coverage_thresholds.py`, 26 critical module
+coverage ratchet (`scripts/check_coverage_thresholds.py`, 25 critical module
 paths), structural guard tests (for example
 `backend/tests/test_context_dependency_guards.py` and
 `backend/tests/test_orders_package_guards.py`), and `cd scripts && ./ci.sh` as

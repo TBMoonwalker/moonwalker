@@ -76,7 +76,7 @@ import service.orders.contracts.order_persistence as order_persistence_module
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.admission.capital_budget import CapitalBudgetService
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle import LifecycleMutationCoordinator
 from service.orders.contracts.order_mutation_result import OrderMutationStatus
 from service.orders.exchange.capabilities import exchange_execution_scope
 from service.orders.maintenance import TradingMaintenanceBarrier

@@ -220,6 +220,14 @@ All notable changes to Moonwalker are documented in this file.
   them through one import path. Order placement, fill handling, and error
   behavior are unchanged, and the dependency guards now reject the retired
   module names explicitly.
+- **Lifecycle contracts live in one module.** The per-symbol mutation
+  coordinator, the deterministic snapshot identity, and the authoritative
+  ownership routing are now a single orders module with the same
+  signatures, reason codes, and transaction reuse, so DCA, accumulation,
+  admission, placement, and CSV import reach them through one import path.
+  The single process-wide coordinator and its maintenance barrier are
+  unchanged, the merged module carries a 100% branch-coverage floor, and
+  the dependency guards now reject the retired module names explicitly.
 
 ### Fixed
 

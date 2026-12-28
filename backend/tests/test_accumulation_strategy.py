@@ -31,7 +31,7 @@ from service.accumulation.strategy import (
     parse_accumulation_strategy_document,
     rebuild_accumulation_observations,
 )
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle import LifecycleMutationCoordinator
 from service.orders.maintenance import TradingMaintenanceBarrier
 from service.strategies.capability import get_accumulation_strategy_support_error
 from service.strategies.runtime import load_accumulation_strategy_version

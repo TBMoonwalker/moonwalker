@@ -42,7 +42,7 @@ from service.accumulation.strategy import (
 from service.infra import run_sqlite_write_with_retry
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.admission.trading_controls import is_global_trading_paused
-from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.orders.contracts.lifecycle import lifecycle_mutation_coordinator
 from service.orders.exchange.capabilities import build_client_order_id
 from service.orders.placement.intents import (
     serialize_placement_payload,

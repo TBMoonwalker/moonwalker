@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.orders.contracts.lifecycle_snapshot import (
+from service.orders.contracts.lifecycle import (
     LifecycleSnapshotIdentity,
     build_config_revision,
     snapshots_match,
@@ -44,6 +44,51 @@ def test_snapshot_revision_is_deterministic_and_secret_opaque() -> None:
     assert first == second
     assert "do-not-expose" not in first
     assert len(first) == 64
+
+
+# Value: protects=build_config_revision serializing non-JSON config values
+# deterministically via default=str; fails_when=default=str is dropped, so
+# Decimal/datetime config values raise TypeError instead of producing a
+# stable revision; why_new=the determinism test uses JSON-only values;
+# seam=none (build_config_revision only); no_claim=JSON key ordering,
+# covered by the determinism test.
+def test_snapshot_revision_handles_non_json_config_values() -> None:
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    config = {
+        "amount": Decimal("1.25"),
+        "at": datetime(2026, 12, 28, tzinfo=timezone.utc),
+    }
+
+    first = build_config_revision(config)
+    second = build_config_revision(
+        {"at": datetime(2026, 12, 28, tzinfo=timezone.utc), "amount": Decimal("1.25")}
+    )
+
+    assert first == second
+    assert len(first) == 64
+
+
+# Value: protects=LifecycleSnapshotIdentity.from_dict defaults for a
+# minimal classic-DCA payload; fails_when=a default is dropped or a key is
+# read without a fallback, so a sparse boundary payload raises or restores
+# wrong identity fields; why_new=the round-trip test uses a full payload and
+# the error tests raise before construction; seam=none (from_dict only);
+# no_claim=from_trade defaults, covered separately.
+def test_snapshot_from_dict_applies_classic_defaults_for_missing_fields() -> None:
+    snapshot = LifecycleSnapshotIdentity.from_dict({"symbol": "btc-usdc"})
+
+    assert snapshot.symbol == "BTC/USDC"
+    assert snapshot.deal_id is None
+    assert snapshot.execution_count == 0
+    assert snapshot.config_revision == ""
+    assert snapshot.automation_paused is False
+    assert snapshot.exposure_state is None
+    assert snapshot.tp_limit_order_id is None
+    assert snapshot.dca_policy_revision == ""
+    assert snapshot.lifecycle_mode == "classic_dca"
+    assert snapshot.accumulation_identity is None
 
 
 def test_snapshot_falls_back_to_safety_order_count_and_normalizes_optional_ids() -> (

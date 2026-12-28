@@ -8,9 +8,10 @@ import pytest
 import pytest_asyncio
 from service.dca import Dca
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
+    has_pending_accumulation_work,
+    lifecycle_mutation_coordinator,
     load_lifecycle_route,
 )
 from tortoise import Tortoise
@@ -273,6 +274,62 @@ async def test_existing_tp_order_can_still_be_cancelled_for_accumulation(routing
     holding = await model.OpenTrades.get(id=activation.holding_id)
     assert holding.tp_limit_order_id is None
     assert await model.AccumulationActivation.filter(id=activation.id).exists()
+
+
+# Value: protects=has_pending_accumulation_work's accumulation_attempt
+# placement join (the first Q clause) and its terminal-state exclusion;
+# fails_when=that join is dropped or the completed/rejected exclusion is
+# lost, so a settled accumulation attempt keeps blocking the DCA handoff
+# (or an unsettled one stops blocking it); why_new=pending-work coverage
+# exercises commands, unresolved opportunities and lifecycle-operation
+# placements only, never an attempt-linked placement with a resolved
+# opportunity; seam=none (real SQLite, function only);
+# no_claim=load_lifecycle_route's release decision, covered separately.
+@pytest.mark.asyncio
+async def test_pending_work_counts_attempt_linked_placement_until_terminal(
+    routing_db,
+):
+    version = await model.StrategyVersion.create(
+        strategy_slug="accumulation",
+        version=1,
+        ir_json="{}",
+        validation_json="{}",
+        explanation="fixture",
+    )
+    activation = await model.AccumulationActivation.create(
+        symbol="BTC/USDC",
+        account_scope="test",
+        state="enabled",
+    )
+    opportunity = await model.AccumulationOpportunity.create(
+        activation=activation,
+        generation=activation.generation,
+        strategy_version=version,
+        observation_epoch=0,
+        signal_close_ms=1000,
+        expires_at_ms=2000,
+        signal_price="100",
+        signal_atr="1",
+        unresolved_slot=None,
+    )
+    placement = await model.PlacementIntent.create(
+        operation_id="attempt-pending",
+        exchange_name="test",
+        symbol="BTC/USDC",
+        action="buy",
+        side="buy",
+        order_type="market",
+        state="indeterminate",
+    )
+    await model.AccumulationAttempt.create(opportunity=opportunity, placement=placement)
+
+    assert await has_pending_accumulation_work(activation_id=activation.id)
+    # The unscoped call returns False without scanning placements: only
+    # pending commands and unresolved opportunities count there.
+    assert not await has_pending_accumulation_work()
+
+    await model.PlacementIntent.filter(id=placement.id).update(state="completed")
+    assert not await has_pending_accumulation_work(activation_id=activation.id)
 
 
 @pytest.mark.asyncio

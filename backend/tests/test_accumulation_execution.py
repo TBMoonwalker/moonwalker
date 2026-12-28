@@ -39,8 +39,8 @@ from service.orders.admission.capital_budget import (
     CapitalBudgetService,
     load_pending_capital,
 )
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
+    LifecycleMutationCoordinator,
     LifecycleRoute,
     load_lifecycle_route,
 )

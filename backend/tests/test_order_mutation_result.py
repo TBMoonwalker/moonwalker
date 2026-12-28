@@ -11,7 +11,7 @@ import pytest
 import pytest_asyncio
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.ledger import TradeStateUnavailableError
-from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentity
+from service.orders.contracts.lifecycle import LifecycleSnapshotIdentity
 from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,

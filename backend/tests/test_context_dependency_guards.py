@@ -98,9 +98,7 @@ MEMBERS = {
         "orders.exchange.feedback_accounting",
     ],
     "orders.contracts": [
-        "orders.contracts.lifecycle_mutation",
-        "orders.contracts.lifecycle_snapshot",
-        "orders.contracts.lifecycle_routing",
+        "orders.contracts.lifecycle",
         "orders.contracts.order_mutation_result",
         "orders.contracts.order_routing",
         "orders.contracts.order_payloads",
@@ -409,7 +407,7 @@ def test_context_boundaries() -> None:
         ),
         # Phase 4 #4: the shared accumulation identity removed this import; it must stay rejected.
         (
-            "service.orders.contracts.lifecycle_snapshot",
+            "service.orders.contracts.lifecycle",
             "service.accumulation.contracts",
         ),
         # Phase 4 #5: the shared bounded decimal removed this import; it must stay rejected.
@@ -625,6 +623,31 @@ def test_former_exchange_manager_modules_are_unmapped(former: str) -> None:
     and filesystem only — ``_owner`` maps any ``orders.exchange.*``
     name through the subgroup fallback, so the inventory and file
     presence are the pin).
+    """
+    assert former not in OWNERS
+    assert former not in {
+        f"service.{member}" for members in MEMBERS.values() for member in members
+    }
+    assert not (BACKEND / Path(*former.split(".")).with_suffix(".py")).exists()
+
+
+@pytest.mark.parametrize(
+    "former",
+    [
+        "service.orders.contracts.lifecycle_mutation",
+        "service.orders.contracts.lifecycle_snapshot",
+        "service.orders.contracts.lifecycle_routing",
+    ],
+)
+def test_former_lifecycle_contract_modules_are_unmapped(former: str) -> None:
+    """Phase 6b consolidated the three lifecycle modules into ``lifecycle``.
+
+    Value: protects=the retired ``lifecycle_mutation``/``lifecycle_snapshot``/
+    ``lifecycle_routing`` paths from returning as forwarding or duplicate
+    modules; fails_when=any former name rejoins the inventory or its file
+    reappears; seam=none (inventory and filesystem only — ``_owner`` maps
+    any ``orders.contracts.*`` name through the subgroup fallback, so the
+    inventory and file presence are the pin).
     """
     assert former not in OWNERS
     assert former not in {

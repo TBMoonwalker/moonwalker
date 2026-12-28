@@ -18,9 +18,9 @@ from typing import Any
 
 import ccxt.async_support as ccxt
 import helper
-from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
+    lifecycle_mutation_coordinator,
     load_lifecycle_route,
 )
 from service.orders.exchange.capabilities import (

@@ -86,7 +86,7 @@ from service.orders.admission.capital_budget import (
     load_pending_capital,
 )
 from service.orders.admission.trading_controls import TradingControlsService
-from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
+from service.orders.contracts.lifecycle import lifecycle_mutation_coordinator
 from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,

@@ -55,11 +55,11 @@ from service.dca.tp_state import (
 from service.ledger import Trades
 from service.marketdata import AthService, Indicators
 from service.orders.admission.trading_controls import is_mission_automation_paused
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
+    LifecycleSnapshotIdentity,
     load_lifecycle_route,
 )
-from service.orders.contracts.lifecycle_snapshot import LifecycleSnapshotIdentity
 from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.transport import Exchange
 from service.orders.maintenance import trading_maintenance_barrier

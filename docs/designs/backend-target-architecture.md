@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, and Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -143,11 +143,11 @@ backend/
     strategies/                         strategy computation (8 modules + lazy surface, Phase 5d)
       catalog.py  capability.py  ir.py  conditions.py  runtime.py
       persistence.py  charts.py  presets.py
-    orders/                             the shared order machinery (35 files)
+    orders/                             the shared order machinery (33 files)
       __init__.py                       lazy public surface
       placement/                        durability (6 files; 5 pinned floors)
       exchange/                         transport (11 files; 1 pinned floor)
-      contracts/                        mode-neutral order contracts (11 files, 4 floors)
+      contracts/                        mode-neutral order contracts (9 files, 3 floors)
       admission/                        capital + risk gates (4 files)
       manual_orders.py  maintenance.py  monitoring.py
     ledger/                             trade ledger (2 modules + lazy surface, Phase 5e)
@@ -207,7 +207,7 @@ retains its own copy, pinned to agree by
 `backend/tests/test_trading_pure_helpers.py`; Phase 4 #3 added the
 recovery-sizing policy definitions, so `orders/contracts/order_persistence.py`
 imports them from here instead of `dca`; Phase 4 #4 added the accumulation
-identity types, so `orders/contracts/lifecycle_snapshot.py` imports them
+identity types, so `orders/contracts/lifecycle.py` imports them
 from here instead of `accumulation.contracts`; Phase 4 #5 added the bounded
 decimal validator, so both decimal wrappers and the capital-budget gate
 read it from here instead of `accumulation.contracts`); the fresh-process
@@ -433,14 +433,12 @@ consolidation, source total 3,586 LOC, 1 pinned floor migrated):
 
 `contracts/` — mode-neutral order contracts (Phase 3a landed 2026-12-20 on
 `codex/phase-3-orders`; the target column is the live path and the source
-column records the pre-move flat name; 11 files, 4 pinned floors migrated;
-Phase 6 evaluates consolidation):
+column records the pre-move flat name; 9 files after the Phase 6b
+consolidation, 3 pinned floors migrated):
 
 | Source (LOC) | Target |
 |---|---|
-| `lifecycle_mutation.py` (77) ★100 | `orders/contracts/lifecycle_mutation.py` |
-| `lifecycle_snapshot.py` (126) ★100 | `orders/contracts/lifecycle_snapshot.py` |
-| `lifecycle_routing.py` (145) | `orders/contracts/lifecycle_routing.py` |
+| `lifecycle_mutation.py` (77), `lifecycle_snapshot.py` (126), `lifecycle_routing.py` (145) | `orders/contracts/lifecycle.py` (333 LOC ★100; Phase 6b: consolidated into one module retaining the single process-wide `lifecycle_mutation_coordinator` and its maintenance barrier, the deterministic snapshot identity, and the authoritative ownership routing; `order_mutation_result` and `order_routing` stay separate) |
 | `order_mutation_result.py` (65) ★100 | `orders/contracts/order_mutation_result.py` |
 | `order_routing.py` (332) ★90 | `orders/contracts/order_routing.py` |
 | `order_payloads.py` (330) | `orders/contracts/order_payloads.py` |
@@ -450,10 +448,11 @@ Phase 6 evaluates consolidation):
 | `order_persistence.py` (1,176) | `orders/contracts/order_persistence.py` (Phase 4 #7: owns both proactive TP-limit writes — `persist_tp_limit_arming` + `persist_tp_limit_cancellation`) |
 | `persistence_records.py` (197) | `orders/contracts/persistence_records.py` |
 
-Phase 6 consolidation candidates (not landed): the three `lifecycle_*`
-modules → `contracts/lifecycle.py`; `order_payloads`, `order_requests`,
-`order_intents` and `order_close_context` → `contracts/flow.py`;
-`order_persistence` + `persistence_records` → `contracts/persistence.py`.
+Phase 6 consolidation candidates (not landed): `order_payloads`,
+`order_requests`, `order_intents` and `order_close_context` →
+`contracts/flow.py`; `order_persistence` + `persistence_records` →
+`contracts/persistence.py`. The three `lifecycle_*` modules landed in
+Phase 6b as `contracts/lifecycle.py` (★100).
 `order_mutation_result` (★100) and `order_routing` (★90) carry distinct
 pinned floors and are not merge candidates; every merge must restructure the
 cycle cases listed under the Phase 6 constraints and follow the
@@ -662,7 +661,7 @@ the ratcheted set is exactly findings #1–#7 plus the #8 resolution):
 | 1 | `orders/placement/recovery_entry.py:10` → `dca.order_lifecycle` (type dependency on the engine) | **Resolved (Phase 4 #1, 2026-12-21):** orders-owned `PlacementRecoveryLifecycle` protocol in `orders/placement/recovery_entry.py` (exchange, placement intents, recovery handler builder, writable reconciler factory, async close); `DcaOrderLifecycle` implements it structurally, so `orders` no longer imports `dca` from this module. The guard exception was removed and the reintroduced import is rejected explicitly. |
 | 2 | `orders/exchange/balances.py:9` → `accumulation.notifications` | **Resolved (Phase 4 #2, 2026-12-22):** `Exchange` accepts a `balance_notifier` and forwards it to `ExchangeBalanceManager`, which publishes through the orders-owned `BalanceNotifier` protocol only when connected and the deep-copied `free`/`used` snapshot changes after the cache update. The existing `accumulation_input_notifications` singleton is injected outside orders — by the DCA engine/lifecycle, signal plugins, green phase, the accumulation adapter, `app.py` and `runtime_services` — so late attachment and detachment keep working through the live `connected` check. The guard exception was removed and the reintroduced import is rejected explicitly. |
 | 3 | `orders/contracts/order_persistence.py:23` → `dca.recovery_sizing` (pure calculations) | **Resolved (Phase 4 #3, 2026-12-22):** the pure policy definitions (`RecoverySizingPolicy`, `normalize_recovery_sizing_mode`, `LEGACY_SIZING_MODE` and the other sizing-mode/default constants) moved unchanged into `service.trading.recovery_sizing` and are exposed through the lazy `service.trading` public surface; `dca/recovery_sizing.py` keeps the config-to-policy building and spacing/trigger/drift/sizing calculations and re-exports the shared definitions, so existing DCA, backtest and configuration import sites keep working against one definition. `order_persistence` now imports the policy from `service.trading`. The guard exception was removed and the reintroduced import is rejected explicitly; `dca` and `orders` stay in `BIDIRECTIONAL` until #6 removes the lazy lifecycle import. |
-| 4 | `orders/contracts/lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | **Resolved (Phase 4 #4, 2026-12-22):** `AccumulationIdentity`, `AccumulationLifecycle` and `AccumulationStateError` (with the identity parser's `_integer`/`_text` helpers) moved unchanged into `service.trading.accumulation_identity` and are exposed through the lazy `service.trading` public surface; `accumulation/contracts.py` re-exports them, so existing accumulation import sites and exception handlers keep working against one definition, and `orders/contracts/lifecycle_snapshot.py` imports the identity from `service.trading`. The guard exception was removed and the reintroduced import is rejected explicitly; `accumulation` and `orders` stay in `BIDIRECTIONAL` until #5 removes the capital-budget dependency. |
+| 4 | `orders/contracts/lifecycle_snapshot.py:10` → `accumulation.contracts` (`AccumulationIdentity`) | **Resolved (Phase 4 #4, 2026-12-22):** `AccumulationIdentity`, `AccumulationLifecycle` and `AccumulationStateError` (with the identity parser's `_integer`/`_text` helpers) moved unchanged into `service.trading.accumulation_identity` and are exposed through the lazy `service.trading` public surface; `accumulation/contracts.py` re-exports them, so existing accumulation import sites and exception handlers keep working against one definition, and `orders/contracts/lifecycle.py` imports the identity from `service.trading`. The guard exception was removed and the reintroduced import is rejected explicitly; `accumulation` and `orders` stay in `BIDIRECTIONAL` until #5 removes the capital-budget dependency. |
 | 5 | `orders/admission/capital_budget.py:15` → `accumulation.contracts` (`AccumulationStateError`, `canonical_decimal`) | **Resolved (Phase 4 #5, 2026-12-22):** the bounded-decimal validator moved unchanged from `orders/exchange/evidence_types.py` into the stdlib-only `service.trading.bounded_decimal` and is exposed through the lazy `service.trading` public surface; `orders/exchange/evidence_types.py` and `accumulation/contracts.py` keep thin wrappers that delegate to the leaf (exchange preserves plain `ValueError`, accumulation translates to `AccumulationStateError` with chaining), and `orders/admission/capital_budget.py` reads the validator and `AccumulationStateError` from `service.trading` through a wrapper that preserves its state-error contract, so malformed reservation checkpoints still block admission. Custody rules and the observation format are unchanged. The guard exception was removed and the reintroduced import is rejected explicitly; the `accumulation` ↔ `orders` pair leaves `BIDIRECTIONAL` (accumulation → orders remains unidirectional). |
 | 6 | `orders/admission/trading_controls.py:118` → lazy `dca.order_lifecycle` (cycle smell) | **Resolved (Phase 4 #6, 2026-12-23):** `TradingControlsService` requires an injected, orders-owned `TpLimitCancellationLifecycle` protocol exposing only `cancel_tp_limit_order_prelocked`; `DcaOrderLifecycle` implements it structurally, so the lazy import and fallback construction are gone. `runtime_services` already passes the shared lifecycle and trades service, so production wiring is unchanged. Pause still cancels an armed TP limit under the symbol lock before writing pause state and returns `tp_cancel_failed` without pausing on cancellation failure; legacy controls still return `lifecycle_required` for accumulation missions. The guard exception set is now empty and the `dca` ↔ `orders` pair leaves `BIDIRECTIONAL` (dca → orders remains unidirectional). |
 | 7 | `trades.py:12-26` → `orders.contracts.order_payloads`, `orders.contracts.order_persistence`, `orders.placement.intents`, `orders.admission.trading_controls` (ledger → orders, 4 edges; with the sanctioned `orders → ledger` reads this makes the pair **bidirectional**) | **Not a read dependency (outside-voice review, verified):** `trades.py:598-620` composes an atomic transaction (repair-eligibility validation + trade update + `mark_placement_persisted_in_transaction`) and `trades.py:708` delegates cancellation accounting to `persist_tp_limit_cancellation`. Phase 4 must **assign transaction ownership first** (who owns the TP-limit write path: `trades` composes order-cluster transactional primitives, or the path moves into `orders`), then require rollback and restart proofs for both paths. Shared types and model reads alone cannot replace these responsibilities. **Decision (2026-12-20): `orders` owns both TP-limit writes.** The arming write moves out of `Trades.set_tp_limit_order` into `orders/contracts/order_persistence.py` as `persist_tp_limit_arming`, beside the existing `persist_tp_limit_cancellation`; both keep the full durable-write contract (retry wrapper, one transaction, bool result, `BaseORMException` → log + `False`, `ValueError` propagation, post-commit cache invalidation through an optional ledger collaborator). Rationale: the atomicity guards the placement-intent state machine (repair eligibility + persisted marking) against exchange effects — an orders invariant — and the `tp_limit_*` columns are the carrier it commits against; the cancellation side already lived in orders, so ownership follows the state machine instead of injecting order-cluster primitives into the ledger. `Trades` loses both methods; the DCA lifecycle calls the orders functions directly and `PlacementRecoveryHandler` receives them as injected callables. The other two edges are pure helpers: `normalize_trade_datetime`/`trade_datetime_from_ms`/`format_trade_datetime` and `resolve_mission_pause_fields` relocate to `service.trading` (leaf) and the ledger and other former `orders` consumers import them from the public surface; `orders/admission/trading_controls.py` retains its own `resolve_mission_pause_fields` copy, pinned to agree by `backend/tests/test_trading_pure_helpers.py` **TP failure accounting (2026-12-23):** `persist_tp_limit_cancellation` validates cancel evidence before any write (missing/negative `filled` and positive fills without usable proceeds raise `ValueError`) and every cancel-confirm, pre-arm, reconcile, and arming-failure-compensation call site checks its result — a failed write quarantines the intent (or keeps the metadata for retry) instead of completing it on a false persistence result. Reconcile partial fills book and clear TP metadata in one `persist_partial_sell_execution` transaction (`tp_order_id_to_clear`), and arming-failure compensation books any exchange-reported partial fill through `persist_tp_limit_cancellation`. Restart proof: `test_failed_tp_cancel_replays_once_through_repair_after_restart` |
@@ -706,7 +705,7 @@ removed on 2026-12-20 when Phase 4 assigned transaction ownership to
 removed on 2026-12-22 when balance-notifier injection landed; the
 `orders.contracts.order_persistence` → `dca.recovery_sizing` pair (#3) was
 removed on 2026-12-22 when the shared recovery-sizing policy landed; the
-`orders.contracts.lifecycle_snapshot` → `accumulation.contracts` pair (#4)
+`orders.contracts.lifecycle` → `accumulation.contracts` pair (#4)
 was removed on 2026-12-22 when the shared accumulation identity landed; the
 `orders.admission.capital_budget` → `accumulation.contracts` pair (#5) was
 removed on 2026-12-22 when the shared bounded decimal validator landed; the
@@ -752,7 +751,7 @@ between contexts and need not be a Python import cycle.
 
 - **Signals and orders.** `signals/admission.py` reads
   `orders.admission.trading_controls` and
-  `signals/csv_import.py` reads `orders.contracts.lifecycle_routing`. In reverse, `orders.manual_orders`
+  `signals/csv_import.py` reads `orders.contracts.lifecycle`. In reverse, `orders.manual_orders`
   reads the filter policy. `trading_contracts` belongs to `trading`.
 - **Orders public surface (Wave 1 review follow-up).** Cross-context callers
   still reach the curated classes through deep paths (~25–30 import sites;
@@ -903,7 +902,9 @@ contain multiple slices; the TODO entries schedule them.
   seam.
 - **Phase 6 — consolidation + god-class splits.** Consolidation slices
   (order-manager merge — landed in Phase 6a into `orders/exchange/orders.py`;
-  cycle-safe contracts merges, data/enrichment/replay/backup merges); god-class
+  lifecycle contracts merge — landed in Phase 6b into
+  `orders/contracts/lifecycle.py`; cycle-safe contracts merges,
+  data/enrichment/replay/backup merges); god-class
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;

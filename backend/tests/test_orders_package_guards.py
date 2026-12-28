@@ -201,6 +201,93 @@ def test_exchange_orders_consumers_first_import(tmp_path: Path) -> None:
     assert stdout == "consumers-first-ok"
 
 
+LIFECYCLE_NAMES = [
+    "LifecycleMutationCoordinator",
+    "LifecycleRoute",
+    "LifecycleRoutingDecision",
+    "LifecycleSnapshotIdentity",
+    "build_config_revision",
+    "has_pending_accumulation_work",
+    "lifecycle_mutation_coordinator",
+    "load_lifecycle_route",
+    "snapshots_match",
+]
+
+
+def test_contracts_lifecycle_first_import(tmp_path: Path) -> None:
+    """Phase 6b: importing the merged lifecycle must not load mode engines.
+
+    Value: protects=``service.orders.contracts.lifecycle`` from growing a
+    module-level import of a mode engine that would create a cycle;
+    fails_when=importing the lifecycle loads dca/accumulation or any
+    exported name resolves to a retired module; why_new=the three
+    lifecycle modules were separate import targets, so a merged module
+    needs its own isolation probe; seam=fresh-process probe;
+    no_claim=runtime wiring beyond module identity.
+    """
+    checks = "\n".join(
+        f"assert getattr(lifecycle, {name!r}).__module__ == "
+        f"'service.orders.contracts.lifecycle', {name!r}"
+        for name in LIFECYCLE_NAMES
+        if name != "lifecycle_mutation_coordinator"
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.orders.contracts import lifecycle\n"
+        f"{checks}\n"
+        "assert type(lifecycle.lifecycle_mutation_coordinator) is "
+        "lifecycle.LifecycleMutationCoordinator\n"
+        "from service.orders.maintenance import trading_maintenance_barrier\n"
+        "assert lifecycle.lifecycle_mutation_coordinator._barrier is "
+        "trading_maintenance_barrier\n"
+        "assert not any(n.startswith('service.dca') for n in sys.modules)\n"
+        "assert not any(n.startswith('service.accumulation') "
+        "for n in sys.modules)\n"
+        "print('lifecycle-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "lifecycle-first-ok"
+
+
+def test_contracts_lifecycle_consumers_first_import(tmp_path: Path) -> None:
+    """Phase 6b: consumers importing first still share one coordinator.
+
+    Value: protects=DCA, admission, placement and accumulation consumers
+    from resolving lifecycle symbols (or a second coordinator) from
+    different modules depending on import order; fails_when=a consumer
+    binds a retired module or a distinct coordinator instance; seam=
+    fresh-process probe; no_claim=exchange or database behavior.
+    """
+    stdout = _run_probe(
+        "from service.dca import engine as dca_engine\n"
+        "from service.dca import order_lifecycle as dca_order_lifecycle\n"
+        "from service.orders.contracts import order_routing\n"
+        "from service.orders.admission import trading_controls\n"
+        "from service.orders.placement import repair\n"
+        "from service.accumulation import config as accumulation_config\n"
+        "from service.orders.contracts import lifecycle\n"
+        "assert dca_engine.load_lifecycle_route is "
+        "lifecycle.load_lifecycle_route\n"
+        "assert dca_engine.LifecycleSnapshotIdentity is "
+        "lifecycle.LifecycleSnapshotIdentity\n"
+        "assert dca_order_lifecycle.lifecycle_mutation_coordinator is "
+        "lifecycle.lifecycle_mutation_coordinator\n"
+        "assert dca_order_lifecycle.snapshots_match is "
+        "lifecycle.snapshots_match\n"
+        "assert order_routing.load_lifecycle_route is "
+        "lifecycle.load_lifecycle_route\n"
+        "assert trading_controls.lifecycle_mutation_coordinator is "
+        "lifecycle.lifecycle_mutation_coordinator\n"
+        "assert repair.lifecycle_mutation_coordinator is "
+        "lifecycle.lifecycle_mutation_coordinator\n"
+        "assert accumulation_config.has_pending_accumulation_work is "
+        "lifecycle.has_pending_accumulation_work\n"
+        "print('lifecycle-consumers-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "lifecycle-consumers-first-ok"
+
+
 def test_public_surface_is_curated() -> None:
     """The surface exports the cross-context entry points, nothing else."""
     assert PUBLIC_SURFACE == CURATED_SURFACE
