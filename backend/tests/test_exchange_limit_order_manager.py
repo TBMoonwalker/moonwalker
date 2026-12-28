@@ -1,10 +1,18 @@
 """Tests for exchange limit order manager."""
 
+from typing import cast
+
 import ccxt.async_support as ccxt
 import pytest
 from service.dca.limit_orders import DcaLimitOrderManager as ExchangeLimitOrderManager
-from service.orders.exchange.capabilities import ExchangePostSubmissionFailure
+from service.orders.exchange.capabilities import (
+    ExchangePostSubmissionFailure,
+    ExchangeSubmissionIndeterminate,
+)
 from service.orders.exchange.contexts import LimitSellPlacementContext
+from service.orders.exchange.orders import (
+    ExchangeLimitOrderManager as BaseLimitOrderManager,
+)
 
 
 class _DummyLogger:
@@ -516,3 +524,159 @@ async def test_resolve_limit_sell_price_prefers_explicit_limit_price() -> None:
     )
 
     assert price == "2490.00"
+
+
+class _BehaviorLimitExchange(_DummyExchange):
+    def __init__(self) -> None:
+        super().__init__()
+        self.result_override: object = None
+        self.create_error: Exception | None = None
+
+    async def create_order(
+        self,
+        _symbol: str,
+        _ordertype: str,
+        _side: str,
+        _amount: str,
+        _price: str,
+        _params: dict[str, object],
+    ) -> dict[str, object]:
+        if self.create_error is not None:
+            raise self.create_error
+        if self.result_override is not None:
+            # Deliberately non-dict fixtures exercise the manager's
+            # non-object result handling; the runtime value is untyped.
+            return cast("dict[str, object]", self.result_override)
+        return {"id": "limit-1"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "none",
+        "non_dict",
+        "no_id",
+        "exchange_error",
+        "network_error",
+        "base_error",
+        "value_error",
+    ],
+)
+async def test_execute_limit_sell_direct_error_mapping(case: str) -> None:
+    """Value: protects=direct base ``ExchangeLimitOrderManager.execute_limit_sell``
+    in the consolidated ``orders`` module (unavailable client, missing-id
+    evidence, and exchange/network/base error mapping); fails_when=a move
+    drops a None guard, merges missing-id evidence incorrectly, or loses
+    the indeterminate classification for network failures; why_new=the
+    method was only reached through ``DcaLimitOrderManager`` placement
+    with a missing-id fake; seam=fake exchange; no_claim=network behavior.
+    """
+    order: dict[str, object] = {
+        "symbol": "ETH/USDT",
+        "client_order_id": "mw-limit-x",
+        "operation_id": "op-limit-x",
+    }
+    if case == "none":
+        manager = BaseLimitOrderManager(_DummyLogger(), get_exchange=lambda: None)
+        assert (
+            await manager.execute_limit_sell(
+                resolved_symbol="ETH/USDT",
+                amount="1.0",
+                limit_price="2500.00",
+                order=order,
+            )
+            is None
+        )
+        return
+
+    exchange = _BehaviorLimitExchange()
+    manager = BaseLimitOrderManager(_DummyLogger(), get_exchange=lambda: exchange)
+
+    if case == "non_dict":
+        exchange.result_override = ["not-a-dict"]
+    elif case == "no_id":
+        exchange.result_override = {"status": "open"}
+    elif case == "exchange_error":
+        exchange.create_error = ccxt.ExchangeError("exchange rejected")
+    elif case == "network_error":
+        exchange.create_error = ccxt.NetworkError("network down")
+    elif case == "base_error":
+        exchange.create_error = ccxt.BaseError("generic ccxt failure")
+    elif case == "value_error":
+        exchange.create_error = ValueError("bad price")
+
+    if case in {"non_dict", "no_id"}:
+        with pytest.raises(ExchangePostSubmissionFailure) as raised:
+            await manager.execute_limit_sell(
+                resolved_symbol="ETH/USDT",
+                amount="1.0",
+                limit_price="2500.00",
+                order=order,
+            )
+        assert raised.value.action == "limit_sell"
+        assert raised.value.order["symbol"] == "ETH/USDT"
+    elif case == "network_error":
+        with pytest.raises(ExchangeSubmissionIndeterminate) as raised:
+            await manager.execute_limit_sell(
+                resolved_symbol="ETH/USDT",
+                amount="1.0",
+                limit_price="2500.00",
+                order=order,
+            )
+        assert raised.value.action == "limit_sell"
+    else:
+        assert (
+            await manager.execute_limit_sell(
+                resolved_symbol="ETH/USDT",
+                amount="1.0",
+                limit_price="2500.00",
+                order=order,
+            )
+            is None
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolve_limit_sell_price_current_price_and_live_fallback() -> None:
+    """Value: protects=direct base ``resolve_limit_sell_price`` fallbacks
+    in the consolidated ``orders`` module (current_price, then live
+    ticker, plus the unavailable-client error); fails_when=a move drops
+    the current_price branch or the live-ticker fetch; why_new=only the
+    explicit-limit-price branch was tested directly; seam=fake exchange
+    and price callback; no_claim=live ticker source.
+    """
+    exchange = _DummyExchange()
+    manager = BaseLimitOrderManager(_DummyLogger(), get_exchange=lambda: exchange)
+
+    async def unexpected_price(_symbol: str) -> str:
+        raise AssertionError("current_price should avoid live ticker lookup")
+
+    assert (
+        await manager.resolve_limit_sell_price(
+            order={"symbol": "ETH/USDT", "current_price": 2500.0},
+            resolved_symbol="ETH/USDT",
+            get_price_for_symbol=unexpected_price,
+        )
+        == "2500.00"
+    )
+
+    async def live_price(_symbol: str) -> str:
+        return "123.456"
+
+    assert (
+        await manager.resolve_limit_sell_price(
+            order={"symbol": "ETH/USDT"},
+            resolved_symbol="ETH/USDT",
+            get_price_for_symbol=live_price,
+        )
+        == "123.46"
+    )
+
+    unavailable = BaseLimitOrderManager(_DummyLogger(), get_exchange=lambda: None)
+    with pytest.raises(ValueError, match="not available"):
+        await unavailable.resolve_limit_sell_price(
+            order={"symbol": "ETH/USDT", "limit_price": 1.0},
+            resolved_symbol="ETH/USDT",
+            get_price_for_symbol=live_price,
+        )

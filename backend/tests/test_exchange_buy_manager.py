@@ -1,9 +1,14 @@
 """Tests for exchange buy manager."""
 
+from typing import cast
+
 import ccxt.async_support as ccxt
 import pytest
 from service.dca.exchange import DcaExchange
-from service.orders.exchange.capabilities import ExchangePostSubmissionFailure
+from service.orders.exchange.capabilities import (
+    ExchangePostSubmissionFailure,
+    ExchangeSubmissionIndeterminate,
+)
 from service.orders.exchange.contexts import BuyFinalizationContext
 from service.orders.exchange.orders import ExchangeBuyManager
 
@@ -353,3 +358,126 @@ async def test_journaled_buy_logs_submission_without_raw_payload_or_resubmission
     assert ("requires reconciliation" in caplog.text) == failure
     assert ("request returned" in caplog.text) == (not failure)
     assert secret not in caplog.text
+
+
+class _BehaviorExchange(_DummyExchange):
+    def __init__(self) -> None:
+        super().__init__()
+        self.result_override: object = None
+        self.create_error: Exception | None = None
+        self.cancel_error: Exception | None = None
+
+    async def create_order(
+        self,
+        symbol: str,
+        ordertype: str,
+        side: str,
+        amount: str,
+        price: str,
+        _params: dict[str, object],
+    ) -> dict[str, object]:
+        if self.create_error is not None:
+            raise self.create_error
+        if self.result_override is not None:
+            # Deliberately non-dict fixtures exercise the manager's
+            # non-object result handling; the runtime value is untyped.
+            return cast("dict[str, object]", self.result_override)
+        return await super().create_order(
+            symbol, ordertype, side, amount, price, _params
+        )
+
+    async def cancel_order(self, order_id: str, symbol: str) -> None:
+        if self.cancel_error is not None:
+            raise self.cancel_error
+        await super().cancel_order(order_id, symbol)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "none",
+        "non_dict",
+        "exchange_error",
+        "network_error",
+        "base_error",
+        "value_error",
+        "unfilled_indefinite",
+        "cancel_network",
+    ],
+)
+async def test_execute_market_buy_unavailable_and_submission_failures(
+    case: str,
+) -> None:
+    """Value: protects=the base ``ExchangeBuyManager`` error mapping in the
+    consolidated ``orders`` module (unavailable client, non-object result,
+    exchange/network/base errors, and unfilled capped buys); fails_when=a
+    consolidation move drops a None guard, re-raises a retryable error
+    instead of returning None, or loses the indeterminate classification
+    for network failures; why_new=direct base-class failure paths were
+    only exercised through subclasses or happy paths; seam=fake exchange
+    returning/raising per case; no_claim=exchange network behavior.
+    """
+    market_order: dict[str, object] = {
+        "symbol": "BTC/USDT",
+        "ordertype": "market",
+        "side": "buy",
+        "amount": "0.01",
+        "price": "100000.0",
+    }
+    capped_order: dict[str, object] = {
+        **market_order,
+        "symbol": "CVC/USDC",
+        "amount": "286",
+        "price": "0.01955",
+        "maximum_buy_price": 0.019598,
+    }
+
+    if case == "none":
+        manager = ExchangeBuyManager(_DummyLogger(), get_exchange=lambda: None)
+        assert await manager.execute_market_buy(market_order) is None
+        with pytest.raises(RuntimeError, match="unavailable"):
+            await manager.submit_buy_once(
+                symbol="BTC/USDT",
+                order_type="market",
+                amount="0.01",
+                price="100000.0",
+                params={},
+            )
+        return
+
+    exchange = _BehaviorExchange()
+    manager = ExchangeBuyManager(_DummyLogger(), get_exchange=lambda: exchange)
+
+    if case == "non_dict":
+        exchange.result_override = ["not-a-dict"]
+        with pytest.raises(ExchangePostSubmissionFailure) as raised:
+            await manager.execute_market_buy(market_order)
+        assert raised.value.action == "buy"
+    elif case == "exchange_error":
+        exchange.create_error = ccxt.ExchangeError("exchange rejected")
+        assert await manager.execute_market_buy(market_order) is None
+    elif case == "network_error":
+        exchange.create_error = ccxt.NetworkError("network down")
+        with pytest.raises(ExchangeSubmissionIndeterminate) as raised:
+            await manager.execute_market_buy(market_order)
+        assert raised.value.action == "buy"
+    elif case == "base_error":
+        exchange.create_error = ccxt.BaseError("generic ccxt failure")
+        assert await manager.execute_market_buy(market_order) is None
+    elif case == "value_error":
+        exchange.create_error = ValueError("bad amount")
+        assert await manager.execute_market_buy(market_order) is None
+    elif case == "unfilled_indefinite":
+        exchange.next_filled = 0.0
+        exchange.next_status = "partial"
+        with pytest.raises(ExchangePostSubmissionFailure) as raised:
+            await manager.execute_market_buy(capped_order)
+        assert raised.value.action == "buy"
+    elif case == "cancel_network":
+        exchange.next_filled = 0.0
+        exchange.next_status = "open"
+        exchange.cancel_error = ccxt.NetworkError("cancel network down")
+        with pytest.raises(ExchangeSubmissionIndeterminate) as raised:
+            await manager.execute_market_buy(capped_order)
+        assert raised.value.action == "cancel_unfilled_buy"
