@@ -630,7 +630,7 @@ def test_former_exchange_manager_modules_are_unmapped(former: str) -> None:
     assert former not in {
         f"service.{member}" for members in MEMBERS.values() for member in members
     }
-    assert not (BACKEND / Path(*former.split(".")[1:]).with_suffix(".py")).exists()
+    assert not (BACKEND / Path(*former.split(".")).with_suffix(".py")).exists()
 
 
 def test_unmapped_service_module() -> None:
