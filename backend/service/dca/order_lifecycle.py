@@ -36,6 +36,7 @@ from service.dca.finalization import (
     persist_reconciled_limit_fallback,
 )
 from service.dca.limit_sell import build_partial_status_from_fallback
+from service.dca.sell_fallback import DurableSellFallback
 from service.ledger import Trades, TradeStateUnavailableError
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.admission.delisting_protection import DelistingProtectionService
@@ -99,7 +100,6 @@ from service.orders.placement.intents import (
 from service.orders.placement.reconciliation import PlacementReconciler
 from service.orders.placement.recovery import PlacementRecoveryHandler
 from service.orders.placement.workflow import PlacementWorkflow
-from service.sell_fallback_workflow import DurableSellFallback
 from service.trading import (
     BuyIntent,
     SellIntent,

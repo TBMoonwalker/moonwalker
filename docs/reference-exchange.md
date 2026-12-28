@@ -139,7 +139,8 @@ engine.
 ## Limit-sell lifecycle
 
 Limit sells follow their own durable path
-(`orders_limit_sell.py`, `sell_fallback_workflow.py`):
+(`orders/exchange/orders_limit_sell.py`, `dca/sell_fallback.py` — the
+DCA-internal `DurableSellFallback`, used only by `dca/order_lifecycle.py`):
 
 - An accepted-without-id limit order stays pending.
 - A below-minimum-notional remainder either falls back to market (a durable

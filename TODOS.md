@@ -2,110 +2,105 @@
 
 ## Next up
 
-### Backend refactor Phase 5j — infrastructure
+### Phase 5 closeout — DCA sell fallback
 
-**Implemented** on `codex/phase-5j-infra` from `ee57dae6` (focused
-verification: 860 tests pass — the 843-test baseline plus 17 new
-package-guard tests; full backend suite: 3,814 passed, 9 skipped;
-ruff, mypy and isort clean; the full `MOONWALKER_RUN_E2E=1 ./ci.sh`
-gate, PR, merge SHA and CI/CodeQL records remain for the ship step).
-Move the eight infrastructure modules in one behavior-preserving PR.
-Follow the [approved mapping](docs/designs/backend-target-architecture.md#module-mapping).
-Keep `runtime_services.py` at the composition root. Defer the Database
-split and review of replay backfill ownership to Phase 6.
+**Implemented** on `codex/phase-5-dca-sell-fallback` from `905005b1`
+(focused verification: 733 tests pass — the 731-test baseline plus 2 new
+guard tests; full backend suite: 3,821 passed, 9 skipped; ruff, mypy,
+isort and the dependency matrix are clean). Phase 5a–5j and the live
+candle prerequisite have merged. Keep Phase 5 open until the closeout PR
+merges and its checks pass on `main`.
 
-| From `backend/service/` | To `backend/service/infra/` | Behavior to preserve |
-| --- | --- | --- |
-| `database.py` | `database.py` | Initialization order, SQLite retries, transaction boundaries and replay backfill |
-| `schema_migrations.py` | `schema_migrations.py` | Ledger bootstrap, migration ordering and failure recording |
-| `msv.py` | `msv.py` | Minimum supported version preflight, shared baseline and floor marker |
-| `sqlite_timestamps.py` | `sqlite_timestamps.py` | Mixed timestamp normalization and query ordering |
-| `redis.py` | `redis.py` | Shared server lifetime, client identity and scoped config channel |
-| `websocket_fanout.py` | `websocket_fanout.py` | Multi-client delivery and current-state projection |
-| `origin_policy.py` | `origin_policy.py` | HTTP and WebSocket origin decisions |
-| `background_work_queue.py` | `work_queue.py` | Bounded admission, worker lifecycle and shutdown |
+#### DCA sell fallback execution plan
 
-#### Phase 5j execution plan
+1. [x] **Capture the baseline.** Run the commands below. Trace
+   `DcaOrderLifecycle._create_durable_market_fallback` into
+   `DurableSellFallback.execute`. Confirm the sole production caller is
+   `backend/service/dca/order_lifecycle.py`. Save the dependency matrix
+   and check for import strings, test patches and path-based tooling.
+2. [x] **Move one file.** Run `git mv backend/service/sell_fallback_workflow.py backend/service/dca/sell_fallback.py`.
+   Update the lifecycle caller and `backend/tests/test_sell_fallback_workflow.py`
+   to import `DurableSellFallback` from `service.dca.sell_fallback`. Keep it
+   internal to DCA. Preserve the existing exchange, placement workflow,
+   persistence callback and logger wiring. Leave no forwarding module.
+3. [x] **Guard ownership.** In `test_context_dependency_guards.py` change
+   `MEMBERS["dca"]` to `["dca", "dca.sell_fallback"]`. Verify the guard
+   rejects the former flat module and an orders → DCA import. Keep DCA's
+   public exports unchanged. No individual coverage floor moves.
+4. [x] **Prove behavior before and after the move.** Use the cases below.
+   Extend the focused suites if evidence is missing. Keep changes to
+   trading behavior, order states or database writes in separate work.
+5. [x] **Reconcile the documentation.** Update the
+   [target map](docs/designs/backend-target-architecture.md#module-mapping),
+   [current architecture](docs/explanation-backend-architecture.md),
+   [limit-sell lifecycle](docs/reference-exchange.md#limit-sell-lifecycle)
+   and `AGENTS.md`. Refresh the flat file count and DCA ownership. Distinguish
+   completed Phase 5 work from planned Phase 6 consolidation.
 
-1. [x] **Pin the baseline.** Run the commands below and save the dependency
-   matrix. Inventory direct, local and string imports, subprocess scripts,
-   test aliases and `__file__` anchors. Identify the symbols production
-   callers need. Preserve the [migration procedure](docs/howto-add-migrations.md).
-2. [x] **Move the eight files** with `git mv` per the table. Use sibling
-   imports for the database's MSV and migration helpers. Build a lazy
-   `service.infra` API with matching `__all__`, `TYPE_CHECKING` and
-   `_LAZY_EXPORTS`. Keep one owner for the MSV baseline, `redis_client`
-   and `CONFIG_CHANNEL`. Leave no flat forwarding modules.
-3. [x] **Switch all callers.** Route app, controllers and service contexts
-   through the public package. Include SQLite write helpers, timestamp SQL,
-   config pub/sub, AI work and replay repair queues. Retarget patches at
-   their lookup sites, especially `service.database.*` strings in
-   `test_database_init_regression.py`. Update both the module alias and
-   the embedded launcher in `test_shared_redis.py`. Keep its fake socket
-   server isolated from the machine's Redis instance.
-4. [x] **Guard the boundary.** Replace the flat `MEMBERS["infra"]` entries
-   in `test_context_dependency_guards.py` with the eight dotted owners,
-   including `infra.work_queue`. Compare the matrix. Preserve the existing
-   infra → analytics backfill edge and four analytics → infra pairs.
-   Keep `EXCEPTIONS` empty and add no cycles. Model
-   `test_infra_package_guards.py` on `test_operations_package_guards.py`.
-   Verify cold imports, both database/analytics import orders, export
-   identity, typing parity and rejection of deep external production imports.
-5. [x] **Move the coverage floor and verify.** Transfer the **85%** branch
-   floor in `scripts/check_coverage_thresholds.py` from
-   `backend/service/schema_migrations.py` to
-   `backend/service/infra/schema_migrations.py`. Append
-   `backend/tests/test_infra_package_guards.py` to the pytest arguments
-   below and repeat all checks. Verify the cases below and the coverage ratchet.
-6. [ ] **Update references and ship.** Search for stale paths. Update the
-   target map, [current architecture](docs/explanation-backend-architecture.md),
-   [development guide](docs/development.md), migration guide and `AGENTS.md`.
-   Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record
-   the PR, merge SHA and green main CI and CodeQL.
+**Acceptance checks** — Use isolated SQLite databases and fake exchange
+responses. Assert both durable intent state and the number of submissions.
 
-**Acceptance checks**
+| Tests under `backend/tests/` | Required evidence |
+| --- | --- |
+| `test_exchange_limit_sell_manager.py`, `test_orders_durable_placement.py` | Missing exchange identity, inconsistent cancellation quantities or a fill during cancellation must not trigger a market sell. |
+| `test_orders_durable_placement.py`, `test_placement_intents.py` | Resolve the parent before claiming a deterministic market child for the remainder. The child has a distinct client identity. A duplicate claim must not resubmit. |
+| `test_sell_fallback_workflow.py` | A zero-fill preflight refusal without an exchange ID rejects the child. A filled market leg is never rejected by that check. |
+| `test_orders_durable_placement.py`, `test_placement_repair.py` | An indeterminate child blocks parent retry. A partial limit fill retains both operation IDs for persistence and restart recovery without duplicate accounting. |
 
-- [x] Verify fresh, legacy and pruned databases with `test_msv_preflight.py`,
-  `test_schema_migrations.py` and `test_database_init_regression.py`.
-  Preserve the preflight decision, marker timing and restart behavior.
-- [x] Verify the launcher can exit while the shared server remains available.
-  Use `test_shared_redis.py`, `test_app_startup.py` and `test_ai_work_queue.py`
-  to check process and worker lifetimes. Include replay archive repair.
-- [x] Run `test_origin_policy.py`, `test_websocket_fanout.py` and
-  `test_accumulation_status_events.py` to verify origin rejection and
-  simultaneous updates to two dashboard clients.
+#### Phase 5 completion checks
+
+- [x] **Inventory.** Verify the ten contexts from config through infra and
+  the DCA move against the target map. At the top of `backend/service/`,
+  only `__init__.py` and `runtime_services.py` should remain. Keep runtime
+  composition in entry. Search for stale paths with `git grep sell_fallback_workflow`
+  and distinguish the retained test filename from obsolete imports.
+- [x] **Dependencies.** Compare the full matrix with the baseline. The move
+  stays within DCA (62 DCA → orders module pairs before the move). Keep
+  `EXCEPTIONS` empty and the existing `BIDIRECTIONAL` set unchanged. Verify
+  trading remains a leaf, orders imports neither mode, ledger imports no
+  orders, only entry imports orchestration externally and analytics has
+  no dependency on entry. Run all package guards and orders split guards.
+- [ ] **Coverage.** Check the paths in `scripts/check_coverage_thresholds.py`
+  against the moved modules. Preserve config settings 72%, CoinMarketCap
+  76%, signal admission 77%, strategy IR 76% and persistence 67%, AI Trust
+  71%, analytics 95% and calibration 90%, schema migrations 85% and DCA
+  order lifecycle 73%. Verify the full coverage ratchet.
+- [ ] **Shipment.** Run the focused checks below, verify documentation
+  links and run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
+  Record results and the closeout PR. After merge, verify CI and CodeQL
+  on the exact main SHA, record both links and mark Phase 5 complete.
+  Plan Phase 6 separately.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-The baseline on `ee57dae6` passed 843 tests with local loopback available.
+The baseline on `905005b1` passed 731 tests before the move.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q -rs backend/tests/test_{database_init_regression,schema_migrations,msv_preflight}.py \
-    backend/tests/test_{shared_redis,origin_policy,websocket_fanout,ai_work_queue}.py \
-    backend/tests/test_{app_startup,monitoring,trade_replay_archive,analytics_package_guards}.py \
-    backend/tests/test_accumulation_{accounting,api,execution,status_events,strategy}.py \
-    backend/tests/test_{csv_signal_basis,signal_csv_signal,order_mutation_result}.py \
-    backend/tests/test_manual_orders_{exposure,schema}.py \
-    backend/tests/test_{sell_fallback_workflow,context_dependency_guards}.py \
-    backend/tests/test_infra_package_guards.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_sell_fallback_workflow.py \
+    backend/tests/test_exchange_limit_sell{,_manager}.py \
+    backend/tests/test_orders_{durable_placement,unsellable_archive,split_guards}.py \
+    backend/tests/test_placement_{intents,recovery,reconciliation,repair}.py \
+    backend/tests/test_dca_finalization.py backend/tests/test_context_dependency_guards.py \
+    backend/tests/test_*_package_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
+git ls-files ':(glob)backend/service/*.py'
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
 
-#### Phase 5 closeout — DCA sell fallback
+### Backend refactor Phase 5j — infrastructure
 
-- [ ] In a separate DCA PR, move `service/sell_fallback_workflow.py` to
-  `service/dca/sell_fallback.py`. Update `dca/order_lifecycle.py` and
-  `test_sell_fallback_workflow.py`. Replace the flat ownership entry in
-  `MEMBERS["dca"]` with `dca.sell_fallback`. Keep the dependency one-way
-  from DCA to orders. Verify zero-fill rejection and filled market-leg
-  handling with the fallback tests, durable placement tests and matrix.
-- [ ] Before closing Phase 5, verify the only top-level service Python files
-  are `__init__.py` and `runtime_services.py`. Record green merge checks and
-  reconcile the target map before planning Phase 6.
+**Complete** — [PR #259](https://github.com/TBMoonwalker/moonwalker/pull/259)
+merged at `905005b1`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52262352039)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52262351018)
+passed on `main`.
+
+The eight infrastructure modules now live under `backend/service/infra/`
+with a lazy public API. The 85% branch floor follows
+`infra/schema_migrations.py`. See `test_infra_package_guards.py` and the
+[migration guide](docs/howto-add-migrations.md).
 
 ### Backend refactor Phase 5i — operations
 

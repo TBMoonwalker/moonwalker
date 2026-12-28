@@ -160,7 +160,7 @@ MEMBERS = {
         "infra.origin_policy",
         "infra.work_queue",
     ],
-    "dca": ["dca", "sell_fallback_workflow"],
+    "dca": ["dca", "dca.sell_fallback"],
     "accumulation": ["accumulation"],
     "entry": ["runtime_services"],
 }
@@ -425,6 +425,12 @@ def test_context_boundaries() -> None:
             "service.orders.admission.trading_controls",
             "service.dca.order_lifecycle",
         ),
+        # Phase 5 closeout: the durable sell fallback is DCA-internal;
+        # orders must never import it.
+        (
+            "service.orders.placement.workflow",
+            "service.dca.sell_fallback",
+        ),
         # Phase 4 internal guards: admission depends on contracts, never the reverse.
         (
             "service.orders.contracts.order_requests",
@@ -589,6 +595,18 @@ def test_missing_member() -> None:
     moved = {"service.orders.exchange.transport"}
     with pytest.raises(AssertionError, match="Missing mapped modules"):
         _check_membership((set(OWNERS) | {"model"}) - moved)
+
+
+def test_former_flat_sell_fallback_module_is_unmapped() -> None:
+    """The Phase 5 closeout move retires the flat sell-fallback path.
+
+    Value: protects=``service.sell_fallback_workflow`` from returning as a
+    forwarding or duplicate module; fails_when=_owner maps the former flat
+    name again; seam=none (inventory only).
+    """
+    with pytest.raises(AssertionError, match="Unmapped service module"):
+        _owner("service.sell_fallback_workflow")
+    assert "service.sell_fallback_workflow" not in OWNERS
 
 
 def test_unmapped_service_module() -> None:

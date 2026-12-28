@@ -242,8 +242,9 @@ Async I/O review must explicitly include:
 
 ## Architecture
 
-The backend is mid-transition: today the business layer is mostly a flat
-`service/` namespace; the approved target organizes it into bounded contexts.
+The service layer is packaged into bounded contexts, as defined by the
+approved target architecture; the Phase 5 closeout leaves only
+`__init__.py` and `runtime_services.py` at the `service/` root.
 The target architecture — full module mapping, dependency rules, guard tests,
 and the migration plan — lives in
 [docs/designs/backend-target-architecture.md](docs/designs/backend-target-architecture.md);
@@ -292,9 +293,8 @@ target placement; refactor slices follow the migration plan.
   signal plugins, watcher, housekeeper, background tasks, and route handlers
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
-- `backend/service/` — application services; only three top-level files
-  remain (`__init__.py`, `runtime_services.py`, and
-  `sell_fallback_workflow.py`),
+- `backend/service/` — application services; only two top-level files
+  remain (`__init__.py` and `runtime_services.py`),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
   intents, calculations, and trade-mode configuration errors, with a lazy
   public surface), the packaged `config/` context (Phase 5a: `settings`,
@@ -310,7 +310,8 @@ target placement; refactor slices follow the migration plan.
   (Phase 5d: `catalog`, `capability`, `ir`, `conditions`, `runtime`,
   `persistence`, `charts`, and `presets`, with a lazy public surface), the packaged `ledger/` context (Phase 5e: `trades` and `realized`, with a lazy public surface), the packaged `orchestration/` context (Phase 5f: `engine`, `queue`, `runtime`, and `tasks`, with a lazy public surface exposing only `Watcher`; only `app.py` imports it),
   the packaged mode engines
-  `dca/` and
+  `dca/` (including internal `sell_fallback.py`, the durable limit-to-market
+  fallback used only by `dca/order_lifecycle.py`) and
   `accumulation/`,
   and the packaged `orders/` context
   (Wave 1: `orders/placement/` durability + `orders/exchange/` transport;
