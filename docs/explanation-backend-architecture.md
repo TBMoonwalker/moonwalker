@@ -41,7 +41,7 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~14 flat
+        |                                |                       + ~11 flat
         |                                |                       service/*.py
         |                                |                       (...)
         |                                |                       + service/trading/
@@ -70,6 +70,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/analytics/
         |                                |                         (Phase 5h package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/operations/
+        |                                |                         (Phase 5i package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -113,7 +116,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split twelve ways:
+This is where the weight is, and it is split thirteen ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
@@ -253,10 +256,24 @@ This is where the weight is, and it is split twelve ways:
   scheduled for Phase 6. See the
   [backend target architecture](designs/backend-target-architecture.md)
   and the [analytics reference](reference-analytics.md).
-- **~14 flat `service/*.py` modules** — everything else, organized by name
+- **`service/operations/`** — backup, restore, and log viewing,
+  packaged by backend refactor Phase 5i: `backup` (export,
+  read-only classification, validation and restore), `backup_vintage`
+  (legacy campaign-residue detection, kept separate until the Phase 6
+  backup consolidation), and `logs` (allowlisted log discovery, cursor
+  reads and downloads). The package carries a lazy public surface
+  exposing only `BackupService` and `LogViewerService`
+  (`from service.operations import ...`); production code outside the
+  context uses only the public surface, while member modules import
+  siblings directly and tests use deep paths. `logs` anchors the
+  `run.log` source to `helper/logger.py`'s `REPO_ROOT`; the other 19
+  sources stay under `helper.logger.LOG_DIR`. See the
+  [backend target architecture](designs/backend-target-architecture.md).
+- **~11 flat `service/*.py` modules** — everything else, organized by name
   prefix rather than packages. The `ai_*` prefix group moved into
-  `service/autopilot/trust/` in Phase 5g and the analytics/replay
-  modules moved into `service/analytics/` in Phase 5h.
+  `service/autopilot/trust/` in Phase 5g, the analytics/replay
+  modules moved into `service/analytics/` in Phase 5h, and the backup
+  and log-viewing modules moved into `service/operations/` in Phase 5i.
   This flat namespace is the backend's main structural pressure
   point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
@@ -400,7 +417,9 @@ autopilot and AI Trust modules into `service/autopilot/` (5 modules
 + the internal `trust/` subpackage with 5 modules + lazy surface),
 bringing the flat count to 20. Phase 5h moved the six flat analytics
 and replay modules into `service/analytics/` (6 modules + lazy
-surface), bringing the flat count to 14. Re-run the scan before citing
+surface), bringing the flat count to 14. Phase 5i moved the three flat
+backup and log-viewing modules into `service/operations/` (3 modules +
+lazy surface), bringing the flat count to 11. Re-run the scan before citing
 current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:

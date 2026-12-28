@@ -1,7 +1,7 @@
 """Regression coverage for malformed backup previews."""
 
 import pytest
-from service.backup_restore import ACCUMULATION_TABLE_MODELS, BackupService
+from service.operations.backup import ACCUMULATION_TABLE_MODELS, BackupService
 
 # Regression: malformed backup values must yield blocking preview findings.
 # Found by /qa on 2026-11-12 using synthetic service inputs.

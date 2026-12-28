@@ -293,7 +293,7 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~14 top-level modules, and the
+  (~11 top-level modules, and the
   schema migration ledger),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
   intents, calculations, and trade-mode configuration errors, with a lazy
@@ -326,7 +326,10 @@ target placement; refactor slices follow the migration plan.
   `analytics/` context (Phase 5h: `overview.py`, `performance.py`,
   `backtest.py`, `replay.py`, `repair_queue.py`, and
   `replay_indicators.py`, with a lazy public surface; the entry layer
-  binds the typed accumulation-performance reader in `performance.py`).
+  binds the typed accumulation-performance reader in `performance.py`),
+  and the packaged `operations/` context (Phase 5i: `backup.py`,
+  `backup_vintage.py`, and `logs.py`, with a lazy public surface
+  exposing only `BackupService` and `LogViewerService`).
   The target packaging is in the design doc above.
 - `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
   WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.
@@ -400,8 +403,10 @@ configuration behavior.
   process CWD: `<repo_root>/backend/logs` by default, overridable via the
   `MOONWALKER_LOG_DIR` environment variable.
 - The anchor lives in `backend/helper/logger.py` (`LOG_DIR`); the monitoring
-  viewer (`backend/service/log_viewer.py`) reads the same `LOG_DIR` so the two
-  can never drift apart.
+  viewer (`backend/service/operations/logs.py`) reads the same `LOG_DIR` for
+  its 19 service log sources so the two can never drift apart. Its `run`
+  source is anchored to `helper/logger.py`'s `REPO_ROOT` instead, so
+  `MOONWALKER_LOG_DIR` never relocates `run.log`.
 - Stray `logs/` dirs created by launching with a different CWD (for example
   the repo root or `scripts/`) are no longer produced; do not recreate them.
 

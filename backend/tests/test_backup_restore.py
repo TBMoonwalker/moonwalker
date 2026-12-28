@@ -3,10 +3,10 @@ import os
 from datetime import datetime, timezone
 
 import pytest
-import service.backup_restore as backup_module
 import service.config.settings as config_module
-from service.backup_restore import BackupService
+import service.operations.backup as backup_module
 from service.config import Config, StaleConfigRevision
+from service.operations.backup import BackupService
 from tortoise import Tortoise
 
 

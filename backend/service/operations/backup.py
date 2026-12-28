@@ -18,11 +18,6 @@ from service.accumulation.backup import (
     safe_accumulation_row,
     validate_accumulation_backup,
 )
-from service.backup_vintage import (
-    SIDESTEP_WAITING_STATE_COLUMNS,
-    campaign_residue_rows,
-    campaign_residue_symbols,
-)
 from service.config import (
     Config,
     build_removed_config_key_message,
@@ -42,6 +37,12 @@ from service.trading import build_invalid_backup_shape_error
 from tortoise import fields
 from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.transactions import in_transaction
+
+from .backup_vintage import (
+    SIDESTEP_WAITING_STATE_COLUMNS,
+    campaign_residue_rows,
+    campaign_residue_symbols,
+)
 
 logging = helper.LoggerFactory.get_logger("logs/config.log", "config")
 
