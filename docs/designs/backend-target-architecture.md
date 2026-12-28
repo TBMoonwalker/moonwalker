@@ -21,10 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phases 5–6 are still the approved
-target, not yet implemented. The backend is mid-transition: today the business layer is
-mostly a flat `service/` namespace; this document is the approved target
-and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -146,10 +143,10 @@ backend/
     strategies/                         strategy computation (8 modules + lazy surface, Phase 5d)
       catalog.py  capability.py  ir.py  conditions.py  runtime.py
       persistence.py  charts.py  presets.py
-    orders/                             the shared order machinery (38 files)
+    orders/                             the shared order machinery (35 files)
       __init__.py                       lazy public surface
       placement/                        durability (6 files; 5 pinned floors)
-      exchange/                         transport (14 files; 1 pinned floor)
+      exchange/                         transport (11 files; 1 pinned floor)
       contracts/                        mode-neutral order contracts (11 files, 4 floors)
       admission/                        capital + risk gates (4 files)
       manual_orders.py  maintenance.py  monitoring.py
@@ -417,13 +414,13 @@ floors migrated):
 
 `exchange/` — transport (Phase 1, wave 1 — **landed 2026-12-19 on
 `feature/backend-refactoring`**; the target column is the live path and the
-source column records the pre-move flat name; 14 files, 3,586 LOC, 1 pinned
-floor migrated):
+source column records the pre-move flat name; 11 files after the Phase 6a
+consolidation, source total 3,586 LOC, 1 pinned floor migrated):
 
 | Source (LOC) | Target |
 |---|---|
 | `exchange.py` (1,317) | `orders/exchange/transport.py` (`Exchange` — Phase 6 split) |
-| `exchange_buy_manager.py` (299), `exchange_sell_manager.py` (53), `exchange_limit_order_manager.py` (113), `exchange_limit_sell_manager.py` (217) | `orders/exchange/orders_{buy,sell,limit,limit_sell}.py` (Phase 6: consolidated into `orders.py`) |
+| `exchange_buy_manager.py` (299), `exchange_sell_manager.py` (53), `exchange_limit_order_manager.py` (113), `exchange_limit_sell_manager.py` (217) | `orders/exchange/orders.py` (665 LOC; Phase 6a: consolidated into one module retaining `ExchangeBuyManager`, `ExchangeSellManager`, `ExchangeLimitOrderManager` and `ExchangeLimitSellManager` with their existing methods and constructor contracts; capabilities and evidence types stay in their own modules) |
 | `exchange_balance_manager.py` (202) | `orders/exchange/balances.py` (Phase 4 #2: wallet-change hints go through the injected `BalanceNotifier` (`Exchange` → manager); the accumulation notifier is wired outside orders) |
 | `exchange_client_manager.py` (144) | `orders/exchange/clients.py` |
 | `exchange_contexts.py` (100) | `orders/exchange/contexts.py` |
@@ -905,8 +902,9 @@ contain multiple slices; the TODO entries schedule them.
   reads (`statistic.py:436,536`) in favor of persisted state or an explicit
   seam.
 - **Phase 6 — consolidation + god-class splits.** Consolidation slices
-  (order-manager merge, cycle-safe contracts merges, data/enrichment/replay/backup
-  merges); god-class splits inside the packages: `Config` (`config/` —
+  (order-manager merge — landed in Phase 6a into `orders/exchange/orders.py`;
+  cycle-safe contracts merges, data/enrichment/replay/backup merges); god-class
+  splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;
   33 methods / 844 LOC / ★72, scheduled 2026-12-19), `Watcher`

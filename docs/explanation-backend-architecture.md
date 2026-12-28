@@ -136,10 +136,14 @@ This is where the weight is, and it is split fourteen ways:
   and the [accumulation reference](accumulation.md).
 - **`service/orders/`** — the shared order machinery, packaged by backend
   refactor Wave 1 (2026-12-19), Phase 3a (2026-12-20), Phase 3b
-  (2026-12-20) and Phase 3c (2026-12-20): `placement/` (the durable intent
-  journal, workflow, reconciliation, recovery, and repair), `exchange/`
-  (`transport.py` — the `Exchange` facade — plus its submission managers and
-  evidence types), `contracts/` (the mode-neutral lifecycle
+  (2026-12-20) and Phase 3c (2026-12-20), with the four exchange order
+  managers consolidated into `exchange/orders.py` in Phase 6a:
+  `placement/` (the durable intent journal, workflow, reconciliation,
+  recovery, and repair), `exchange/` (`transport.py` — the `Exchange`
+  facade — plus `orders.py`, holding `ExchangeBuyManager`,
+  `ExchangeSellManager`, `ExchangeLimitOrderManager` and
+  `ExchangeLimitSellManager`, and the evidence types), `contracts/`
+   (the mode-neutral lifecycle
   mutation/snapshot/routing vocabulary, order payloads, requests, intents,
   close context, mutation results, and the persistence records that bind
   order writes to the trade ledger), `admission/` (the global capital budget

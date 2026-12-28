@@ -20,7 +20,7 @@ from service.orders.exchange.contexts import (
 )
 from service.orders.exchange.evidence_types import ExchangeOrderPayload
 from service.orders.exchange.helpers import exchange_amount_lot_step, safe_float
-from service.orders.exchange.orders_sell import ExchangeSellManager
+from service.orders.exchange.orders import ExchangeSellManager
 from tenacity import TryAgain
 
 

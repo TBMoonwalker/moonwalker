@@ -10,7 +10,7 @@ from service.dca.limit_sell import (
 from service.orders.exchange.capabilities import ExchangeSubmissionIndeterminate
 from service.orders.exchange.contexts import LimitSellFillContext
 from service.orders.exchange.evidence_types import ExchangeOrderPayload
-from service.orders.exchange.orders_limit_sell import ExchangeLimitSellManager
+from service.orders.exchange.orders import ExchangeLimitSellManager
 
 
 class DcaLimitSellManager(ExchangeLimitSellManager):

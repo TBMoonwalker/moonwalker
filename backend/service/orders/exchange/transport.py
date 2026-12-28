@@ -28,9 +28,11 @@ from service.orders.exchange.lookup import (
     build_parsed_order_status,
     lookup_aggregated_trade,
 )
-from service.orders.exchange.orders_buy import ExchangeBuyManager
-from service.orders.exchange.orders_limit_sell import ExchangeLimitSellManager
-from service.orders.exchange.orders_sell import ExchangeSellManager
+from service.orders.exchange.orders import (
+    ExchangeBuyManager,
+    ExchangeLimitSellManager,
+    ExchangeSellManager,
+)
 from service.orders.exchange.risk import (
     get_min_notional_for_market,
     is_notional_below_minimum,

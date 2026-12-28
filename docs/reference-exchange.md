@@ -87,8 +87,8 @@ typed apart:
 - `ExchangePostSubmissionFailure` — the exchange accepted the order but local
   finalization failed. The fill is real; complete the accounting.
 
-The submit-once managers (`orders_buy.py`,
-`orders_sell.py`) perform **no retry, cancellation, or accounting**:
+The submit-once managers (`orders.py`: `ExchangeBuyManager`,
+`ExchangeSellManager`) perform **no retry, cancellation, or accounting**:
 callers journal uncertainty when transport fails after claiming submission.
 
 ## Price rules: executable side, never stale last
@@ -139,7 +139,7 @@ engine.
 ## Limit-sell lifecycle
 
 Limit sells follow their own durable path
-(`orders/exchange/orders_limit_sell.py`, `dca/sell_fallback.py` — the
+(`orders/exchange/orders.py`, `dca/sell_fallback.py` — the
 DCA-internal `DurableSellFallback`, used only by `dca/order_lifecycle.py`):
 
 - An accepted-without-id limit order stays pending.

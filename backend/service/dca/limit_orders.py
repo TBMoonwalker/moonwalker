@@ -8,7 +8,7 @@ from service.dca.sell_status import build_partial_sell_status
 from service.orders.exchange.contexts import LimitSellPlacementContext
 from service.orders.exchange.evidence_types import ExchangeOrderPayload
 from service.orders.exchange.helpers import exchange_amount_lot_step
-from service.orders.exchange.orders_limit import ExchangeLimitOrderManager
+from service.orders.exchange.orders import ExchangeLimitOrderManager
 
 
 class DcaLimitOrderManager(ExchangeLimitOrderManager):

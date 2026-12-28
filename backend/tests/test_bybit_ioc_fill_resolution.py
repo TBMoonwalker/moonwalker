@@ -11,7 +11,7 @@ from service.orders.exchange.capabilities import (
     ExchangeOrderLookupStatus,
     ExchangePostSubmissionFailure,
 )
-from service.orders.exchange.orders_buy import ExchangeBuyManager
+from service.orders.exchange.orders import ExchangeBuyManager
 from service.orders.placement.intents import (
     PlacementAction,
     PlacementIntentService,
@@ -344,7 +344,7 @@ async def test_acknowledged_ioc_rejects_untrusted_identity(case):
 async def test_acknowledged_ioc_deadline_cancels_lookup(monkeypatch):
     import asyncio
 
-    from service.orders.exchange import orders_buy as exchange_buy_manager
+    from service.orders.exchange import orders as exchange_buy_manager
 
     original_timeout = asyncio.timeout
     cancelled = asyncio.Event()
