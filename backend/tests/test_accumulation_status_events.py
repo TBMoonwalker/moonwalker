@@ -10,7 +10,7 @@ from litestar import Litestar
 from litestar.exceptions import WebSocketDisconnect
 from litestar.testing import TestClient
 from service.accumulation.status_events import AccumulationStatusEvents
-from service.origin_policy import WebSocketOriginMiddleware
+from service.infra.origin_policy import WebSocketOriginMiddleware
 
 
 @pytest.mark.asyncio

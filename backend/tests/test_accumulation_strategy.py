@@ -541,7 +541,7 @@ async def test_strategy_document_cannot_run_through_dca_adapter(monkeypatch):
 async def test_peak_migration_preserves_pre_evaluator_opportunities_without_guessing(
     evaluation_db,
 ):
-    from service.database import Database
+    from service.infra.database import Database
 
     activation, _ = await _activation()
     first = await _evaluate(activation)

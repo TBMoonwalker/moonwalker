@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from service.websocket_fanout import WebSocketFanout
+from service.infra.websocket_fanout import WebSocketFanout
 
 
 class _DummyLogger:
@@ -505,7 +505,7 @@ async def test_shutdown_rejects_queued_concurrent_subscribers_without_database_a
 
 @pytest.mark.asyncio
 async def test_current_projection_shares_generation_and_keeps_selections_separate():
-    from service.websocket_fanout import CurrentStateProjection
+    from service.infra.websocket_fanout import CurrentStateProjection
 
     projection = CurrentStateProjection()
     calls = 0
@@ -528,7 +528,7 @@ async def test_current_projection_shares_generation_and_keeps_selections_separat
 
 @pytest.mark.asyncio
 async def test_current_projection_does_not_cache_across_inflight_invalidation():
-    from service.websocket_fanout import CurrentStateProjection
+    from service.infra.websocket_fanout import CurrentStateProjection
 
     projection = CurrentStateProjection()
     calls = 0

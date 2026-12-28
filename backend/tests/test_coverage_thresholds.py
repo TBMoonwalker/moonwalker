@@ -155,6 +155,28 @@ def test_signals_admission_branch_floor_is_77() -> None:
     )
 
 
+# Value: protects=the 85.0% branch floor for the Phase 5j schema_migrations
+#     module from being lowered, dropped, or pointed back at the pre-move
+#     flat path; fails_when=backend/service/infra/schema_migrations.py is
+#     removed from CRITICAL_MODULE_BRANCH_FLOORS, its floor drops below
+#     85.0, or the entry reverts to backend/service/schema_migrations.py;
+#     why_new=the generic ratchet tests build their payload from the current
+#     dict, so a removed or lowered renamed entry passed green; seam=none
+#     (loaded script constants only); no_claim=actual coverage, which the
+#     full-suite ratchet measures.
+def test_infra_schema_migrations_branch_floor_is_85() -> None:
+    assert (
+        coverage_module.CRITICAL_MODULE_BRANCH_FLOORS[
+            "backend/service/infra/schema_migrations.py"
+        ]
+        == 85.0
+    )
+    assert (
+        "backend/service/schema_migrations.py"
+        not in coverage_module.CRITICAL_MODULE_BRANCH_FLOORS
+    )
+
+
 def test_missing_critical_module_fails_the_ratchet() -> None:
     payload = _passing_payload()
     missing_module = next(iter(coverage_module.CRITICAL_MODULE_BRANCH_FLOORS))

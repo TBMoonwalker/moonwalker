@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from service import redis as redis_service
+from service.infra import redis as redis_service
 
 
 def test_existing_redis_is_reused_without_spawning(monkeypatch):
@@ -69,7 +69,7 @@ with socket.socket() as listener:
     launcher = f"""
 import sys
 sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
-from service import redis
+from service.infra import redis
 real_spawn = redis.subprocess.Popen
 redis._is_redis_running = lambda: False
 redis.subprocess.Popen = lambda _args, **kwargs: real_spawn(

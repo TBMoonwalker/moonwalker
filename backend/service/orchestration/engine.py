@@ -16,8 +16,8 @@ from service.config import (
     resolve_history_lookback_days,
     resolve_timeframe,
 )
-from service.database import run_sqlite_write_with_retry
 from service.dca import Dca
+from service.infra import run_sqlite_write_with_retry
 from service.ledger import Trades
 from service.marketdata import Data, timeframe_to_seconds
 from service.orchestration.queue import (

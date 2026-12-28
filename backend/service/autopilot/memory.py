@@ -12,7 +12,7 @@ from typing import Any
 import helper
 import model
 from service.config import Config
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.ledger import completed_sale_trades
 from tortoise.transactions import in_transaction
 

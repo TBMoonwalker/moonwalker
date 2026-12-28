@@ -8,12 +8,12 @@ import ccxt.async_support as ccxt
 import helper
 import model
 from service.config import Config, resolve_timeframe
-from service.marketdata import get_live_candle_snapshot, timeframe_to_milliseconds
-from service.orders.exchange.transport import Exchange
-from service.sqlite_timestamps import (
+from service.infra import (
     build_normalized_text_timestamp_sql,
     coerce_timestamp_like_to_ms,
 )
+from service.marketdata import get_live_candle_snapshot, timeframe_to_milliseconds
+from service.orders.exchange.transport import Exchange
 from tortoise import Tortoise
 
 logging = helper.LoggerFactory.get_logger("logs/replay_candles.log", "replay_candles")

@@ -39,7 +39,7 @@ from service.accumulation.strategy import (
     effective_accumulation_parameters,
 )
 from service.accumulation.wait import accumulation_wait_condition
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from service.strategies import load_accumulation_strategy_version
 from tortoise.transactions import in_transaction

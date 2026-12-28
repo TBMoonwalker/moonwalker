@@ -10,7 +10,6 @@ import pytest_asyncio
 from helper.utils import Utils
 from service.autopilot import ResolvedTradingPolicy
 from service.config import Config
-from service.database import Database
 from service.dca import Dca
 from service.dca.math import calculate_average_entry_price
 from service.dca.recovery_sizing import (
@@ -19,6 +18,7 @@ from service.dca.recovery_sizing import (
     calculate_projected_average_price,
     calculate_recovery_sizing,
 )
+from service.infra.database import Database
 from service.ledger import Trades
 from service.operations.backup import BackupService
 from service.signals.csv_import import CSVSignalImportService

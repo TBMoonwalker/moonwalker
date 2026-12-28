@@ -37,7 +37,7 @@ from service.accumulation.lifecycle import (
     _require_settled,
 )
 from service.accumulation.state import AccumulationConflictError
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
 from tortoise.transactions import in_transaction
 

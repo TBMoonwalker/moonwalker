@@ -41,7 +41,11 @@ import model
 import pytest
 import pytest_asyncio
 from controller import trades as trades_controller
-from service.database import Database
+from service.infra.database import Database
+from service.infra.schema_migrations import (
+    MIGRATION_STATUS_APPLIED,
+    bootstrap_sqlite_migration_ledger,
+)
 from service.ledger import Trades
 from service.orders.contracts.order_payloads import (
     build_manual_buy_open_trade_payload,
@@ -50,10 +54,6 @@ from service.orders.contracts.order_payloads import (
 from service.orders.contracts.order_persistence import (
     persist_buy_trade,
     persist_manual_buy_add,
-)
-from service.schema_migrations import (
-    MIGRATION_STATUS_APPLIED,
-    bootstrap_sqlite_migration_ledger,
 )
 from tortoise import Tortoise
 

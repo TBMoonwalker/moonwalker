@@ -7,7 +7,7 @@ crash-safe, and what to do when a migration fails.
 
 Operator-facing retention of the ledger is in
 [operations](operations.md#minimum-supported-version); the runner itself is
-[schema_migrations.py](../backend/service/schema_migrations.py).
+[infra/schema_migrations.py](../backend/service/infra/schema_migrations.py).
 
 ## Prerequisites
 
@@ -22,7 +22,7 @@ Operator-facing retention of the ledger is in
 ## Add a migration
 
 1. **Append a `MigrationDefinition`** to the ordered list in
-   `Database._run_schema_init_steps` (backend/service/database.py). The list
+   `Database._run_schema_init_steps` (backend/service/infra/database.py). The list
    is the single registration point; versions must be **unique and sorted** —
    the runner rejects duplicates and non-monotonic order at startup.
 

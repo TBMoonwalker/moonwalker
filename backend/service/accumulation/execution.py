@@ -34,7 +34,7 @@ from service.accumulation.strategy import (
     AccumulationParameters,
     effective_accumulation_parameters,
 )
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.admission.trading_controls import is_global_trading_paused

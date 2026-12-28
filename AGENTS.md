@@ -292,9 +292,9 @@ target placement; refactor slices follow the migration plan.
   signal plugins, watcher, housekeeper, background tasks, and route handlers
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
-- `backend/service/` — application services; mostly a flat namespace today
-  (~11 top-level modules, and the
-  schema migration ledger),
+- `backend/service/` — application services; only three top-level files
+  remain (`__init__.py`, `runtime_services.py`, and
+  `sell_fallback_workflow.py`),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
   intents, calculations, and trade-mode configuration errors, with a lazy
   public surface), the packaged `config/` context (Phase 5a: `settings`,
@@ -329,7 +329,13 @@ target placement; refactor slices follow the migration plan.
   binds the typed accumulation-performance reader in `performance.py`),
   and the packaged `operations/` context (Phase 5i: `backup.py`,
   `backup_vintage.py`, and `logs.py`, with a lazy public surface
-  exposing only `BackupService` and `LogViewerService`).
+  exposing only `BackupService` and `LogViewerService`), and the packaged
+  `infra/` context (Phase 5j: `database.py`, `schema_migrations.py`,
+  `msv.py`, `sqlite_timestamps.py`, `redis.py`, `websocket_fanout.py`,
+  `origin_policy.py`, and `work_queue.py` — formerly
+  `background_work_queue.py` — with a lazy public surface exposing only
+  the symbols production callers need; `database.py` imports its MSV
+  and migration helpers through sibling imports).
   The target packaging is in the design doc above.
 - `backend/signals/` — signal plugin implementations (ASAP, SymSignals, CSV,
   WebSocket); each implements `SignalPlugin` with `run()` and `shutdown()`.

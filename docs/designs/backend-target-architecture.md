@@ -162,7 +162,9 @@ backend/
       overview.py  performance.py  backtest.py  replay.py  repair_queue.py  replay_indicators.py
     operations/                         operations (3 files → 3 modules, Phase 5i)
       backup.py  backup_vintage.py  logs.py
-    infra/                              shared infrastructure (8 files)
+    infra/                              shared infrastructure (8 files → 8 modules, Phase 5j)
+      database.py  schema_migrations.py  msv.py  sqlite_timestamps.py
+      redis.py  websocket_fanout.py  origin_policy.py  work_queue.py
     dca/                                UNCHANGED package (+ sell_fallback.py joins)
     accumulation/                       UNCHANGED package
 ```
@@ -588,7 +590,7 @@ import. `logs.py` re-anchors the `run.log` source to
 
 | Source (LOC) | Target |
 |---|---|
-| `database.py` (2,059) | `infra/database.py` (`Database` — Phase 6 split) |
+| `database.py` (2,113) | `infra/database.py` (`Database` — Phase 6 split) |
 | `schema_migrations.py` (212) ★85 | `infra/schema_migrations.py` |
 | `msv.py` (200) | `infra/msv.py` |
 | `sqlite_timestamps.py` (40) | `infra/sqlite_timestamps.py` |
@@ -596,6 +598,20 @@ import. `logs.py` re-anchors the `run.log` source to
 | `websocket_fanout.py` (284) | `infra/websocket_fanout.py` |
 | `origin_policy.py` (274) | `infra/origin_policy.py` |
 | `background_work_queue.py` (176) | `infra/work_queue.py` |
+
+Phase 5j (landed on `codex/phase-5j-infra`): eight files moved 1:1, with
+`background_work_queue.py` renamed to `work_queue.py`, and a lazy public
+surface (`from service.infra import ...`) exposing only the symbols
+production callers need: `Database`, the SQLite write/optimize helpers,
+the MSV baseline reads, the timestamp SQL helpers, `redis_client` /
+`start_redis` / `CONFIG_CHANNEL`, the WebSocket fan-out and projection,
+the origin-policy middlewares and parsers, and `BoundedWorkQueue`.
+`database.py` imports its MSV and migration helpers through sibling
+imports; the `infra → analytics` replay-backfill edge and the four
+`analytics → infra` pairs are preserved. The 85% branch floor follows
+`infra/schema_migrations.py`. `runtime_services.py` stays at the
+composition root; the `Database` split and replay-backfill ownership
+review remain Phase 6 slices.
 
 ### Mode engines + joiner
 
@@ -867,7 +883,10 @@ contain multiple slices; the TODO entries schedule them.
    1:1 + lazy surface exposing only `BackupService` and
    `LogViewerService`, no floor moves, `run.log` re-anchored to
    `helper/logger.py`'s `REPO_ROOT`) landed on
-   `codex/phase-5i-operations`.
+   `codex/phase-5i-operations`. Slice 5j (`infra`, 8 files moved 1:1
+   with `background_work_queue.py` renamed to `work_queue.py` + lazy
+   surface, ★85 floor migrated to `infra/schema_migrations.py`) landed
+   on `codex/phase-5j-infra`.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →

@@ -25,7 +25,7 @@ from service.autopilot import (
     schedule_entry_observation,
     schedule_outcome_attribution,
 )
-from service.database import run_sqlite_write_with_retry
+from service.infra import run_sqlite_write_with_retry
 from service.orders.contracts.persistence_records import (
     ClosedTradePersistenceRecord,
     ClosedTradeSummaryRecord,

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from litestar.types import Receive, Scope, Send
-from service.origin_policy import (
+from service.infra.origin_policy import (
     MOONWALKER_CLIENT_HEADER,
     MOONWALKER_CLIENT_HEADER_VALUE,
     WEBSOCKET_POLICY_VIOLATION,

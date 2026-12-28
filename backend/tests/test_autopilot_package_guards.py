@@ -288,7 +288,7 @@ def test_public_surface_access_loads_only_the_owner_module(tmp_path: Path) -> No
 
     Value: protects=the lazy surface against an eager cascade from one
         export to the whole package; the work_queue owner imports only
-        ``background_work_queue`` and helper, so only the trust package
+        ``infra.work_queue`` and helper, so only the trust package
         itself and the owner module may appear; fails_when=accessing
         the export loads additional member modules or the value stops
         resolving;

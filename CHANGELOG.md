@@ -39,6 +39,17 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Shared infrastructure lives in one package with a single public door.**
+  The database lifecycle and SQLite resilience helpers, the schema
+  migration runner, the minimum-supported-version preflight, the SQLite
+  timestamp helpers, the shared Redis client, the WebSocket fan-out, the
+  browser-origin policy, and the bounded background work queue are now
+  a single package with one lazy public surface, so callers reach them
+  through one import path and the boundaries between contexts are
+  enforced by tests. The work queue keeps its behavior under its new
+  `work_queue` module name. Database initialization order, SQLite
+  retries, transaction boundaries, migration ordering, origin
+  decisions, and queue shutdown behavior are unchanged.
 - **Backup, restore, and log viewing live in one package with a single public
   door.** The backup/restore, backup-vintage, and log-viewer modules are now
   a single package with one lazy public surface exposing only the backup and
