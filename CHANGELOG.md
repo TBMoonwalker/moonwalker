@@ -213,6 +213,13 @@ All notable changes to Moonwalker are documented in this file.
   unchanged, including `tp_cancel_failed` when cancellation fails, and the
   dependency guards now reject the removed import explicitly (the exception
   set is empty and the orders↔DCA pair leaves the bidirectional list).
+- **Exchange order managers live in one module.** The market-buy,
+  market-sell, limit-sell placement, and limit-sell observation managers are
+  now a single orders module with the same four classes, methods, and
+  constructor contracts, so the exchange transport and DCA order flows reach
+  them through one import path. Order placement, fill handling, and error
+  behavior are unchanged, and the dependency guards now reject the retired
+  module names explicitly.
 
 ### Fixed
 
