@@ -13,7 +13,7 @@ from service.accumulation.trade_notifications import (
     build_accumulation_trade_payload,
     notify_accumulation_trade,
 )
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle import LifecycleMutationCoordinator
 from service.orders.maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 

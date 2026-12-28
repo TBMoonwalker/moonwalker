@@ -183,7 +183,7 @@ unknown acceptance is resolved by lookup, never by resubmission
 | Recovery sizing | [trading/recovery_sizing.py](../backend/service/trading/recovery_sizing.py) (shared policy definitions), [dca/recovery_sizing.py](../backend/service/dca/recovery_sizing.py) (config-to-policy building and sizing calculations) |
 | Trailing TP state | [dca/tp_state.py](../backend/service/dca/tp_state.py) |
 | Locked execution and TP limits | [dca/order_lifecycle.py](../backend/service/dca/order_lifecycle.py) |
-| Snapshot identity | [orders/contracts/lifecycle_snapshot.py](../backend/service/orders/contracts/lifecycle_snapshot.py) |
+| Snapshot identity, mutation lock and ownership routing | [orders/contracts/lifecycle.py](../backend/service/orders/contracts/lifecycle.py) |
 | Durable journal | [workflow.py](../backend/service/orders/placement/workflow.py), [intents.py](../backend/service/orders/placement/intents.py) |
 
 Signal admission (how a symbol becomes a base order in the first place) is

@@ -16,7 +16,7 @@ from service.accumulation.imports import (
     parse_accumulation_csv,
 )
 from service.infra import run_sqlite_write_with_retry
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
     load_lifecycle_route,
 )

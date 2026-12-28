@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle import LifecycleMutationCoordinator
 from service.orders.maintenance import TradingMaintenanceBarrier
 
 
@@ -61,6 +61,26 @@ async def test_prelocked_contract_is_explicit() -> None:
 
     async with coordinator.mutation("SOL/USDC"):
         assert coordinator.assert_prelocked("sol-usdc") == "SOL/USDC"
+
+
+# Value: protects=LifecycleMutationCoordinator.mutation resetting the held
+# symbol when the body raises; fails_when=the finally/reset is removed, so a
+# failed mutation leaks the held symbol and the next mutation raises a
+# spurious nested-mutation error (or assert_prelocked wrongly succeeds);
+# why_new=existing tests exit the mutation normally only; seam=none
+# (coordinator only); no_claim=barrier admission or DB behavior.
+@pytest.mark.asyncio
+async def test_exception_inside_mutation_releases_the_held_symbol() -> None:
+    coordinator = LifecycleMutationCoordinator(TradingMaintenanceBarrier())
+
+    with pytest.raises(RuntimeError, match="boom"):
+        async with coordinator.mutation("SOL/USDC"):
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="requires the coordinator lock"):
+        coordinator.assert_prelocked("SOL/USDC")
+    async with coordinator.mutation("sol-usdc") as admitted:
+        assert admitted is True
 
 
 @pytest.mark.asyncio

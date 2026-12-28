@@ -14,7 +14,7 @@ from service.accumulation.repair import AccumulationOrderRepair
 from service.accumulation.staged_entry import StagedEntryCommand, stage_entry_command
 from service.accumulation.state import AccumulationConflictError
 from service.accumulation.status import get_accumulation_status
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle import LifecycleMutationCoordinator
 from service.orders.maintenance import TradingMaintenanceBarrier
 from tortoise import Tortoise
 

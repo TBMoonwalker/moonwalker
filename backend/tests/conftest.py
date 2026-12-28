@@ -70,7 +70,7 @@ def _isolate_lifecycle_mutation_locks():
     would otherwise inherit a lock bound to a previous test's dead loop and
     fail with a cross-loop RuntimeError.
     """
-    from service.orders.contracts.lifecycle_mutation import (
+    from service.orders.contracts.lifecycle import (
         lifecycle_mutation_coordinator,
     )
 
@@ -86,7 +86,7 @@ def classic_lifecycle_route(monkeypatch):
     Opt in explicitly; real-database order and routing tests must use the actual
     ownership query, including its fail-closed behavior.
     """
-    from service.orders.contracts.lifecycle_routing import (
+    from service.orders.contracts.lifecycle import (
         LifecycleRoute,
         LifecycleRoutingDecision,
     )

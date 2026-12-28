@@ -11,12 +11,10 @@ from typing import Any
 
 import helper
 from service.ledger import Trades, TradeStateUnavailableError
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
-    load_lifecycle_route,
-)
-from service.orders.contracts.lifecycle_snapshot import (
     LifecycleSnapshotIdentity,
+    load_lifecycle_route,
     snapshots_match,
 )
 from service.orders.contracts.order_mutation_result import (

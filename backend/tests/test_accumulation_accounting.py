@@ -30,7 +30,7 @@ from service.accumulation.performance import accumulation_performance
 from service.accumulation.recovery import AccumulationPlacementRecovery
 from service.accumulation.state import AccumulationConflictError
 from service.infra.database import Database
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle import LifecycleMutationCoordinator
 from service.orders.exchange.capabilities import (
     ExchangeOrderLookupResult,
     ExchangeOrderLookupStatus,

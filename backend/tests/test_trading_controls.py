@@ -21,7 +21,7 @@ class _FakeLifecycle:
         symbol: str,
         config: dict[str, object],
     ) -> bool:
-        from service.orders.contracts.lifecycle_mutation import (
+        from service.orders.contracts.lifecycle import (
             lifecycle_mutation_coordinator,
         )
 

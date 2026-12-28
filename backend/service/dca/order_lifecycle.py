@@ -41,9 +41,9 @@ from service.ledger import Trades, TradeStateUnavailableError
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.admission.trading_controls import evaluate_buy_like_gate
-from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.orders.contracts.lifecycle_snapshot import (
+from service.orders.contracts.lifecycle import (
     LifecycleSnapshotIdentity,
+    lifecycle_mutation_coordinator,
     snapshots_match,
 )
 from service.orders.contracts.order_intents import (

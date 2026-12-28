@@ -13,7 +13,7 @@ from service.accumulation.lifecycle import AccumulationLifecycleService
 from service.accumulation.strategy import build_accumulation_strategy_document
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
     load_lifecycle_route,
 )

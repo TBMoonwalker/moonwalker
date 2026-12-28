@@ -36,7 +36,7 @@ from service.orders.admission.capital_budget import (
     CapitalBudgetService,
     load_pending_capital,
 )
-from service.orders.contracts.lifecycle_mutation import LifecycleMutationCoordinator
+from service.orders.contracts.lifecycle import LifecycleMutationCoordinator
 from service.orders.maintenance import TradingMaintenanceBarrier
 from service.orders.placement.intents import PlacementIntentService
 from tortoise import Tortoise

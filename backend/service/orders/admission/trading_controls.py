@@ -9,9 +9,9 @@ from typing import Any, Protocol, runtime_checkable
 import helper
 import model
 from service.infra import run_sqlite_write_with_retry
-from service.orders.contracts.lifecycle_mutation import lifecycle_mutation_coordinator
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
+    lifecycle_mutation_coordinator,
     load_lifecycle_route,
 )
 from service.orders.contracts.order_requests import normalize_order_symbol

@@ -26,7 +26,7 @@ import model
 import pytest
 import service.orders.contracts.order_persistence as order_persistence
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.orders.contracts.lifecycle_routing import (
+from service.orders.contracts.lifecycle import (
     LifecycleRoute,
     LifecycleRoutingDecision,
 )

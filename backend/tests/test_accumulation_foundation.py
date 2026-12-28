@@ -24,7 +24,7 @@ from service.accumulation.state import (
 from service.orders.admission.capital_budget import (
     canonical_decimal as capital_budget_canonical_decimal,
 )
-from service.orders.contracts.lifecycle_snapshot import (
+from service.orders.contracts.lifecycle import (
     LifecycleSnapshotIdentity,
     snapshots_match,
 )
