@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **The durable sell fallback lives inside DCA.** The limit-to-market sell
+  fallback workflow moved from a top-level service module into
+  `service/dca/sell_fallback.py`, internal to the DCA engine and used only
+  by its order lifecycle. Only `__init__.py` and `runtime_services.py`
+  remain at the `service/` root. Fallback behavior, durable intent handling,
+  and exchange submission counts are unchanged.
 - **Shared infrastructure lives in one package with a single public door.**
   The database lifecycle and SQLite resilience helpers, the schema
   migration runner, the minimum-supported-version preflight, the SQLite

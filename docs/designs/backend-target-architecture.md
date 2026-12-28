@@ -165,7 +165,7 @@ backend/
     infra/                              shared infrastructure (8 files → 8 modules, Phase 5j)
       database.py  schema_migrations.py  msv.py  sqlite_timestamps.py
       redis.py  websocket_fanout.py  origin_policy.py  work_queue.py
-    dca/                                UNCHANGED package (+ sell_fallback.py joins)
+    dca/                                package (17 files, incl. sell_fallback.py — Phase 5 closeout)
     accumulation/                       UNCHANGED package
 ```
 
@@ -615,9 +615,10 @@ review remain Phase 6 slices.
 
 ### Mode engines + joiner
 
-`service/dca/` (16 modules) and `service/accumulation/` (48 modules) keep their
-packages unchanged. `sell_fallback_workflow.py` (154; only `dca/order_lifecycle`
-imports it) → `service/dca/sell_fallback.py` (rides the DCA-adjacent slice).
+`service/dca/` (17 files) and `service/accumulation/` (48 modules) keep their
+packages. Phase 5 closeout moved `sell_fallback_workflow.py` (174 lines;
+only `dca/order_lifecycle` imports it) 1:1 to `service/dca/sell_fallback.py`,
+internal to DCA with no forwarding module and no coverage-floor move.
 
 ## Dependency rules
 
@@ -886,13 +887,16 @@ contain multiple slices; the TODO entries schedule them.
    `codex/phase-5i-operations`. Slice 5j (`infra`, 8 files moved 1:1
    with `background_work_queue.py` renamed to `work_queue.py` + lazy
    surface, ★85 floor migrated to `infra/schema_migrations.py`) landed
-   on `codex/phase-5j-infra`.
+   on `codex/phase-5j-infra`. Phase 5 closeout moved
+   `sell_fallback_workflow.py` 1:1 to `dca/sell_fallback.py` (no coverage
+   floor) on `codex/phase-5-dca-sell-fallback`, leaving only
+   `__init__.py` and `runtime_services.py` at the `service/` root.
    Planned order: `config` (7, ★72) →
   `marketdata` (9, ★76) → `signals` (5, ★77) → `strategies` (9, ★76/★67) →
   `ledger` (2) → `orchestration` (4; D5) → `autopilot` (10, ★95/★90/★71) →
   `analytics` (6) → `operations` (3) → `infra` (8, ★85). One slice per
   context (move + floor + guard); re-orderable via TODOS.
-  `sell_fallback_workflow.py` → `dca/` rides here. 2026-12-19 follow-ups:
+  2026-12-19 follow-ups:
   `orchestration` lands after `strategies`/`ledger` (its orchestrator reads
   target those contexts; the watcher modules moved out of the marketdata
   slice per D5); the `strategies` slice defines the context's public surface

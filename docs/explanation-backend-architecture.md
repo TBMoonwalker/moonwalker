@@ -39,7 +39,7 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                                |
   service/dca/                   service/accumulation/               service/orders/
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
-   16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
+   17 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
         |                                |                       + 3 flat
         |                                |                       service/*.py
@@ -121,10 +121,12 @@ they do not own business logic.
 
 This is where the weight is, and it is split fourteen ways:
 
-- **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
+- **`service/dca/`** (17 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),
   `finalization.py` (persistence + closed-trade stats), and the limit /
-  fallback / sell-policy / dust modules. See
+  fallback / sell-policy / dust modules, including `sell_fallback.py` (the
+  durable limit-to-market fallback, internal to DCA and used only by
+  `order_lifecycle.py`; moved here in Phase 5 closeout). See
   [How a ticker becomes a DCA order](explanation-dca-trading.md).
 - **`service/accumulation/`** (48 modules, 16,991 LOC) — the accumulation
   holdings lifecycle: `runtime.py` (orchestration), `custody.py`, `entry.py`,
@@ -289,15 +291,15 @@ This is where the weight is, and it is split fourteen ways:
   backfill edge into analytics; the `Database` split and backfill
   ownership review remain Phase 6. See the
   [backend target architecture](designs/backend-target-architecture.md).
-- **Three flat `service/*.py` modules** — `__init__.py`,
-  `runtime_services.py` (the composition root) and
-  `sell_fallback_workflow.py` (scheduled to move into `service/dca/`).
-  Every other module is packaged: the `ai_*` prefix group moved into
+- **Two flat `service/*.py` modules** — `__init__.py` and
+  `runtime_services.py` (the composition root). Every other module is
+  packaged: the `ai_*` prefix group moved into
   `service/autopilot/trust/` in Phase 5g, the analytics/replay
   modules into `service/analytics/` in Phase 5h, the backup and
-  log-viewing modules into `service/operations/` in Phase 5i, and
-  the infrastructure modules into `service/infra/` in Phase 5j. This
-  flat namespace was the backend's main structural pressure
+  log-viewing modules into `service/operations/` in Phase 5i, the
+  infrastructure modules into `service/infra/` in Phase 5j, and the
+  durable sell fallback into `service/dca/sell_fallback.py` in Phase 5
+  closeout. This flat namespace was the backend's main structural pressure
   point (see
   [Coupling and the flat namespace](#coupling-and-the-flat-namespace)); the
   orders cluster was its first packaged slice.
@@ -445,7 +447,9 @@ backup and log-viewing modules into `service/operations/` (3 modules +
 lazy surface), bringing the flat count to 11. Phase 5j moved the eight
 flat infrastructure modules into `service/infra/` (8 modules + lazy
 surface), bringing the flat count to 3 (`__init__.py`,
-`runtime_services.py`, and `sell_fallback_workflow.py`). Re-run the scan
+`runtime_services.py`, and `sell_fallback_workflow.py`). Phase 5 closeout
+moved the sell fallback into `service/dca/sell_fallback.py`, bringing the
+flat count to 2 (`__init__.py` and `runtime_services.py`). Re-run the scan
 before citing current coupling counts.
 
 Two more coupling facts worth knowing before repackaging:

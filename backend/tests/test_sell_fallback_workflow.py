@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from service.dca.sell_fallback import DurableSellFallback
 from service.orders.placement.intents import PlacementIntentState
-from service.sell_fallback_workflow import DurableSellFallback
 
 
 @dataclass
