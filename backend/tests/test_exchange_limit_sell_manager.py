@@ -1,5 +1,7 @@
 """Tests for exchange limit sell manager."""
 
+from typing import cast
+
 import ccxt.async_support as ccxt
 import pytest
 from service.dca.limit_fills import DcaLimitSellManager as ExchangeLimitSellManager
@@ -422,7 +424,9 @@ class _PollExchange:
         item = self.fetch_queue.pop(0)
         if isinstance(item, Exception):
             raise item
-        return item  # type: ignore[return-value]
+        # Queue entries are dict payloads or exceptions; the runtime
+        # value is untyped.
+        return cast("dict[str, object]", item)
 
     async def cancel_order(self, _order_id: str, _symbol: str) -> None:
         self.cancel_calls += 1
