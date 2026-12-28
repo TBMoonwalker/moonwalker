@@ -17,7 +17,7 @@ from service.infra import WebSocketFanout
 from service.orders.contracts.order_persistence import (
     invalidate_analytics_overview_cache,
 )
-from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.contracts.symbols import normalize_order_symbol
 from service.runtime_services import runtime_service_proxy
 
 logging = helper.LoggerFactory.get_logger("logs/controller.log", "controller")

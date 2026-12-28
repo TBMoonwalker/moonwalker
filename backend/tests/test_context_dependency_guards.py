@@ -101,10 +101,8 @@ MEMBERS = {
         "orders.contracts.lifecycle",
         "orders.contracts.order_mutation_result",
         "orders.contracts.order_routing",
-        "orders.contracts.order_payloads",
-        "orders.contracts.order_requests",
-        "orders.contracts.order_intents",
-        "orders.contracts.order_close_context",
+        "orders.contracts.flow",
+        "orders.contracts.symbols",
         "orders.contracts.order_persistence",
         "orders.contracts.persistence_records",
     ],
@@ -428,12 +426,12 @@ def test_context_boundaries() -> None:
         ),
         # Phase 4 internal guards: admission depends on contracts, never the reverse.
         (
-            "service.orders.contracts.order_requests",
+            "service.orders.contracts.flow",
             "service.orders.admission.trading_controls",
         ),
         # Phase 4 internal guards: the admission package itself is also off limits to contracts.
         (
-            "service.orders.contracts.order_requests",
+            "service.orders.contracts.flow",
             "service.orders.admission",
         ),
         # Phase 4 internal guards: budget calculations stay independent of budget state.
@@ -470,7 +468,7 @@ def test_forbidden_edge(edge: Edge) -> None:
         # Phase 4 internal guards: admission -> contracts is the allowed direction.
         (
             "service.orders.admission.trading_controls",
-            "service.orders.contracts.order_requests",
+            "service.orders.contracts.symbols",
         ),
         # Phase 4 internal guards: budget state -> budget calculations is allowed.
         (
@@ -557,7 +555,7 @@ def test_relative_contracts_to_admission_import_resolves_and_fails() -> None:
     assert targets == {"service.orders.admission.trading_controls"}
     with pytest.raises(AssertionError, match="Unexpected dependencies"):
         _check_boundaries(
-            EXCEPTIONS | {("service.orders.contracts.order_requests", targets.pop())}
+            EXCEPTIONS | {("service.orders.contracts.flow", targets.pop())}
         )
 
 
@@ -648,6 +646,33 @@ def test_former_lifecycle_contract_modules_are_unmapped(former: str) -> None:
     reappears; seam=none (inventory and filesystem only — ``_owner`` maps
     any ``orders.contracts.*`` name through the subgroup fallback, so the
     inventory and file presence are the pin).
+    """
+    assert former not in OWNERS
+    assert former not in {
+        f"service.{member}" for members in MEMBERS.values() for member in members
+    }
+    assert not (BACKEND / Path(*former.split(".")).with_suffix(".py")).exists()
+
+
+@pytest.mark.parametrize(
+    "former",
+    [
+        "service.orders.contracts.order_payloads",
+        "service.orders.contracts.order_requests",
+        "service.orders.contracts.order_intents",
+        "service.orders.contracts.order_close_context",
+    ],
+)
+def test_former_flow_contract_modules_are_unmapped(former: str) -> None:
+    """Phase 6c consolidated the four flow modules into ``flow``/``symbols``.
+
+    Value: protects=the retired ``order_payloads``/``order_requests``/
+    ``order_intents``/``order_close_context`` paths from returning as
+    forwarding or duplicate modules; fails_when=any former name rejoins
+    the inventory or its file reappears; seam=none (inventory and
+    filesystem only — ``_owner`` maps any ``orders.contracts.*`` name
+    through the subgroup fallback, so the inventory and file presence
+    are the pin).
     """
     assert former not in OWNERS
     assert former not in {

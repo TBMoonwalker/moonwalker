@@ -47,7 +47,7 @@ from service.infra.schema_migrations import (
     bootstrap_sqlite_migration_ledger,
 )
 from service.ledger import Trades
-from service.orders.contracts.order_payloads import (
+from service.orders.contracts.flow import (
     build_manual_buy_open_trade_payload,
     build_manual_buy_trade_payload,
 )

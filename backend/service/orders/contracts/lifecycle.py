@@ -14,7 +14,7 @@ from typing import Any
 from uuid import UUID
 
 import model
-from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.contracts.symbols import normalize_order_symbol
 from service.orders.maintenance import (
     TradingMaintenanceBarrier,
     trading_maintenance_barrier,

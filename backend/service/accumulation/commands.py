@@ -13,7 +13,7 @@ from service.accumulation.contracts import (
     AccumulationStateError,
     canonical_decimal,
 )
-from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.contracts.symbols import normalize_order_symbol
 
 if TYPE_CHECKING:
     from model import AccumulationLifecycleOperation

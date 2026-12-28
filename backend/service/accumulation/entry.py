@@ -25,7 +25,7 @@ from service.accumulation.lifecycle import (
 )
 from service.accumulation.staged_entry import StagedEntryCommand, stage_entry_command
 from service.orders.admission.trading_controls import is_global_trading_paused
-from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.contracts.symbols import normalize_order_symbol
 from service.signals import get_active_open_symbols, pending_admission_boundary
 from service.strategies import load_accumulation_strategy_version
 

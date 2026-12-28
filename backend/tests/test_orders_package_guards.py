@@ -288,6 +288,123 @@ def test_contracts_lifecycle_consumers_first_import(tmp_path: Path) -> None:
     assert stdout == "lifecycle-consumers-first-ok"
 
 
+FLOW_NAMES = [
+    "ManualBuyAddRequest",
+    "UnsellableRemainderContext",
+    "UnsellableStatusSnapshot",
+    "build_buy_monitor_payload",
+    "build_buy_trade_payload",
+    "build_closed_trade_payloads",
+    "build_final_sell_executions",
+    "build_manual_buy_open_trade_payload",
+    "build_manual_buy_order_intent",
+    "build_manual_buy_trade_payload",
+    "build_manual_sell_order_intent",
+    "build_unsellable_remainder_context",
+    "build_unsellable_status_snapshot",
+    "calculate_trade_duration",
+    "parse_manual_buy_add_request",
+    "parse_positive_float",
+]
+
+
+def test_contracts_flow_first_import(tmp_path: Path) -> None:
+    """Phase 6c: importing the merged flow must not load mode engines.
+
+    Value: protects=``service.orders.contracts.flow`` from growing a
+    module-level import of a mode engine (or admission/placement) that
+    would create a cycle; fails_when=importing flow loads dca/accumulation
+    or any exported name resolves to a retired module; why_new=the four
+    flow modules were separate import targets, so a merged module needs
+    its own isolation probe; seam=fresh-process probe; no_claim=runtime
+    wiring beyond module identity.
+    """
+    checks = "\n".join(
+        f"assert getattr(flow, {name!r}).__module__ == "
+        f"'service.orders.contracts.flow', {name!r}"
+        for name in FLOW_NAMES
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.orders.contracts import flow\n"
+        "from service.orders.contracts import symbols\n"
+        "assert flow.normalize_order_symbol is symbols.normalize_order_symbol\n"
+        f"{checks}\n"
+        "assert 'service.orders.contracts.persistence_records' in sys.modules\n"
+        "assert 'service.orders.exchange.evidence_types' in sys.modules\n"
+        "assert not any(n.startswith('service.dca') for n in sys.modules)\n"
+        "assert not any(n.startswith('service.accumulation') "
+        "for n in sys.modules)\n"
+        "assert not any(n.startswith('service.orders.admission') "
+        "for n in sys.modules)\n"
+        "assert not any(n.startswith('service.orders.placement') "
+        "for n in sys.modules)\n"
+        "print('flow-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "flow-first-ok"
+
+
+def test_evidence_alone_does_not_load_flow(tmp_path: Path) -> None:
+    """Phase 6c: evidence types resolve symbols without loading flow.
+
+    Value: protects=the cycle-safe ``symbols`` leaf against evidence
+    regrowing a flow import (``flow`` imports evidence types, so the
+    reverse edge would cycle); fails_when=importing evidence loads flow
+    or lifecycle; why_new=the pre-6c evidence -> order_requests edge
+    forced the leaf split, so the isolation needs its own pin; seam=
+    fresh-process probe; no_claim=runtime wiring beyond module identity.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.orders.exchange import evidence_types\n"
+        "from service.orders.contracts import symbols\n"
+        "assert evidence_types.normalize_order_symbol is "
+        "symbols.normalize_order_symbol\n"
+        "assert 'service.orders.contracts.flow' not in sys.modules\n"
+        "assert 'service.orders.contracts.lifecycle' not in sys.modules\n"
+        "print('evidence-alone-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "evidence-alone-ok"
+
+
+def test_contracts_flow_consumers_first_import(tmp_path: Path) -> None:
+    """Phase 6c: consumers importing first still share one flow/symbols.
+
+    Value: protects=DCA, exchange evidence and lifecycle consumers from
+    resolving flow symbols (or the symbol normalizer) from different
+    modules depending on import order; fails_when=a consumer binds a
+    retired module or a distinct normalize_order_symbol; seam=
+    fresh-process probe; no_claim=exchange or database behavior.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.dca import dust as dca_dust\n"
+        "from service.dca import finalization as dca_finalization\n"
+        "from service.orders.exchange import evidence_types\n"
+        "from service.orders.contracts import flow, lifecycle, symbols\n"
+        "assert dca_finalization.build_closed_trade_payloads is "
+        "flow.build_closed_trade_payloads\n"
+        "assert dca_finalization.build_buy_trade_payload is "
+        "flow.build_buy_trade_payload\n"
+        "assert dca_dust.build_unsellable_status_snapshot is "
+        "flow.build_unsellable_status_snapshot\n"
+        "assert dca_dust.build_unsellable_remainder_context is "
+        "flow.build_unsellable_remainder_context\n"
+        "assert evidence_types.normalize_order_symbol is "
+        "symbols.normalize_order_symbol\n"
+        "assert lifecycle.normalize_order_symbol is "
+        "symbols.normalize_order_symbol\n"
+        "assert flow.normalize_order_symbol is symbols.normalize_order_symbol\n"
+        "from service.orders.contracts import order_persistence\n"
+        "assert 'service.orders.contracts.flow' in sys.modules\n"
+        "print('flow-consumers-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "flow-consumers-first-ok"
+
+
 def test_public_surface_is_curated() -> None:
     """The surface exports the cross-context entry points, nothing else."""
     assert PUBLIC_SURFACE == CURATED_SURFACE

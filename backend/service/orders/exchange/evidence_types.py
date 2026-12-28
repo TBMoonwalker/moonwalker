@@ -7,7 +7,7 @@ from decimal import Decimal, localcontext
 from typing import Any, NotRequired, Self, TypedDict
 
 from helper.utils import canonical_json
-from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.contracts.symbols import normalize_order_symbol
 from service.trading import canonical_decimal as bounded_decimal
 
 
@@ -169,6 +169,7 @@ class SoldCheckStatus(TypedDict, total=False):
     """Normalized completed sell payload for close processing."""
 
     type: str
+    ordertype: str
     sell: bool
     total_cost: float
     actual_pnl: Any

@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 from service.dca.order_lifecycle import DcaOrderLifecycle
-from service.orders.contracts.order_intents import (
+from service.orders.contracts.flow import (
     build_manual_buy_order_intent,
     build_manual_sell_order_intent,
 )
@@ -55,6 +55,24 @@ def test_build_manual_buy_order_intent_counts_existing_safety_orders() -> None:
         "so_percentage": -7.25,
         "side": "buy",
     }
+
+
+def test_build_manual_buy_order_intent_without_safetyorders_starts_at_first() -> None:
+    """Value: protects=build_manual_buy_order_intent's ``or []``
+    fallback for a missing/None safetyorders list, so the first
+    safety order is numbered 1; fails_when=a missing key raises
+    KeyError or the fallback counts None as an order;
+    why_new=prior direct and integration cases both supplied a
+    non-empty safetyorders list; seam=none; no_claim=non-dict
+    safetyorders entries (len() only)."""
+    for trades in (
+        {"direction": "long", "bot": "asap_ETH/USDT"},
+        {"direction": "long", "bot": "asap_ETH/USDT", "safetyorders": None},
+        {"direction": "long", "bot": "asap_ETH/USDT", "safetyorders": []},
+    ):
+        order = build_manual_buy_order_intent("ETH/USDT", 50.0, trades, -7.25)
+        assert order["order_count"] == 1
+        assert order["safetyorder"] is True
 
 
 @pytest.mark.asyncio

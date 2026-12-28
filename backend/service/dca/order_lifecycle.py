@@ -41,22 +41,22 @@ from service.ledger import Trades, TradeStateUnavailableError
 from service.orders.admission.capital_budget import CapitalBudgetService
 from service.orders.admission.delisting_protection import DelistingProtectionService
 from service.orders.admission.trading_controls import evaluate_buy_like_gate
+from service.orders.contracts.flow import (
+    build_manual_buy_open_trade_payload,
+    build_manual_buy_order_intent,
+    build_manual_buy_trade_payload,
+    build_manual_sell_order_intent,
+    parse_manual_buy_add_request,
+    parse_positive_float,
+)
 from service.orders.contracts.lifecycle import (
     LifecycleSnapshotIdentity,
     lifecycle_mutation_coordinator,
     snapshots_match,
 )
-from service.orders.contracts.order_intents import (
-    build_manual_buy_order_intent,
-    build_manual_sell_order_intent,
-)
 from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
-)
-from service.orders.contracts.order_payloads import (
-    build_manual_buy_open_trade_payload,
-    build_manual_buy_trade_payload,
 )
 from service.orders.contracts.order_persistence import (
     persist_closed_trade,
@@ -64,12 +64,8 @@ from service.orders.contracts.order_persistence import (
     persist_tp_limit_arming,
     persist_tp_limit_cancellation,
 )
-from service.orders.contracts.order_requests import (
-    normalize_order_symbol,
-    parse_manual_buy_add_request,
-    parse_positive_float,
-)
 from service.orders.contracts.order_routing import OrderLifecycleRouting
+from service.orders.contracts.symbols import normalize_order_symbol
 from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.capabilities import (
     ExchangePostSubmissionFailure,

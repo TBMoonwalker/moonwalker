@@ -43,6 +43,14 @@ All notable changes to Moonwalker are documented in this file.
   DCA order lifecycle. Only `__init__.py` and `runtime_services.py`
   remain at the `service/` root. Fallback behavior, durable intent
   handling, and exchange submission counts are unchanged.
+- **Order flow helpers live in one module.** The request parsing, manual
+  order intents, buy and close payloads, execution records, and
+  unsellable-remainder handling that used to be spread across four
+  contract modules now live together in `orders/contracts/flow.py`,
+  with the symbol normalizer in a dependency-free `symbols.py` leaf so
+  evidence and lifecycle code can use it without loading the flow
+  module. Every moved helper is unchanged, and the dependency guards
+  now reject the retired module names explicitly.
 - **Shared infrastructure lives in one package with a single public door.**
   The database lifecycle and SQLite resilience helpers, the schema
   migration runner, the minimum-supported-version preflight, the SQLite

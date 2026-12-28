@@ -14,7 +14,7 @@ from service.orders.contracts.lifecycle import (
     lifecycle_mutation_coordinator,
     load_lifecycle_route,
 )
-from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.contracts.symbols import normalize_order_symbol
 from tortoise.transactions import in_transaction
 
 logging = helper.LoggerFactory.get_logger(

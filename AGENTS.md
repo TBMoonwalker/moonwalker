@@ -320,6 +320,8 @@ target placement; refactor slices follow the migration plan.
   `manual_orders.py`, `maintenance.py` and `monitoring.py`;
   Phase 6a: `orders/exchange/orders.py` consolidated order managers;
    Phase 6b: `orders/contracts/lifecycle.py` consolidated lifecycle contracts;
+   Phase 6c: `orders/contracts/flow.py` (+ `symbols.py` leaf) consolidated
+   order flow contracts;
    with a lazy
   public surface), and the packaged `autopilot/` context (Phase 5g:
   `mode.py`, `mode_runtime.py`, `green_phase.py`,

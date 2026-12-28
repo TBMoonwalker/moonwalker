@@ -11,7 +11,7 @@ from logging import Logger
 from typing import Any
 
 from service.ledger import Trades
-from service.orders.contracts.order_close_context import (
+from service.orders.contracts.flow import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
 )

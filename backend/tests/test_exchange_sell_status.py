@@ -81,7 +81,7 @@ def test_combine_carries_market_leg_reference_price() -> None:
     """Unsellable rechecks must value the remainder at the market
     leg's price (100), not the blended average (99.5): the
     classification was made at the market price."""
-    from service.orders.contracts.order_close_context import (
+    from service.orders.contracts.flow import (
         build_unsellable_status_snapshot,
     )
 
