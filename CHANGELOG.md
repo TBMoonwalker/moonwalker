@@ -44,8 +44,8 @@ All notable changes to Moonwalker are documented in this file.
   a single package with one lazy public surface exposing only the backup and
   log-viewer services, so callers reach operations services through one
   import path and the boundaries between contexts are enforced by tests. The
-  `run.log` source now anchors to the repository root instead of the log
-  directory, so setting a custom log directory never moves it. Backup
+  `run.log` source now anchors to a shared repository-root constant instead
+  of a depth-based path, so the move does not relocate it. Backup
   export, classification, restore, and log-reading behavior are unchanged.
 - **Analytics lives in one package with a single public door.** The overview,
   performance, backtest, replay, repair-queue, and trade-replay indicator
