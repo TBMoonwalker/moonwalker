@@ -2,93 +2,122 @@
 
 ## Next up
 
-### Backend refactor Phase 5i — operations
+### Backend refactor Phase 5j — infrastructure
 
-**Implemented** on `codex/phase-5i-operations` from `a7d9d096` (focused
-verification: 578 tests pass — the 560-test baseline plus 3 new
-log-discovery and 15 new package-guard tests; ruff, mypy and isort clean;
-the full `MOONWALKER_RUN_E2E=1 ./ci.sh` gate, PR, merge SHA and CI/CodeQL
-records remain for the ship step).
-Package backup, restore and log viewing in one behavior-preserving PR.
-Keep the [API contracts](docs/api.md) and
-[accumulation recovery rules](docs/accumulation.md#backup-and-restore) unchanged.
+**Implemented** on `codex/phase-5j-infra` from `ee57dae6` (focused
+verification: 860 tests pass — the 843-test baseline plus 17 new
+package-guard tests; full backend suite: 3,814 passed, 9 skipped;
+ruff, mypy and isort clean; the full `MOONWALKER_RUN_E2E=1 ./ci.sh`
+gate, PR, merge SHA and CI/CodeQL records remain for the ship step).
+Move the eight infrastructure modules in one behavior-preserving PR.
+Follow the [approved mapping](docs/designs/backend-target-architecture.md#module-mapping).
+Keep `runtime_services.py` at the composition root. Defer the Database
+split and review of replay backfill ownership to Phase 6.
 
-**Proposed Phase 5i layout** — The [target map](docs/designs/backend-target-architecture.md#module-mapping)
-shows two final modules. The migration schedule assigns backup consolidation
-to Phase 6. Keep the vintage checks separate until then.
-
-| From `backend/service/` | To `backend/service/operations/` | Responsibility |
+| From `backend/service/` | To `backend/service/infra/` | Behavior to preserve |
 | --- | --- | --- |
-| `backup_restore.py` | `backup.py` | Export, read-only classification, validation and restore |
-| `backup_vintage.py` | `backup_vintage.py` | Detect legacy campaign rows and affected symbols |
-| `log_viewer.py` | `logs.py` | Allowlisted log discovery, cursor reads and downloads |
+| `database.py` | `database.py` | Initialization order, SQLite retries, transaction boundaries and replay backfill |
+| `schema_migrations.py` | `schema_migrations.py` | Ledger bootstrap, migration ordering and failure recording |
+| `msv.py` | `msv.py` | Minimum supported version preflight, shared baseline and floor marker |
+| `sqlite_timestamps.py` | `sqlite_timestamps.py` | Mixed timestamp normalization and query ordering |
+| `redis.py` | `redis.py` | Shared server lifetime, client identity and scoped config channel |
+| `websocket_fanout.py` | `websocket_fanout.py` | Multi-client delivery and current-state projection |
+| `origin_policy.py` | `origin_policy.py` | HTTP and WebSocket origin decisions |
+| `background_work_queue.py` | `work_queue.py` | Bounded admission, worker lifecycle and shutdown |
 
-#### Phase 5i execution plan
+#### Phase 5j execution plan
 
 1. [x] **Pin the baseline.** Run the commands below and save the dependency
-   matrix. Inventory imports, string patches, documentation paths and
-   `__file__` usage. Add a regression to `test_log_viewer.py` that checks
-   the real `DEFAULT_LOG_SOURCES` before moving files. Run in fresh processes
-   from an unrelated working directory with the log override unset and set.
-2. [x] **Move the three files** with `git mv` per the table. Use a sibling
-   import for the vintage helpers. Add a lazy `service.operations` surface
-   exposing `BackupService` and `LogViewerService` with matching `__all__`,
-   `TYPE_CHECKING` and `_LAZY_EXPORTS`. Keep accumulation backup logic,
-   placement intent handling and database migrations with their current
-   owners. Leave no flat forwarding modules.
-3. [x] **Preserve log discovery in the same change.** The current
-   `Path(__file__).resolve().parents[2]` in the viewer would point at
-   `backend/` after the move. Anchor the repository root at a stable
-   location such as `helper/logger.py` and reuse that root for `run.log`.
-   Keep the other 19 paths under `helper.logger.LOG_DIR`. The override
-   must never relocate `run.log`. Repeat the discovery test from step 1.
-4. [x] **Switch callers.** Update both imports in `service/runtime_services.py`
-   to use the public package. Retarget test aliases, constants, log result
-   types and `Config.instance` patches in the backup and accumulation suites.
-   Update the vintage helper reference in `service/database.py`. Check for
-   stale module paths without renaming controller routes or service fields.
-5. [x] **Guard ownership.** Set `MEMBERS["operations"]` in
-   `test_context_dependency_guards.py` to `operations.backup`,
-   `operations.backup_vintage` and `operations.logs`. Preserve the two
-   entry → operations module pairs and compare all outgoing edges. Keep
-   `EXCEPTIONS` empty and add no cycles. Model `test_operations_package_guards.py`
-   on the analytics guards. Verify cold imports, export identity, typing
-   parity and rejection of deep imports by external production callers.
-6. [ ] **Verify and close.** Append `backend/tests/test_operations_package_guards.py`
-   to the pytest arguments below and repeat all checks. No per-file coverage
-   floor moves. Check the existing ratchet, update the architecture map,
-   [current architecture](docs/explanation-backend-architecture.md) and
-   `AGENTS.md` log location and package references. Run
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before Phase 5j (infra).
+   matrix. Inventory direct, local and string imports, subprocess scripts,
+   test aliases and `__file__` anchors. Identify the symbols production
+   callers need. Preserve the [migration procedure](docs/howto-add-migrations.md).
+2. [x] **Move the eight files** with `git mv` per the table. Use sibling
+   imports for the database's MSV and migration helpers. Build a lazy
+   `service.infra` API with matching `__all__`, `TYPE_CHECKING` and
+   `_LAZY_EXPORTS`. Keep one owner for the MSV baseline, `redis_client`
+   and `CONFIG_CHANNEL`. Leave no flat forwarding modules.
+3. [x] **Switch all callers.** Route app, controllers and service contexts
+   through the public package. Include SQLite write helpers, timestamp SQL,
+   config pub/sub, AI work and replay repair queues. Retarget patches at
+   their lookup sites, especially `service.database.*` strings in
+   `test_database_init_regression.py`. Update both the module alias and
+   the embedded launcher in `test_shared_redis.py`. Keep its fake socket
+   server isolated from the machine's Redis instance.
+4. [x] **Guard the boundary.** Replace the flat `MEMBERS["infra"]` entries
+   in `test_context_dependency_guards.py` with the eight dotted owners,
+   including `infra.work_queue`. Compare the matrix. Preserve the existing
+   infra → analytics backfill edge and four analytics → infra pairs.
+   Keep `EXCEPTIONS` empty and add no cycles. Model
+   `test_infra_package_guards.py` on `test_operations_package_guards.py`.
+   Verify cold imports, both database/analytics import orders, export
+   identity, typing parity and rejection of deep external production imports.
+5. [x] **Move the coverage floor and verify.** Transfer the **85%** branch
+   floor in `scripts/check_coverage_thresholds.py` from
+   `backend/service/schema_migrations.py` to
+   `backend/service/infra/schema_migrations.py`. Append
+   `backend/tests/test_infra_package_guards.py` to the pytest arguments
+   below and repeat all checks. Verify the cases below and the coverage ratchet.
+6. [ ] **Update references and ship.** Search for stale paths. Update the
+   target map, [current architecture](docs/explanation-backend-architecture.md),
+   [development guide](docs/development.md), migration guide and `AGENTS.md`.
+   Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record
+   the PR, merge SHA and green main CI and CodeQL.
 
-**Acceptance checks** — Use isolated SQLite fixtures and temporary logs.
+**Acceptance checks**
 
-- [ ] Classification performs no writes. Malformed input, campaign residue
-  and tampered recovery manifests are rejected before destructive writes.
-- [ ] Config-only restore keeps trades. Full restore preserves accumulation
-  ownership and balances, restores terminal intents, quarantines pending
-  intents and clears stale tickers. Preserve forced pause and dry-run mode.
-- [ ] All 20 log sources retain their names and labels. The run source
-  resolves to the repository's `run.log` in both environments. Verify cursor
-  offsets, incomplete lines, backfill, rotation, missing files and allowlisted
-  downloads through the viewer and monitoring tests.
+- [x] Verify fresh, legacy and pruned databases with `test_msv_preflight.py`,
+  `test_schema_migrations.py` and `test_database_init_regression.py`.
+  Preserve the preflight decision, marker timing and restart behavior.
+- [x] Verify the launcher can exit while the shared server remains available.
+  Use `test_shared_redis.py`, `test_app_startup.py` and `test_ai_work_queue.py`
+  to check process and worker lifetimes. Include replay archive repair.
+- [x] Run `test_origin_policy.py`, `test_websocket_fanout.py` and
+  `test_accumulation_status_events.py` to verify origin rejection and
+  simultaneous updates to two dashboard clients.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-The baseline on `a7d9d096` passed 560 tests before the move.
+The baseline on `ee57dae6` passed 843 tests with local loopback available.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" PYTEST_ASYNCIO_MODE=auto \
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 ./.venvs/dev/bin/python scripts/run_pytest.py \
-    -p pytest_asyncio.plugin -q -rs backend/tests/test_backup_*.py \
-    backend/tests/test_accumulation_{backup,execution}.py backend/tests/test_csv_signal_basis.py \
-    backend/tests/test_{log_viewer,monitoring,litestar_migration_regressions}.py \
-    backend/tests/test_{app_startup,runtime_services,context_dependency_guards}.py
+    -p pytest_asyncio.plugin -q -rs backend/tests/test_{database_init_regression,schema_migrations,msv_preflight}.py \
+    backend/tests/test_{shared_redis,origin_policy,websocket_fanout,ai_work_queue}.py \
+    backend/tests/test_{app_startup,monitoring,trade_replay_archive,analytics_package_guards}.py \
+    backend/tests/test_accumulation_{accounting,api,execution,status_events,strategy}.py \
+    backend/tests/test_{csv_signal_basis,signal_csv_signal,order_mutation_result}.py \
+    backend/tests/test_manual_orders_{exposure,schema}.py \
+    backend/tests/test_{sell_fallback_workflow,context_dependency_guards}.py \
+    backend/tests/test_infra_package_guards.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+#### Phase 5 closeout — DCA sell fallback
+
+- [ ] In a separate DCA PR, move `service/sell_fallback_workflow.py` to
+  `service/dca/sell_fallback.py`. Update `dca/order_lifecycle.py` and
+  `test_sell_fallback_workflow.py`. Replace the flat ownership entry in
+  `MEMBERS["dca"]` with `dca.sell_fallback`. Keep the dependency one-way
+  from DCA to orders. Verify zero-fill rejection and filled market-leg
+  handling with the fallback tests, durable placement tests and matrix.
+- [ ] Before closing Phase 5, verify the only top-level service Python files
+  are `__init__.py` and `runtime_services.py`. Record green merge checks and
+  reconcile the target map before planning Phase 6.
+
+### Backend refactor Phase 5i — operations
+
+**Complete** — [PR #258](https://github.com/TBMoonwalker/moonwalker/pull/258)
+merged at `ee57dae6`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52244230398)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52244230594)
+passed on `main`.
+
+Backup, vintage checks and log viewing now live under
+`backend/service/operations/`. The run log uses `helper.logger.REPO_ROOT`
+and service logs use `helper.logger.LOG_DIR`. Backup consolidation remains
+scheduled for Phase 6.
 
 ### Backend refactor Phase 5h — analytics
 
