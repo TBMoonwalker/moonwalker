@@ -39,6 +39,14 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Backup, restore, and log viewing live in one package with a single public
+  door.** The backup/restore, backup-vintage, and log-viewer modules are now
+  a single package with one lazy public surface exposing only the backup and
+  log-viewer services, so callers reach operations services through one
+  import path and the boundaries between contexts are enforced by tests. The
+  `run.log` source now anchors to the repository root instead of the log
+  directory, so setting a custom log directory never moves it. Backup
+  export, classification, restore, and log-reading behavior are unchanged.
 - **Analytics lives in one package with a single public door.** The overview,
   performance, backtest, replay, repair-queue, and trade-replay indicator
   modules are now a single package with one lazy public surface, so callers

@@ -41,7 +41,7 @@ trusting a specific count after large changes; the method is recorded under
   (Dynamic DCA engine,           (accumulation holdings               (placement durability +
    16 modules, 10.3k)             lifecycle, 48 mods, 17k)            exchange transport;
         |                                |                             Wave 1 packages)
-        |                                |                       + ~14 flat
+        |                                |                       + ~11 flat
         |                                |                       service/*.py
         |                                |                       (...)
         |                                |                       + service/trading/
@@ -70,6 +70,9 @@ trusting a specific count after large changes; the method is recorded under
         |                                |                          lazy public surface)
         |                                |                       + service/analytics/
         |                                |                         (Phase 5h package,
+        |                                |                          lazy public surface)
+        |                                |                       + service/operations/
+        |                                |                         (Phase 5i package,
         |                                |                          lazy public surface)
         +-------- PlacementWorkflow + shared orders/exchange transport --------+
                                          |
@@ -113,7 +116,7 @@ they do not own business logic.
 
 ### `service/` — the business-logic layer
 
-This is where the weight is, and it is split twelve ways:
+This is where the weight is, and it is split thirteen ways:
 
 - **`service/dca/`** (16 modules, 10,292 LOC) — the Dynamic DCA engine:
   `engine.py` (decision engine), `order_lifecycle.py` (execution lifecycle),

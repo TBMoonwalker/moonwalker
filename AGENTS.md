@@ -293,7 +293,7 @@ target placement; refactor slices follow the migration plan.
   from `controller/`.
 - `backend/controller/` — REST API and WebSocket endpoints.
 - `backend/service/` — application services; mostly a flat namespace today
-  (~14 top-level modules, and the
+  (~11 top-level modules, and the
   schema migration ledger),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
   intents, calculations, and trade-mode configuration errors, with a lazy
