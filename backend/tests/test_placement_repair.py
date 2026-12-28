@@ -5814,14 +5814,14 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     # contract, not a guard), orders/placement/intents.py (the predicate —
     # the single guard derivation), orders/placement/recovery.py (the
     # recompute's marking scope — the T19/T25 decision, not a guard),
-    # orders/contracts/order_payloads.py and
+    # orders/contracts/flow.py and
     # orders/contracts/order_persistence.py (the trade-ledger role
     # classification — persistence, not a guard).
     documented = {
         "orders/manual_orders.py",
         "orders/placement/intents.py",
         "orders/placement/recovery.py",
-        "orders/contracts/order_payloads.py",
+        "orders/contracts/flow.py",
         "orders/contracts/order_persistence.py",
     }
     readers: set[str] = set()

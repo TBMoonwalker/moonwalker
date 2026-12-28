@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from service.orders.contracts.order_payloads import (
+from service.orders.contracts.flow import (
     build_buy_monitor_payload,
     build_buy_trade_payload,
     build_closed_trade_payloads,
@@ -93,6 +93,153 @@ def test_calculate_trade_duration_returns_json_payload() -> None:
     assert duration == '{"days": 0, "hours": 0, "minutes": 1, "seconds": 30}'
 
 
+def test_calculate_trade_duration_decomposes_days_hours_minutes_seconds() -> None:
+    """Value: protects=calculate_trade_duration's divmod decomposition
+    across all four units; fails_when=days and hours are swapped or
+    seconds are not split into minutes; why_new=the only prior case
+    (90_000 ms) has days=0 and hours=0, so a swapped decomposition
+    passed; seam=none; no_claim=negative durations (timedelta.days
+    normalization is pre-existing and unpinned)."""
+    assert (
+        calculate_trade_duration(0, ((1 * 24 + 2) * 60 + 3) * 60_000 + 4_000)
+        == '{"days": 1, "hours": 2, "minutes": 3, "seconds": 4}'
+    )
+    assert calculate_trade_duration(0, 3_661_000) == (
+        '{"days": 0, "hours": 1, "minutes": 1, "seconds": 1}'
+    )
+
+
+def test_final_sell_executions_synthesized_uses_status_fallbacks() -> None:
+    """Value: protects=synthesized final-sell executions carrying
+    metadata_json, base_fee precedence over amount_fee, an explicit
+    ordersize, order id/type, and the closed_at timestamp fallback;
+    fails_when=any fallback field is dropped or fee precedence is
+    reversed; why_new=the prior synthesized case set none of these
+    fields, so dropping them all passed; seam=none;
+    no_claim=price-derived ordersize (pinned by the prior case)."""
+    closed_at = datetime(2026, 8, 2, tzinfo=timezone.utc)
+    result = build_final_sell_executions(
+        {
+            "symbol": "BTC/USDC",
+            "total_amount": 0.5,
+            "price": 110.0,
+            "ordersize": 60.0,
+            "base_fee": 0.11,
+            "amount_fee": 0.99,
+            "orderid": "sell-42",
+            "ordertype": "limit",
+            "metadata_json": '{"fill": "market"}',
+            "strategy_name": "EMA Swing",
+        },
+        closed_at=closed_at,
+    )
+
+    assert result == [
+        {
+            "symbol": "BTC/USDC",
+            "side": "sell",
+            "role": "final_sell",
+            "metadata_json": '{"fill": "market"}',
+            "timestamp": str(int(closed_at.timestamp() * 1000)),
+            "price": 110.0,
+            "amount": 0.5,
+            "ordersize": 60.0,
+            "fee": 0.11,
+            "order_id": "sell-42",
+            "order_type": "limit",
+            "strategy_name": "EMA Swing",
+            "strategy_slug": None,
+            "strategy_version": None,
+        }
+    ]
+    # amount_fee is used only when base_fee is absent.
+    fallback = build_final_sell_executions(
+        {"symbol": "BTC/USDC", "total_amount": 0.5, "price": 110.0, "amount_fee": 0.07},
+        closed_at=closed_at,
+    )
+    assert fallback[0]["fee"] == 0.07
+    assert "metadata_json" not in fallback[0]
+
+
+def test_build_manual_buy_open_trade_payload_zero_tp_and_existing_so_count_wins() -> (
+    None
+):
+    """Value: protects=build_manual_buy_open_trade_payload's falsy
+    tp_percent guard (tp_price stays 0.0) and max() so_count (an
+    existing higher so_count is not overwritten by order_count);
+    fails_when=tp_price is computed for tp_percent=0 or so_count is
+    set to order_count unconditionally; why_new=prior cases used
+    tp_percent=1.0 and order_count above the existing so_count;
+    seam=none; no_claim=zero-total average (covered by the falsy
+    guard in the same expression family)."""
+    payload = build_manual_buy_open_trade_payload(
+        open_trade={"so_count": 5, "amount": 1.0, "cost": 100.0},
+        amount=0.5,
+        ordersize=40.0,
+        order_count=2,
+        tp_percent=0.0,
+    )
+
+    assert payload["so_count"] == 5
+    assert payload["amount"] == 1.5
+    assert payload["cost"] == 140.0
+    assert payload["avg_price"] == 140.0 / 1.5
+    assert payload["tp_price"] == 0.0
+
+
+def test_build_buy_monitor_payload_exact_dict() -> None:
+    """Value: protects=build_buy_monitor_payload's full key set and
+    values, including that strategy_slug/strategy_version are
+    intentionally omitted; fails_when=a field is dropped, renamed,
+    or a strategy field leaks into the monitor payload;
+    why_new=the prior case asserted only four monitor fields;
+    seam=none; no_claim=trade-payload shape (pinned separately)."""
+    order_status = {
+        "timestamp": "1739400000000",
+        "ordersize": 25.0,
+        "fees": 0.001,
+        "precision": 8,
+        "amount_fee": 0.0,
+        "amount": 0.001,
+        "price": 25000.0,
+        "symbol": "BTC/USDT",
+        "orderid": "buy-1",
+        "botname": "asap_BTC/USDT",
+        "ordertype": "market",
+        "baseorder": True,
+        "safetyorder": False,
+        "order_count": 0,
+        "so_percentage": None,
+        "direction": "long",
+        "side": "buy",
+        "signal_name": "asap",
+        "strategy_name": "ema20_swing",
+        "strategy_slug": "ema20_swing",
+        "strategy_version": 3,
+        "timeframe": "15m",
+        "metadata_json": '{"entry_sizing":{"applied":true}}',
+    }
+
+    assert build_buy_monitor_payload(order_status) == {
+        "symbol": "BTC/USDT",
+        "side": "buy",
+        "timestamp": "1739400000000",
+        "ordersize": 25.0,
+        "price": 25000.0,
+        "amount": 0.001,
+        "bot": "asap_BTC/USDT",
+        "ordertype": "market",
+        "baseorder": True,
+        "safetyorder": False,
+        "order_count": 0,
+        "so_percentage": None,
+        "signal_name": "asap",
+        "strategy_name": "ema20_swing",
+        "timeframe": "15m",
+        "metadata_json": '{"entry_sizing":{"applied":true}}',
+    }
+
+
 def test_build_closed_trade_payloads_includes_partial_sell_proceeds() -> None:
     result = build_closed_trade_payloads(
         {
@@ -117,6 +264,46 @@ def test_build_closed_trade_payloads_includes_partial_sell_proceeds() -> None:
     assert payload["profit"] == 75.0
     assert monitor_payload["amount"] == 1.5
     assert monitor_payload["so_count"] == 2
+
+
+def test_build_closed_trade_payloads_zero_total_keeps_reported_values() -> None:
+    result = build_closed_trade_payloads(
+        {
+            "symbol": "BTC/USDC",
+            "total_cost": 0.0,
+            "total_amount": 0.0,
+            "price": 0.0,
+            "tp_price": 0.0,
+            "avg_price": 0.0,
+        },
+        so_count=0,
+        open_timestamp_ms=1_000.0,
+        closed_at=datetime(2026, 3, 13, 12, 0, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["payload"]["amount"] == 0.0
+    assert result["payload"]["profit"] == 0.0
+    assert result["payload"]["profit_percent"] == 0.0
+    assert result["payload"]["tp_price"] == 0.0
+    assert result["payload"]["avg_price"] == 0.0
+    assert result["payload"]["sell_executions"] == []
+
+
+def test_final_sell_executions_without_executions_and_nonpositive_amount() -> None:
+    assert (
+        build_final_sell_executions(
+            {"symbol": "BTC/USDC", "total_amount": 0.0},
+            closed_at=datetime(2026, 8, 2, tzinfo=timezone.utc),
+        )
+        == []
+    )
+    assert (
+        build_final_sell_executions(
+            {"symbol": "BTC/USDC", "total_amount": -1.0},
+            closed_at=datetime(2026, 8, 2, tzinfo=timezone.utc),
+        )
+        == []
+    )
 
 
 def test_build_closed_trade_payloads_stores_timezone_explicit_dates() -> None:

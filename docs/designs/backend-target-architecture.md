@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, and Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, and Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -143,11 +143,11 @@ backend/
     strategies/                         strategy computation (8 modules + lazy surface, Phase 5d)
       catalog.py  capability.py  ir.py  conditions.py  runtime.py
       persistence.py  charts.py  presets.py
-    orders/                             the shared order machinery (33 files)
+    orders/                             the shared order machinery (31 files)
       __init__.py                       lazy public surface
       placement/                        durability (6 files; 5 pinned floors)
       exchange/                         transport (11 files; 1 pinned floor)
-      contracts/                        mode-neutral order contracts (9 files, 3 floors)
+      contracts/                        mode-neutral order contracts (7 files, 3 floors)
       admission/                        capital + risk gates (4 files)
       manual_orders.py  maintenance.py  monitoring.py
     ledger/                             trade ledger (2 modules + lazy surface, Phase 5e)
@@ -433,7 +433,7 @@ consolidation, source total 3,586 LOC, 1 pinned floor migrated):
 
 `contracts/` — mode-neutral order contracts (Phase 3a landed 2026-12-20 on
 `codex/phase-3-orders`; the target column is the live path and the source
-column records the pre-move flat name; 9 files after the Phase 6b
+column records the pre-move flat name; 7 files after the Phase 6c
 consolidation, 3 pinned floors migrated):
 
 | Source (LOC) | Target |
@@ -441,18 +441,15 @@ consolidation, 3 pinned floors migrated):
 | `lifecycle_mutation.py` (77), `lifecycle_snapshot.py` (126), `lifecycle_routing.py` (145) | `orders/contracts/lifecycle.py` (333 LOC ★100; Phase 6b: consolidated into one module retaining the single process-wide `lifecycle_mutation_coordinator` and its maintenance barrier, the deterministic snapshot identity, and the authoritative ownership routing; `order_mutation_result` and `order_routing` stay separate) |
 | `order_mutation_result.py` (65) ★100 | `orders/contracts/order_mutation_result.py` |
 | `order_routing.py` (332) ★90 | `orders/contracts/order_routing.py` |
-| `order_payloads.py` (330) | `orders/contracts/order_payloads.py` |
-| `order_requests.py` (66) | `orders/contracts/order_requests.py` |
-| `order_intents.py` (45) | `orders/contracts/order_intents.py` |
-| `order_close_context.py` (198) | `orders/contracts/order_close_context.py` |
+| `order_payloads.py` (318), `order_requests.py` (66), `order_intents.py` (45), `order_close_context.py` (252) | `orders/contracts/flow.py` (642 LOC; Phase 6c: consolidated into one module retaining request parsing, manual intents, buy/close payloads, execution records and unsellable-remainder handling; the close-context duration calculation now calls the local `calculate_trade_duration`) and `orders/contracts/symbols.py` (16 LOC; Phase 6c: dependency-free `normalize_order_symbol` leaf so evidence types and lifecycle import it without loading flow) |
 | `order_persistence.py` (1,176) | `orders/contracts/order_persistence.py` (Phase 4 #7: owns both proactive TP-limit writes — `persist_tp_limit_arming` + `persist_tp_limit_cancellation`) |
 | `persistence_records.py` (197) | `orders/contracts/persistence_records.py` |
 
-Phase 6 consolidation candidates (not landed): `order_payloads`,
-`order_requests`, `order_intents` and `order_close_context` →
-`contracts/flow.py`; `order_persistence` + `persistence_records` →
-`contracts/persistence.py`. The three `lifecycle_*` modules landed in
-Phase 6b as `contracts/lifecycle.py` (★100).
+Phase 6 consolidation candidate (not landed): `order_persistence` +
+`persistence_records` → `contracts/persistence.py`. The four flow modules
+landed in Phase 6c as `contracts/flow.py` plus the `contracts/symbols.py`
+leaf, and the three `lifecycle_*` modules landed in Phase 6b as
+`contracts/lifecycle.py` (★100).
 `order_mutation_result` (★100) and `order_routing` (★90) carry distinct
 pinned floors and are not merge candidates; every merge must restructure the
 cycle cases listed under the Phase 6 constraints and follow the
@@ -903,7 +900,9 @@ contain multiple slices; the TODO entries schedule them.
 - **Phase 6 — consolidation + god-class splits.** Consolidation slices
   (order-manager merge — landed in Phase 6a into `orders/exchange/orders.py`;
   lifecycle contracts merge — landed in Phase 6b into
-  `orders/contracts/lifecycle.py`; cycle-safe contracts merges,
+  `orders/contracts/lifecycle.py`; order-flow contracts merge — landed in
+  Phase 6c into `orders/contracts/flow.py` plus `orders/contracts/symbols.py`;
+  cycle-safe contracts merges,
   data/enrichment/replay/backup merges); god-class
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
@@ -917,11 +916,19 @@ contain multiple slices; the TODO entries schedule them.
   constraints from the outside-voice review (2026-12-19, verified):
   1. **No consolidation may create a module-level import cycle** — verify each
      merge with an import probe in the same changeset. Verified cycle cases to
-     avoid or restructure: `evidence_types ↔ flow` (`orders/exchange/evidence_types.py:10` →
-     `orders.contracts.order_requests` vs `orders/contracts/order_payloads.py:13` → `evidence_types`) and
-     `persistence ↔ flow` (`orders/contracts/order_payloads.py:7` → `persistence_records` vs
-     `orders/contracts/order_persistence.py:28` → `order_payloads`). Where a merge would cycle,
-     preserve the independent leaf modules or extract the shared helper (e.g.
+     avoid or restructure: `evidence_types ↔ flow` (formerly
+     `orders/exchange/evidence_types.py:10` → `orders.contracts.order_requests`
+     vs `orders/contracts/order_payloads.py:13` → `evidence_types`; Phase 6c
+     resolved this by extracting `normalize_order_symbol` into the
+     dependency-free `orders/contracts/symbols.py`, so evidence types and
+     lifecycle import it without loading flow) and `persistence ↔ flow`
+     (`orders/contracts/order_payloads.py:7` → `persistence_records`; the
+     former direct `order_persistence.py` → `order_payloads` import is stale:
+     on `29f83103` persistence already reads the timestamp helpers from
+     `service.trading`, so Phase 6c kept `persistence_records.py` and
+     `order_persistence.py` separate and merged only the flow helpers into
+     `contracts/flow.py`). Where a merge would cycle, preserve the
+     independent leaf modules or extract the shared helper (e.g.
      `normalize_order_symbol`, `format_trade_datetime`) into a leaf.
   2. **Coverage-preservation policy:** the ratchet enforces one percentage per
      file path, so merging two pinned modules cannot preserve both guarantees

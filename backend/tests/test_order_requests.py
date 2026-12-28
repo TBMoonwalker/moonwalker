@@ -1,9 +1,9 @@
-from service.orders.contracts.order_requests import (
+from service.orders.contracts.flow import (
     ManualBuyAddRequest,
-    normalize_order_symbol,
     parse_manual_buy_add_request,
     parse_positive_float,
 )
+from service.orders.contracts.symbols import normalize_order_symbol
 
 
 def test_normalize_order_symbol_accepts_common_formats() -> None:

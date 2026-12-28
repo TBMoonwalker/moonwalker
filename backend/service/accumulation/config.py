@@ -10,7 +10,7 @@ import model
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
 from service.config import ConfigUpdateAction
 from service.orders.contracts.lifecycle import has_pending_accumulation_work
-from service.orders.contracts.order_requests import normalize_order_symbol
+from service.orders.contracts.symbols import normalize_order_symbol
 from service.orders.maintenance import trading_maintenance_barrier
 from service.strategies import load_accumulation_strategy_version
 from tortoise.exceptions import ConfigurationError, OperationalError

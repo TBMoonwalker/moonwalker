@@ -24,7 +24,7 @@ from service.dca.exchange import DcaExchange
 from service.dca.limit_sell import build_partial_status_from_fallback
 from service.dca.recovery_sizing import build_recovery_sizing_policy
 from service.ledger import Trades
-from service.orders.contracts.order_payloads import (
+from service.orders.contracts.flow import (
     build_buy_monitor_payload,
     build_buy_trade_payload,
     build_closed_trade_payloads,

@@ -1,7 +1,7 @@
 """Behavior tests for pure helpers relocated to ``service.trading``.
 
 The timestamp helpers and ``resolve_mission_pause_fields`` moved verbatim
-from ``order_payloads``/``trading_controls`` into the trading leaf; the
+from the former ``order_payloads``/``trading_controls`` into the trading leaf; the
 package guard pins where they resolve, but nothing pinned what they do.
 """
 
@@ -12,7 +12,7 @@ import pytest
 from service.orders.admission.trading_controls import (
     resolve_mission_pause_fields as resolve_mission_pause_fields_controls,
 )
-from service.orders.contracts import order_payloads
+from service.orders.contracts import flow
 from service.trading import (
     format_trade_datetime,
     normalize_trade_datetime,
@@ -157,14 +157,14 @@ def test_resolve_mission_pause_fields_copies_agree(
     )
 
 
-# Value: protects=order_payloads re-exports the trading-leaf timestamp
-# helpers by identity, so payload builders and the trading surface cannot
-# silently diverge after the move; fails_when=order_payloads regrows local
-# definitions of normalize/format/from_ms instead of importing them;
+# Value: protects=flow re-exports the trading-leaf timestamp helpers by
+# identity, so payload builders and the trading surface cannot silently
+# diverge after the move; fails_when=flow regrows local definitions of
+# normalize/format/from_ms instead of importing them;
 # why_new=the package guard pins trading owners only, and payload tests pin
 # UTC output only, so a divergent local copy would pass both;
 # seam=none; no_claim=helper behavior (pinned by the tests above).
-def test_order_payloads_reexports_trading_timestamp_helpers_by_identity() -> None:
-    assert order_payloads.normalize_trade_datetime is normalize_trade_datetime
-    assert order_payloads.format_trade_datetime is format_trade_datetime
-    assert order_payloads.trade_datetime_from_ms is trade_datetime_from_ms
+def test_flow_reexports_trading_timestamp_helpers_by_identity() -> None:
+    assert flow.normalize_trade_datetime is normalize_trade_datetime
+    assert flow.format_trade_datetime is format_trade_datetime
+    assert flow.trade_datetime_from_ms is trade_datetime_from_ms

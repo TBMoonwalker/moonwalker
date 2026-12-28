@@ -137,17 +137,20 @@ This is where the weight is, and it is split fourteen ways:
 - **`service/orders/`** — the shared order machinery, packaged by backend
   refactor Wave 1 (2026-12-19), Phase 3a (2026-12-20), Phase 3b
   (2026-12-20) and Phase 3c (2026-12-20), with the four exchange order
-  managers consolidated into `exchange/orders.py` in Phase 6a, and the three
+  managers consolidated into `exchange/orders.py` in Phase 6a, the three
   lifecycle contract modules consolidated into `contracts/lifecycle.py` in
-  Phase 6b:
+  Phase 6b, and the order flow helpers consolidated into
+  `contracts/flow.py` (with the dependency-free symbol normalizer in
+  `contracts/symbols.py`) in Phase 6c:
   `placement/` (the durable intent journal, workflow, reconciliation,
   recovery, and repair), `exchange/` (`transport.py` — the `Exchange`
   facade — plus `orders.py`, holding `ExchangeBuyManager`,
   `ExchangeSellManager`, `ExchangeLimitOrderManager` and
   `ExchangeLimitSellManager`, and the evidence types), `contracts/`
    (the mode-neutral lifecycle
-  mutation/snapshot/routing vocabulary, order payloads, requests, intents,
-  close context, mutation results, and the persistence records that bind
+  mutation/snapshot/routing vocabulary, the order flow helpers in `flow.py`
+  (requests, intents, payloads and close context) and the symbol normalizer
+  in `symbols.py`, mutation results, and the persistence records that bind
   order writes to the trade ledger), `admission/` (the global capital budget
   and its pure calculation logic, the shared trading-pause controls, and the
   delisting protection gate), and the package root (the shared manual-order

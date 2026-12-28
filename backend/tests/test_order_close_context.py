@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import cast
 
 import pytest
-from service.orders.contracts.order_close_context import (
+from service.orders.contracts.flow import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
 )
@@ -77,6 +77,28 @@ def test_reference_price_snaps_float_reconstruction_error() -> None:
         )
     )
     assert snapshot.reference_price == 7.5
+
+
+def test_reference_price_outside_snap_tolerance_remains_unsnapped() -> None:
+    """A reconstruction materially below the classification price must not
+    be snapped up to it: only float-representation error (<= 1e-12) is
+    corrected, so 7.499999 stays 7.499999 rather than becoming 7.5."""
+    snapshot = build_unsellable_status_snapshot(
+        cast(
+            PartialSellStatus,
+            {
+                "symbol": "BTC/USDC",
+                "partial_filled_amount": 0.0,
+                "partial_proceeds": 0.0,
+                "remaining_amount": 0.72,
+                "unsellable_reason": "minimum_notional",
+                "unsellable_min_notional": 5.4,
+                "unsellable_estimated_notional": 0.72 * 7.499999,
+            },
+        )
+    )
+    assert snapshot.reference_price == pytest.approx(7.499999)
+    assert snapshot.reference_price != 7.5
 
 
 def test_build_unsellable_remainder_context_returns_close_and_archive_payloads() -> (
