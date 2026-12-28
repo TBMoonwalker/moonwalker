@@ -2,83 +2,89 @@
 
 ## Next up
 
-### Backend refactor Phase 6b — order lifecycle contracts
+### Backend refactor Phase 6c — order flow contracts
 
-**Ready** — Start on `codex/phase-6b-order-lifecycle` from `09dcf57a`.
-Consolidate three modules into `backend/service/orders/contracts/lifecycle.py`
-in one behavior-preserving PR. This is the first contracts consolidation
-in the [target map](docs/designs/backend-target-architecture.md#module-mapping).
-Preserve one process-wide mutation coordinator, deterministic snapshot
-identity and the authoritative ownership decision for each symbol.
+**Ready** — Start on `codex/phase-6c-order-flow` from `29f83103`.
+Consolidate order flow helpers in one behavior-preserving PR. Follow the
+[target map](docs/designs/backend-target-architecture.md#module-mapping)
+and [Phase 6 constraints](docs/designs/backend-target-architecture.md#migration-phases).
+Keep order persistence, transaction ownership and the public orders API
+unchanged.
 
-| Source under `backend/service/orders/contracts/` | Responsibility | Current branch floor |
+**Proposed layout** — All paths below are under `backend/service/orders/contracts/`.
+
+| Source | Destination | Preserve |
 | --- | --- | --- |
-| `lifecycle_mutation.py` | Maintenance barrier, per-symbol locks and explicit prelocked access | 100% |
-| `lifecycle_snapshot.py` | Config and policy revisions, trade identity and stale decision checks | 100% |
-| `lifecycle_routing.py` | Ownership queries, pending accumulation work and settled handoff | No individual floor |
+| `order_requests.py` | `symbols.py` for `normalize_order_symbol`, `flow.py` for the rest | Symbol validation, request parsing, timestamps and amount precision |
+| `order_intents.py` | `flow.py` | Manual buy and sell intents, safety-order numbering |
+| `order_payloads.py` | `flow.py` | Buy and close payloads, execution records, fees, dates and strategy identity |
+| `order_close_context.py` | `flow.py` | Unsellable remainder valuation, partial sales and archive records |
 
-Keep `order_mutation_result.py` (100%) and `order_routing.py` (90%)
-separate. Defer flow and persistence consolidation, which require their
-own import cycle checks. Leave `trading/lifecycle_types.py`, the mode
-engines and the orders public API in place.
+**Import constraint** — A direct four-file merge would create
+`flow → exchange.evidence_types → flow`. The same cycle is reachable
+through `persistence_records`. Give the symbol normalizer one dependency-free
+owner in `symbols.py` so evidence and lifecycle can import it without
+loading flow. Keep `persistence_records.py` separate for this slice.
 
-#### Phase 6b execution plan
+#### Phase 6c execution plan
 
-1. [x] **Pin the baseline.** Run the commands below. Record branch misses,
-   dependency pairs, module aliases and patch targets. Exercise the routing
-   cases below against isolated SQLite before moving code. Add focused
-   cases for uncovered branches before the merge.
-2. [x] **Combine the three modules.** Preserve signatures, dataclass fields,
-   enum values, reason codes and transaction reuse. Keep a single
-   `lifecycle_mutation_coordinator` and its maintenance barrier. Continue
-   importing `normalize_order_symbol` from `order_requests` and the shared
-   accumulation identity from `service.trading`. Remove the old modules.
-3. [x] **Switch imports together.** Update orders routing, admission and
-   placement, DCA, accumulation and CSV import. Retarget tests and both
-   lifecycle fixtures in `backend/tests/conftest.py`. Preserve the route
-   patches at the lookup sites in `order_routing` and `dca.engine`. Keep
-   the serialized `lifecycle_snapshot` key and existing payloads unchanged.
-4. [x] **Prove import and ownership safety.** Replace the three entries in
-   `MEMBERS["orders.contracts"]` with `orders.contracts.lifecycle`. Retarget
-   the forbidden edge to `service.accumulation.contracts` in
-   `test_context_dependency_guards.py`. Add fresh-process import probes
-   in `test_orders_package_guards.py` with the merged module imported before
-   and after its consumers. Verify both modes and repair share one coordinator
-   backed by the existing maintenance barrier. Check for module-level cycles and compare the
-   matrix, allowing duplicate module pairs to collapse. Keep `EXCEPTIONS`
-   empty and add no reverse dependencies.
-5. [x] **Preserve coverage.** Replace the two old keys in
-   `scripts/check_coverage_thresholds.py` with a **100% branch floor** for
-   `backend/service/orders/contracts/lifecycle.py`. This extends both
-   existing guarantees to routing. Verify zero partial and missing branches
-   in the merged module. Re-run the focused suites and full CI ratchet.
-6. [ ] **Update references and ship.** Refresh the contracts mapping,
-   module counts and dependency notes in the target design. Fix links in
-   [development](docs/development.md) and [DCA trading](docs/explanation-dca-trading.md).
-   Check for stale imports, run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
-   and record the PR, merge SHA and green main CI and CodeQL before
-   scheduling the next consolidation.
+1. [x] **Capture the baseline.** Run the commands below. Inventory imports,
+   local aliases, type annotations, patches and path-based tests. Save the
+   context matrix and branch report. Compare representative payloads before
+   and after the move using the same fixtures. Cover three gaps in this
+   focused run before moving the helpers, including a zero total close amount, no
+   executions with a nonpositive sale amount, and a reconstructed price
+   outside the rounding tolerance that must remain unsnapped.
+2. [x] **Extract the symbol helper first.** Move `normalize_order_symbol`
+   unchanged. Update evidence types, lifecycle, admission, manual orders,
+   controllers, accumulation and DCA. Check the function-local import in
+   `controller/accumulation.py`. Preserve the same function object for all
+   callers and keep `symbols.py` independent of flow, models and exchange.
+3. [x] **Combine the remaining helpers.** Keep dataclass fields, defaults,
+   numeric precision, validation errors and serialized keys intact. Replace
+   the close-context import of `calculate_trade_duration` with a local call.
+   Preserve trading timestamp helper identity. Retarget DCA dust, finalization
+   and order lifecycle, then update tests and remove the four old modules.
+   Keep the existing test filenames used by the shipment checks.
+4. [x] **Enforce the boundaries.** In `test_context_dependency_guards.py`,
+   replace the four `MEMBERS["orders.contracts"]` entries with
+   `orders.contracts.flow` and `orders.contracts.symbols`. Retarget the
+   allowed, forbidden and relative-import fixtures for admission. Keep
+   contracts → admission forbidden and `EXCEPTIONS` empty. In
+   `test_orders_package_guards.py`, use fresh processes to import flow,
+   evidence, lifecycle and persistence in different orders. Prove evidence
+   alone does not load flow. Check the module graph for cycles and account
+   for collapsed caller pairs in the context matrix.
+5. [x] **Verify payload and recovery contracts.** Update the timestamp
+   identity assertions in `test_trading_pure_helpers.py` and the exact
+   manual-order reader allowlist in `test_placement_repair.py` to use
+   `flow.py`. Repeat the tests below. None of the four sources has a
+   pinned floor. Confirm coverage includes both new paths and retain
+   100% branch floors for lifecycle and mutation results and 90% for
+   order routing. Run the full coverage ratchet.
+6. [ ] **Reconcile docs and ship.** Refresh the contracts mapping, counts
+   and import-cycle notes. The old design cites a direct import from
+   `order_persistence.py` to `order_payloads.py`. On `29f83103`, persistence
+   reads the timestamp helpers from `service.trading`. Recheck the full
+   graph before any later persistence consolidation. Check for stale paths,
+   run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` and record the PR,
+   merge SHA and green main CI and CodeQL before scheduling the next slice.
 
-**Acceptance checks** — Use real ownership queries for database tests.
+**Acceptance checks**
 
-- [x] `test_lifecycle_mutation.py` and `test_trading_maintenance.py` prove
-  same-symbol serialization, nested-call rejection, prelocked access,
-  lock release after failure and refusal during maintenance.
-- [x] `test_lifecycle_snapshot.py` proves deterministic revisions without
-  exposing secrets. Missing, stale or malformed identities fail closed
-  where required before exchange work. Valid snapshots round-trip.
-- [x] `test_lifecycle_routing.py` and the accumulation suites cover unknown
-  modes, conflicting records, database failure and pending commands,
-  opportunities and linked placements. A stopped, empty activation releases
-  ownership only after settlement and a persisted switch to Dynamic DCA.
-- [x] Run `test_manual_orders_proof.py` and placement recovery tests with
-  production wiring and fake exchange responses. Verify a queued order
-  rechecks ownership under the lock and recovery never submits it twice.
+- [x] `test_order_requests.py` and `test_order_intents.py` verify accepted
+  symbol formats, rejected inputs and exact manual order fields.
+- [x] `test_order_payloads.py`, `test_order_dca_strategy_stamp.py` and
+  `test_execution_fee_accounting.py` verify strategy attribution, explicit
+  time zones, fees and partial proceeds without double counting.
+- [x] `test_order_close_context.py` and `test_orders_unsellable_archive.py`
+  verify price precedence, invalid evidence, prior sales and dust archival.
+- [x] `test_manual_orders_proof.py`, `test_order_persistence.py` and placement
+  recovery suites verify real lifecycle wiring, durable identities and
+  replay without duplicate writes or exchange submissions.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `09dcf57a`, 1,947 tests passed with nine existing skips and one
-Litestar warning. All 32 lifecycle branches were covered (8 mutation,
-6 snapshot, 18 routing). The full CI suite enforces the project ratchet.
+On `29f83103`, 2,248 tests passed with nine existing skips and one warning.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -86,27 +92,42 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
     -p pytest_cov.plugin --cov=backend/service/orders/contracts --cov-branch \
-    --cov-report=term-missing -q -rs \
+    --cov-report=term-missing -q -rs backend/tests/test_order_*.py \
     backend/tests/test_lifecycle_*.py backend/tests/test_accumulation_*.py \
     backend/tests/test_dca_*.py backend/tests/test_manual_order*.py \
-    backend/tests/test_{trading_controls,trading_maintenance,order_mutation_result}.py \
-    backend/tests/test_{csv_signal_import,placement_reconciliation,placement_repair}.py \
+    backend/tests/test_{trading_controls,trading_pure_helpers,execution_fee_accounting}.py \
+    backend/tests/test_{exchange_sell_status,orders_unsellable_archive,orders_durable_placement}.py \
+    backend/tests/test_placement_{recovery,reconciliation,repair}.py \
     backend/tests/test_{orders_package_guards,orders_split_guards,context_dependency_guards}.py
-COVERAGE_FILE="$T/.coverage" ./.venvs/dev/bin/python -m coverage report \
-    --no-skip-covered --include='*/contracts/lifecycle*.py'
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
 
 **Local verification (2026-12-28, unshipped):** focused suite passed
-1,956 tests with nine existing skips and one Litestar warning; `lifecycle.py` is at 100% branch
-coverage (32 branches, zero partial or missing), the dependency-guard
-matrix prints with `EXCEPTIONS` empty, and mypy, Ruff, isort and
-`git diff --check` are clean. Frontend type-check and tests pass
-(562 Vitest tests; the diff touches no frontend files). The merged module
-bodies are byte-identical to the three source modules. Step 6 closes once
-`MOONWALKER_RUN_E2E=1 ./ci.sh` and the merge checks are green on `main`.
+2,258 tests with nine existing skips and one warning (baseline 2,248
+plus 3 gap tests and 7 guard tests); `flow.py` is at 99% branch
+coverage — the only miss is the pre-existing `return reconstructed`
+line, which is unreachable because rounding to 12 decimals never
+exceeds the 1e-12 float-error floor — and `symbols.py` is at 100%.
+The dependency-guard matrix prints with `EXCEPTIONS` empty, mypy,
+Ruff, isort and `git diff --check` are clean, and the full backend
+suite passed 3,869 tests with the coverage ratchet green. The merged
+module bodies are byte-identical to the four source modules except for
+the merged header/imports and the now-local `calculate_trade_duration`
+call. Step 6 closes once `MOONWALKER_RUN_E2E=1 ./ci.sh` and the merge
+checks are green on `main`.
+
+### Backend refactor Phase 6b — order lifecycle contracts
+
+**Complete** — [PR #262](https://github.com/TBMoonwalker/moonwalker/pull/262)
+merged at `29f83103`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52356703828)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52356702317)
+passed on `main`.
+
+Mutation locking, snapshot identity and ownership routing now share
+`backend/service/orders/contracts/lifecycle.py` with a 100% branch floor.
+The process-wide coordinator remains shared by both modes.
 
 ### Backend refactor Phase 6a — exchange order managers
 
