@@ -47,6 +47,14 @@ All notable changes to Moonwalker are documented in this file.
   timerange guard described under Fixed, the timeframe helpers remain a
   dependency-free leaf, and the dependency guards now reject the retired
   module names explicitly.
+- **Market-cap rank, ATH and external-volume helpers live in one
+  enrichment module.** The CoinMarketCap rank snapshot service, the
+  all-time-high cache and the external-volume parser that used to be
+  spread across three modules now live together in
+  `service/marketdata/enrichment.py`, behind the same public names. Rank
+  warnings and ATH failures still reach their separate log files, the
+  coverage floor follows the merged module, and the dependency guards
+  now reject the retired module names explicitly.
 - **The durable sell fallback lives inside DCA.** It is used only by the
   DCA order lifecycle. Only `__init__.py` and `runtime_services.py`
   remain at the `service/` root. Fallback behavior, durable intent

@@ -2,90 +2,81 @@
 
 ## Next up
 
-### Backend refactor Phase 6e — market data consolidation
+### Backend refactor Phase 6f — market data enrichment
 
-**Implemented** on `codex/phase-6e-market-data` from `5d5bbe5d` (focused
-run: 577 tests passed — the 571-test baseline plus 4 new package-guard
-probes and 2 former-module pins — merged `data.py` at 72% combined
-coverage, mypy clean, dependency matrix unchanged; full backend suite:
-3,890 passed, 9 skipped, coverage ratchet passed; full CI/E2E and PR
-record pending the ship step).
-Consolidate OHLCV processing and history synchronization into
-`backend/service/marketdata/data.py` in one behavior-preserving PR.
-Keep the [market data API](docs/explanation-market-data.md), storage,
-exchange calls and candle semantics unchanged. Defer enrichment, replay
-and backup consolidation to separate slices.
+**Implemented** on `codex/phase-6f-market-enrichment` from `368823c4`
+(focused run: 707 tests passed — the 660-test baseline plus 47 new cases;
+`enrichment.py` at 100% line and branch coverage against the migrated
+76% branch floor; full Step 5 lanes passed — backend 3943, frontend 562; E2E CI
+ran with only the pre-existing local Playwright Firefox launch failure,
+proven identical on `origin/main`; PR and merge record pending the
+ship step). Follow the
+[target map](docs/designs/backend-target-architecture.md#module-mapping)
+in one behavior-preserving PR. Combine `coin_market_cap.py`, `ath.py` and
+`external_volume.py` into `backend/service/marketdata/enrichment.py`.
+Keep rank lookup, all-time-high (ATH) caching and volume parsing independent.
+Callers must see identical results, rejection reasons and resource lifetimes.
+Leave candle data, timeframe math, indicators, housekeeping and live snapshots
+alone. Defer replay and backup to separate slices.
 
-**Proposed refinement to the [target map](docs/designs/backend-target-architecture.md#module-mapping).**
-Retain `data_timeframes.py` as a standard-library-only module. A fresh
-process resolving `timeframe_to_seconds` loads just that member today.
-Moving it into `data.py` would also load pandas, models, the exchange
-transport and live candle bindings. Preserve the existing isolation test
-and document this exception in the architecture map.
+#### Phase 6f execution plan
 
-| Module under `backend/service/marketdata/` | Phase 6e action |
-| --- | --- |
-| `data.py` | Keep `Data`, listings, SQLite reads and writes, and the existing logger here. |
-| `data_history_sync.py` | Move all seven exports and private history helpers into `data.py`. Preserve the single per-event-loop cache registry. |
-| `data_ohlcv.py` | Move all nine exports and private timezone and resampling helpers into `data.py`. |
-| `data_timeframes.py` | Retain all seven exports and the Monday UTC weekly origin. |
-| `live_candles.py` | Keep the snapshot reader and its application lifecycle unchanged. |
-
-#### Phase 6e execution plan
-
-1. [x] **Capture the baseline.** Run the commands below. Save the dependency
-   matrix, coverage report and all 47 public names. Record cold imports of
-   `Data`, `HistorySyncWindow`, `rows_to_dataframe` and `timeframe_to_seconds`.
-   Inventory local imports, annotations, patch targets and module state.
-2. [x] **Combine the helpers.** Define the history types before their uses,
-   merge imports and remove self-imports. Keep the existing timeframe
-   helpers as sibling imports. Preserve `_completed_windows`, per-key lock
-   cleanup, TTL and size limits, the normalized timestamp SQL and one
-   `data.log` logger. Remove the two obsolete modules without shims.
-3. [x] **Retarget the lazy API.** Update `TYPE_CHECKING`, `_LAZY_EXPORTS`
-   and the test owner map for exactly 16 names. Keep `__all__` unchanged.
-   Retarget imports in `test_data_history_sync.py` and
-   `test_data_ohlcv_serialization.py`, including function-local imports.
-   Preserve test filenames and production use of `service.marketdata`.
-4. [x] **Prove import safety.** Extend `test_marketdata_package_guards.py`
-   with fresh processes loading data first and consumers first. Include
-   accumulation exchange, analytics backtest, replay indicators and the
-   orchestration engine. Resolve all 47 names by identity. Verify the
-   retired modules stay unloaded and bare package import loads no members.
-   Measure the additional imports for history and OHLCV access. Confirm
-   they create no exchange client, database connection or worker. Keep
-   the timeframe-only probe and snapshot reader isolation intact.
-5. [x] **Check dependencies and coverage.** Remove only the two retired
-   entries from `MEMBERS["marketdata"]` in `test_context_dependency_guards.py`.
-   Compare the matrix, accounting for collapsed owner pairs. Preserve D5,
-   keep `EXCEPTIONS` empty and add no cycles. None of the three merged
-   sources has a pinned floor. Retain the 76% CoinMarketCap branch floor,
-   compare coverage by behavior and run the full ratchet.
-6. [ ] **Update references and ship.** Refresh the target map, module counts,
-   [current architecture](docs/explanation-backend-architecture.md),
-   [market data guide](docs/explanation-market-data.md), [dependency notes](docs/dependencies.md)
-   and `AGENTS.md`. Check for stale source links. Run
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before the next slice.
+1. [x] **Pin behavior before moving code.** Run the focused suite below
+   and save its coverage JSON and dependency matrix. Add the ATH cases below
+   against the original module using a controlled clock, isolated SQLite and
+   a fake exchange. Record cold imports before and after the move.
+   Today `parse_external_volume` loads only the volume member, `AthService`
+   pulls in `ccxt` and `model`, and the rank singleton loads `httpx`.
+2. [x] **Combine the three modules.** Keep one `coin_market_cap_rank_service`
+   singleton, the existing HTTP client lifecycle and per-instance ATH caches.
+   Give the two module globals named `logging` distinct names. Verify rank
+   warnings still reach `coin_market_cap.log` and ATH failures reach `ath.log`
+   once each without exposing credentials. Remove the old files without shims.
+3. [x] **Retarget the lazy API.** In `service/marketdata/__init__.py`, move
+   14 owners in `_LAZY_EXPORTS` and `TYPE_CHECKING` (10 rank names, one ATH
+   class and three volume names). Keep all 47 names in `__all__`. Update
+   imports in `test_ath.py` and `test_external_volume.py` and the
+   `RETRY_DELAY_SECONDS` patch in `test_filter.py`. Keep production callers
+   on the public package.
+4. [x] **Prove import safety.** Update member and owner assertions in
+   `test_marketdata_package_guards.py`, including constants. Test both import
+   orders with signal and trading consumers in fresh processes. Verify all
+   exports by identity, bare package laziness and timeframe isolation.
+   Resolving the parser must open no client or database and start no worker.
+   Replace the three old entries in `MEMBERS["marketdata"]` with
+   `marketdata.enrichment` in `test_context_dependency_guards.py`. Compare
+   the matrix after combining owners. Preserve D5 and zero exceptions.
+5. [x] **Transfer the coverage floor.** Move the 76% branch requirement to
+   `backend/service/marketdata/enrichment.py` in
+   `scripts/check_coverage_thresholds.py` and update the regression in
+   `test_coverage_thresholds.py` to reject obsolete paths. Compare rank
+   branches separately so parser coverage cannot mask a regression. Add
+   missing cases and run the full ratchet without lowering any threshold.
+6. [ ] **Update references and verify.** Refresh the target map, module
+   counts, [current architecture](docs/explanation-backend-architecture.md),
+   [market data guide](docs/explanation-market-data.md) and `AGENTS.md`.
+   Check stale paths and links. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
+   before shipping. Record the PR, merge SHA and green main CI and CodeQL.
 
 **Acceptance checks**
 
-- [x] `test_data_history_sync.py` verifies boundary-only backfill, internal
-  gap refill, failed-fetch preservation, concurrent read sharing, source
-  isolation, defensive copies and retries after cancellation.
-- [x] `test_data_ohlcv_serialization.py` and `test_data_timeframes.py`
-  verify epoch seconds, timezone offsets, duplicate timestamps, Monday
-  weekly buckets, incomplete candle exclusion and closed-window alignment.
-- [x] `test_watcher_ohlcv_merge.py` and `test_trade_replay_archive.py`
-  verify independent live snapshots. Charts exclude bounded requests and
-  equal start timestamps. Replay includes both endpoints and prefers the
-  live row at a duplicate timestamp.
-- [x] Re-run accumulation, backtest and indicator suites against identical
-  fixtures. Preserve warmup eligibility, candle ranges and indicator values.
+- [x] ATH tests cover normalized windows, symbol isolation, memory and
+  SQLite hits, expiry, successful refresh, stale fallback after a nonpositive
+  fetch and a cold miss. Preserve recoverable exchange errors, propagation
+  of programming errors and exchange cleanup.
+- [x] Filter and startup tests cover concurrent refresh sharing, retry limits,
+  stale expiry, key changes, malformed responses and shutdown. Confirm
+  application and filter use the same rank service.
+- [x] Volume and signal tests preserve numeric scaling, mixed-case K/M/B
+  input and exact rejection codes for missing units, malformed text,
+  booleans, negative numbers and nonfinite values. Recheck DCA and
+  accumulation decisions on unchanged fixtures.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `5d5bbe5d`, 571 tests passed. Focused combined coverage was 65% for
-data, 95% for history sync, 73% for OHLCV and 86% for timeframes.
+On `368823c4`, 660 tests passed. Branch coverage was 40/52 for rank lookup,
+0/14 for ATH and 18/20 for volume. Together that is 58/86 (67.4%) before
+the move. Treat this as a focused baseline. Measure the merged file again
+under full CI.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -93,16 +84,27 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
     -p pytest_cov.plugin --cov=backend/service/marketdata --cov-branch \
-    --cov-report=term-missing -q -rs backend/tests/test_data_*.py \
-    backend/tests/test_{exchange_history,history_lookback,indicators,strategy_chart_indicators}.py \
-    backend/tests/test_{backtest,trade_replay_archive,trade_replay_indicators}.py \
-    backend/tests/test_accumulation_{execution,backtest,replay}.py \
-    backend/tests/test_{watcher_ohlcv_merge,watcher_runtime,app_startup}.py \
-    backend/tests/test_{marketdata_package_guards,context_dependency_guards}.py
+    --cov-report=term-missing --cov-report="json:$T/coverage.json" -q -rs \
+    backend/tests/test_{ath,external_volume,filter,app_startup,coverage_thresholds}.py \
+    backend/tests/test_{marketdata_package_guards,context_dependency_guards}.py \
+    backend/tests/test_signal_*.py backend/tests/test_accumulation_execution.py \
+    backend/tests/test_dca_*.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 6e — market data consolidation
+
+**Complete** — [PR #265](https://github.com/TBMoonwalker/moonwalker/pull/265)
+merged at `368823c4`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52533780682)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52533780081)
+passed on `main`.
+
+OHLCV processing and history synchronization now live in
+`backend/service/marketdata/data.py`. The standard-library-only
+`data_timeframes.py` remains separate so timeframe calculations can load
+without pandas, models, exchange transport or live candle bindings.
 
 ### Backend refactor Phase 6d — order persistence contracts
 
