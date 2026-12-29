@@ -3,10 +3,12 @@ import types
 
 import pytest
 import service.marketdata.data as data_module
-from service.marketdata.data import Data
-from service.marketdata.data_history_sync import (
+from service.marketdata.data import (
+    Data,
     HistorySyncState,
     HistorySyncWindow,
+    build_required_timestamps,
+    is_complete_since_first_available_candle,
     plan_boundary_fetch_starts,
 )
 from tortoise import Tortoise
@@ -556,7 +558,7 @@ async def test_pair_age_without_old_history_remains_blocked(monkeypatch):
 async def test_completed_windows_share_concurrent_reads_and_isolate_sources():
     import asyncio
 
-    from service.marketdata.data_history_sync import CompletedHistoryWindows
+    from service.marketdata.data import CompletedHistoryWindows
 
     cache = CompletedHistoryWindows()
     window = HistorySyncWindow.build(
@@ -597,7 +599,7 @@ async def test_completed_windows_share_concurrent_reads_and_isolate_sources():
 async def test_completed_windows_retry_gaps_and_cancelled_fetches():
     import asyncio
 
-    from service.marketdata.data_history_sync import CompletedHistoryWindows
+    from service.marketdata.data import CompletedHistoryWindows
 
     cache = CompletedHistoryWindows()
     window = HistorySyncWindow.build(
@@ -636,3 +638,241 @@ async def test_completed_windows_retry_gaps_and_cancelled_fetches():
     await read()
     assert calls == 3
     assert not cache._locks
+
+
+def test_history_sync_guards_and_record_fetch_tracks_earliest_lowering() -> None:
+    """Merged history-sync helpers reject degenerate windows and lower the earliest candle.
+
+    Value: protects=``build_required_timestamps``,
+    ``is_complete_since_first_available_candle`` and
+    ``HistorySyncState.record_fetch`` from silently treating invalid windows
+    as complete or missing the earliest fetched candle after a later fetch;
+    fails_when=invalid timeframe/range yields timestamps, a completeness
+    guard returns True, or a later earlier fetch does not lower
+    ``earliest_available_timestamp``; why_new=no existing test exercises
+    the invalid-window guards or the second-fetch lowering branch;
+    seam=none (pure helpers, no exchange or database).
+    """
+    assert build_required_timestamps(1000, 4000, 1000) == {1000, 2000, 3000, 4000}
+    assert build_required_timestamps(1000, 4000, 0) == set()
+    assert build_required_timestamps(1000, 4000, -1000) == set()
+    assert build_required_timestamps(4000, 1000, 1000) == set()
+    assert (
+        HistorySyncWindow.build(
+            required_since=1000, required_until=4000, timeframe_ms=0
+        ).required_timestamps
+        == set()
+    )
+
+    assert (
+        is_complete_since_first_available_candle(
+            stored_timestamps={1000},
+            available_since=None,
+            required_until=1000,
+            timeframe_ms=1000,
+        )
+        is False
+    )
+    assert (
+        is_complete_since_first_available_candle(
+            stored_timestamps={1000},
+            available_since=1000,
+            required_until=1000,
+            timeframe_ms=0,
+        )
+        is False
+    )
+    assert (
+        is_complete_since_first_available_candle(
+            stored_timestamps={1000},
+            available_since=2000,
+            required_until=1000,
+            timeframe_ms=1000,
+        )
+        is False
+    )
+    assert (
+        is_complete_since_first_available_candle(
+            stored_timestamps={1000},
+            available_since=1000,
+            required_until=2000,
+            timeframe_ms=1000,
+        )
+        is False
+    )
+    assert (
+        is_complete_since_first_available_candle(
+            stored_timestamps={1000, 2000},
+            available_since=1000,
+            required_until=2000,
+            timeframe_ms=1000,
+        )
+        is True
+    )
+
+    state = HistorySyncState(stored_timestamps=set())
+    state.record_fetch(fetched_timestamps={3000, 4000}, inserted_timestamps={4000})
+    assert state.earliest_available_timestamp == 3000
+    state.record_fetch(fetched_timestamps={1000, 2000}, inserted_timestamps={1000})
+    assert state.earliest_available_timestamp == 1000
+    assert state.stored_timestamps == {1000, 4000}
+
+
+@pytest.mark.asyncio
+async def test_completed_windows_bypass_cache_for_empty_and_oversized_windows():
+    """Merged completed-window cache bypasses the cache for empty and oversized windows.
+
+    Value: protects=``CompletedHistoryWindows.read`` from caching or
+    coalescing windows with no required timestamps or more than 20000
+    required timestamps; fails_when=an empty or oversized window is served
+    from cache, fetched only once, or leaves a per-key lock behind;
+    why_new=no existing test exercises the bypass guard; seam=none
+    (injected fake fetch, no exchange).
+    """
+    from service.marketdata.data import CompletedHistoryWindows
+
+    cache = CompletedHistoryWindows()
+    calls = 0
+
+    async def fetch():
+        nonlocal calls
+        calls += 1
+        return [_make_candle(1000, 1.0)]
+
+    empty_window = HistorySyncWindow.build(
+        required_since=1000, required_until=500, timeframe_ms=1000
+    )
+    assert empty_window.required_timestamps == set()
+    await cache.read(
+        config={}, symbol="BTC/USDC", timeframe="1s", window=empty_window, fetch=fetch
+    )
+    await cache.read(
+        config={}, symbol="BTC/USDC", timeframe="1s", window=empty_window, fetch=fetch
+    )
+    assert calls == 2
+    assert not cache._locks
+
+    oversized_window = HistorySyncWindow.build(
+        required_since=0, required_until=20000 * 1000, timeframe_ms=1000
+    )
+    assert len(oversized_window.required_timestamps) == 20001
+    await cache.read(
+        config={},
+        symbol="BTC/USDC",
+        timeframe="1s",
+        window=oversized_window,
+        fetch=fetch,
+    )
+    await cache.read(
+        config={},
+        symbol="BTC/USDC",
+        timeframe="1s",
+        window=oversized_window,
+        fetch=fetch,
+    )
+    assert calls == 4
+    assert not cache._locks
+
+
+@pytest.mark.asyncio
+async def test_completed_windows_never_caches_malformed_or_duplicate_rows() -> None:
+    """Malformed and duplicate fetch results are refetched, never cached.
+
+    Value: protects=``CompletedHistoryWindows.read`` from caching
+    malformed evidence (non-list rows, short rows, non-numeric
+    timestamps) or duplicate timestamps as if they were a complete
+    window; fails_when=any malformed or duplicate payload is served
+    from cache on the second read instead of refetching, or leaves a
+    per-key lock behind; why_new=existing tests cover gaps, forming
+    candles and cancellation, but not malformed or duplicate rows;
+    seam=none (injected fake fetch, no exchange);
+    no_claim=the fake fetch stands in for the exchange; only cache
+    admission, not exchange behavior, is claimed.
+    """
+    from service.marketdata.data import CompletedHistoryWindows
+
+    window = HistorySyncWindow.build(
+        required_since=1000, required_until=2000, timeframe_ms=1000
+    )
+    payloads = [
+        ["not-a-row", _make_candle(1000, 1.0), _make_candle(2000, 2.0)],
+        [_make_candle(1000, 1.0), [2000, 2.0]],
+        [["1000", 1.0, 2.0, 0.5, 1.5, 10.0], _make_candle(2000, 2.0)],
+        [_make_candle(1000, 1.0), _make_candle(1000, 1.0), _make_candle(2000, 2.0)],
+    ]
+    for payload in payloads:
+        cache = CompletedHistoryWindows()
+        calls = 0
+
+        async def fetch():
+            nonlocal calls
+            calls += 1
+            return [list(row) if isinstance(row, list) else row for row in payload]
+
+        await cache.read(
+            config={}, symbol="BTC/USDC", timeframe="1s", window=window, fetch=fetch
+        )
+        await cache.read(
+            config={}, symbol="BTC/USDC", timeframe="1s", window=window, fetch=fetch
+        )
+        assert calls == 2, payload
+        assert not cache._locks
+
+
+def test_completed_history_window_isolates_registries_per_event_loop() -> None:
+    """Different event loops get separate ``CompletedHistoryWindows`` instances.
+
+    Value: protects=``completed_history_window`` from sharing one
+    cache across event loops, which would serve another loop's
+    completed window without refetching; fails_when=two loops map to
+    the same ``CompletedHistoryWindows`` instance or the second loop
+    is served from the first loop's cache; why_new=existing tests
+    instantiate ``CompletedHistoryWindows`` directly or run inside a
+    single pytest-asyncio loop, never creating two loops through the
+    registry; seam=none (manually created event loops and an injected
+    fake fetch, no exchange);
+    no_claim=the fake fetch stands in for the exchange; only registry
+    identity and per-loop fetch counts are claimed, not exchange
+    behavior.
+    """
+    import asyncio
+
+    from service.marketdata.data import completed_history_window
+
+    window = HistorySyncWindow.build(
+        required_since=1000, required_until=2000, timeframe_ms=1000
+    )
+    calls = 0
+
+    async def fetch():
+        nonlocal calls
+        calls += 1
+        return [_make_candle(1000, 1.0), _make_candle(2000, 2.0)]
+
+    async def read_once():
+        return await completed_history_window(
+            config={},
+            symbol="BTC/USDC",
+            timeframe="1s",
+            window=window,
+            fetch=fetch,
+        )
+
+    first_loop = asyncio.new_event_loop()
+    second_loop = asyncio.new_event_loop()
+    try:
+        assert len(first_loop.run_until_complete(read_once())) == 2
+        assert calls == 1
+        assert len(second_loop.run_until_complete(read_once())) == 2
+        assert calls == 2
+        assert (
+            data_module._completed_windows[first_loop]
+            is not (data_module._completed_windows[second_loop])
+        )
+        # A repeat read on the first loop still hits its own cache.
+        assert len(first_loop.run_until_complete(read_once())) == 2
+        assert calls == 2
+    finally:
+        for loop in (first_loop, second_loop):
+            data_module._completed_windows.pop(loop, None)
+            loop.close()

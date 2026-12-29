@@ -13,6 +13,10 @@ def test_timeframe_to_seconds_supports_min_alias_and_invalid_fallback() -> None:
     assert timeframe_to_seconds("4h") == 14_400
     assert timeframe_to_seconds("1w") == 604_800
     assert timeframe_to_seconds("invalid") == 60
+    # >9 digits would raise ValueError on int() conversion; fall back.
+    assert timeframe_to_seconds("9" * 5000 + "m") == 60
+    # Zero padding does not count toward the significant-digit bound.
+    assert timeframe_to_seconds("0000000010m") == 600
 
 
 def test_timeframe_to_milliseconds_scales_seconds() -> None:

@@ -16,10 +16,13 @@ def timeframe_to_seconds(timerange: str) -> int:
 
     normalized = normalized.replace("min", "m")
     match = re.fullmatch(r"(\d+)\s*([mhdw])", normalized)
-    if not match:
+    digits = match.group(1).lstrip("0") or "0" if match else ""
+    if not match or len(digits) > 9:
+        # >9 significant digits would raise ValueError on int()
+        # conversion; fall back like any other unrecognized notation.
         return 60
 
-    value = int(match.group(1))
+    value = int(digits)
     unit = match.group(2)
     multipliers = {
         "m": 60,
@@ -39,7 +42,8 @@ def timeframe_bucket_origin_milliseconds(timerange: str) -> int:
     """Return the bucket origin in milliseconds for the timeframe."""
     normalized = str(timerange or "").strip().lower().replace("min", "m")
     match = re.fullmatch(r"(\d+)\s*([mhdw])", normalized)
-    if not match:
+    digits = match.group(1).lstrip("0") or "0" if match else ""
+    if not match or len(digits) > 9:
         return 0
 
     if match.group(2) == "w":
