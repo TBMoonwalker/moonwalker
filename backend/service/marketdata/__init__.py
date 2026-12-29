@@ -11,33 +11,6 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from service.marketdata.ath import AthService as AthService
-    from service.marketdata.coin_market_cap import CMC_MAP_URL as CMC_MAP_URL
-    from service.marketdata.coin_market_cap import REQUEST_ATTEMPTS as REQUEST_ATTEMPTS
-    from service.marketdata.coin_market_cap import (
-        REQUEST_TIMEOUT_SECONDS as REQUEST_TIMEOUT_SECONDS,
-    )
-    from service.marketdata.coin_market_cap import (
-        RETRY_DELAY_SECONDS as RETRY_DELAY_SECONDS,
-    )
-    from service.marketdata.coin_market_cap import (
-        SNAPSHOT_MAX_STALE_SECONDS as SNAPSHOT_MAX_STALE_SECONDS,
-    )
-    from service.marketdata.coin_market_cap import (
-        SNAPSHOT_REFRESH_SECONDS as SNAPSHOT_REFRESH_SECONDS,
-    )
-    from service.marketdata.coin_market_cap import (
-        CoinMarketCapRankService as CoinMarketCapRankService,
-    )
-    from service.marketdata.coin_market_cap import (
-        MarketCapRankLookup as MarketCapRankLookup,
-    )
-    from service.marketdata.coin_market_cap import (
-        MarketCapRankSnapshot as MarketCapRankSnapshot,
-    )
-    from service.marketdata.coin_market_cap import (
-        coin_market_cap_rank_service as coin_market_cap_rank_service,
-    )
     from service.marketdata.data import (
         CompletedHistoryWindows as CompletedHistoryWindows,
     )
@@ -98,11 +71,34 @@ if TYPE_CHECKING:
     from service.marketdata.data_timeframes import (
         timeframe_to_seconds as timeframe_to_seconds,
     )
-    from service.marketdata.external_volume import ExternalVolume as ExternalVolume
-    from service.marketdata.external_volume import (
+    from service.marketdata.enrichment import CMC_MAP_URL as CMC_MAP_URL
+    from service.marketdata.enrichment import REQUEST_ATTEMPTS as REQUEST_ATTEMPTS
+    from service.marketdata.enrichment import (
+        REQUEST_TIMEOUT_SECONDS as REQUEST_TIMEOUT_SECONDS,
+    )
+    from service.marketdata.enrichment import RETRY_DELAY_SECONDS as RETRY_DELAY_SECONDS
+    from service.marketdata.enrichment import (
+        SNAPSHOT_MAX_STALE_SECONDS as SNAPSHOT_MAX_STALE_SECONDS,
+    )
+    from service.marketdata.enrichment import (
+        SNAPSHOT_REFRESH_SECONDS as SNAPSHOT_REFRESH_SECONDS,
+    )
+    from service.marketdata.enrichment import AthService as AthService
+    from service.marketdata.enrichment import (
+        CoinMarketCapRankService as CoinMarketCapRankService,
+    )
+    from service.marketdata.enrichment import ExternalVolume as ExternalVolume
+    from service.marketdata.enrichment import (
         ExternalVolumeParseResult as ExternalVolumeParseResult,
     )
-    from service.marketdata.external_volume import (
+    from service.marketdata.enrichment import MarketCapRankLookup as MarketCapRankLookup
+    from service.marketdata.enrichment import (
+        MarketCapRankSnapshot as MarketCapRankSnapshot,
+    )
+    from service.marketdata.enrichment import (
+        coin_market_cap_rank_service as coin_market_cap_rank_service,
+    )
+    from service.marketdata.enrichment import (
         parse_external_volume as parse_external_volume,
     )
     from service.marketdata.housekeeper import (
@@ -178,28 +174,28 @@ __all__ = [
 ]
 
 _LAZY_EXPORTS = {
-    "AthService": "service.marketdata.ath",
-    "CMC_MAP_URL": "service.marketdata.coin_market_cap",
-    "CoinMarketCapRankService": "service.marketdata.coin_market_cap",
+    "AthService": "service.marketdata.enrichment",
+    "CMC_MAP_URL": "service.marketdata.enrichment",
+    "CoinMarketCapRankService": "service.marketdata.enrichment",
     "CompletedHistoryWindows": "service.marketdata.data",
     "Data": "service.marketdata.data",
-    "ExternalVolume": "service.marketdata.external_volume",
-    "ExternalVolumeParseResult": "service.marketdata.external_volume",
+    "ExternalVolume": "service.marketdata.enrichment",
+    "ExternalVolumeParseResult": "service.marketdata.enrichment",
     "HistorySyncState": "service.marketdata.data",
     "HistorySyncWindow": "service.marketdata.data",
     "Housekeeper": "service.marketdata.housekeeper",
     "INDICATOR_CALCULATION_EXCEPTIONS": "service.marketdata.indicators",
     "Indicators": "service.marketdata.indicators",
     "LiveCandleReader": "service.marketdata.live_candles",
-    "MarketCapRankLookup": "service.marketdata.coin_market_cap",
-    "MarketCapRankSnapshot": "service.marketdata.coin_market_cap",
+    "MarketCapRankLookup": "service.marketdata.enrichment",
+    "MarketCapRankSnapshot": "service.marketdata.enrichment",
     "NORMALIZED_TICKER_TIMESTAMP_SQL": "service.marketdata.housekeeper",
     "RECOVERABLE_HOUSEKEEPER_EXCEPTIONS": "service.marketdata.housekeeper",
-    "REQUEST_ATTEMPTS": "service.marketdata.coin_market_cap",
-    "REQUEST_TIMEOUT_SECONDS": "service.marketdata.coin_market_cap",
-    "RETRY_DELAY_SECONDS": "service.marketdata.coin_market_cap",
-    "SNAPSHOT_MAX_STALE_SECONDS": "service.marketdata.coin_market_cap",
-    "SNAPSHOT_REFRESH_SECONDS": "service.marketdata.coin_market_cap",
+    "REQUEST_ATTEMPTS": "service.marketdata.enrichment",
+    "REQUEST_TIMEOUT_SECONDS": "service.marketdata.enrichment",
+    "RETRY_DELAY_SECONDS": "service.marketdata.enrichment",
+    "SNAPSHOT_MAX_STALE_SECONDS": "service.marketdata.enrichment",
+    "SNAPSHOT_REFRESH_SECONDS": "service.marketdata.enrichment",
     "align_timestamp_to_bucket_ceil": "service.marketdata.data_timeframes",
     "align_timestamp_to_bucket_floor": "service.marketdata.data_timeframes",
     "append_live_candle": "service.marketdata.data",
@@ -210,11 +206,11 @@ _LAZY_EXPORTS = {
     "build_required_timestamps": "service.marketdata.data",
     "build_resampled_ohlcv_payload": "service.marketdata.data",
     "calculate_min_candle_date": "service.marketdata.data_timeframes",
-    "coin_market_cap_rank_service": "service.marketdata.coin_market_cap",
+    "coin_market_cap_rank_service": "service.marketdata.enrichment",
     "completed_history_window": "service.marketdata.data",
     "get_live_candle_snapshot": "service.marketdata.live_candles",
     "is_complete_since_first_available_candle": "service.marketdata.data",
-    "parse_external_volume": "service.marketdata.external_volume",
+    "parse_external_volume": "service.marketdata.enrichment",
     "plan_boundary_fetch_starts": "service.marketdata.data",
     "resample_ohlcv_data": "service.marketdata.data",
     "resolve_required_history_window": "service.marketdata.data_timeframes",

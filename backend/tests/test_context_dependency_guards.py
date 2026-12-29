@@ -45,9 +45,7 @@ MEMBERS = {
         "marketdata.data",
         "marketdata.data_timeframes",
         "marketdata.indicators",
-        "marketdata.coin_market_cap",
-        "marketdata.ath",
-        "marketdata.external_volume",
+        "marketdata.enrichment",
         "marketdata.housekeeper",
         "marketdata.live_candles",
     ],
@@ -707,17 +705,20 @@ def test_former_persistence_contract_modules_are_unmapped(former: str) -> None:
     [
         "service.marketdata.data_history_sync",
         "service.marketdata.data_ohlcv",
+        "service.marketdata.coin_market_cap",
+        "service.marketdata.ath",
+        "service.marketdata.external_volume",
     ],
 )
 def test_former_marketdata_helper_modules_are_unmapped(former: str) -> None:
-    """Phase 6e consolidated the history/OHLCV helpers into ``data``.
+    """Phase 6e/6f consolidated helpers into ``data`` and ``enrichment``.
 
-    Value: protects=the retired ``data_history_sync``/``data_ohlcv`` paths
-    from returning as forwarding or duplicate modules; fails_when=any
-    former name rejoins the inventory or its file reappears; seam=none
-    (inventory and filesystem only — ``_owner`` maps any
-    ``marketdata.*`` name through the context fallback, so the inventory
-    and file presence are the pin).
+    Value: protects=the retired ``data_history_sync``/``data_ohlcv`` and
+    ``coin_market_cap``/``ath``/``external_volume`` paths from returning
+    as forwarding or duplicate modules; fails_when=any former name rejoins
+    the inventory or its file reappears; seam=none (inventory and
+    filesystem only — ``_owner`` maps any ``marketdata.*`` name through
+    the context fallback, so the inventory and file presence are the pin).
     """
     assert former not in OWNERS
     assert former not in {

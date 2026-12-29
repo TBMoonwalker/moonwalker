@@ -180,7 +180,7 @@ the operator view.
   warmup is satisfied — a partial history is a supported state, surfaced in
   logs rather than hidden.
 
-The eight market-data modules now live as one `service/marketdata/`
+The six market-data modules now live as one `service/marketdata/`
 package (Phase 5b) behind a lazy public surface: production code outside
 the package imports them as `from service.marketdata import ...`, member
 modules import siblings through deep `service.marketdata.<member>` paths,
@@ -188,14 +188,16 @@ and tests use deep paths. Phase 6e consolidated the history-sync and
 OHLCV helpers into `marketdata/data.py`, retaining `data_timeframes.py`
 as the standard-library-only leaf so a fresh process resolving
 `timeframe_to_seconds` loads no pandas, models, exchange transport or
-live-candle bindings. The watcher modules now live as one
-`service/orchestration/` package (Phase 5f) behind a lazy public surface
+live-candle bindings. Phase 6f consolidated CoinMarketCap rank lookup,
+all-time-high caching and external-volume parsing into
+`marketdata/enrichment.py`, keeping the rank singleton, ATH caches and
+separate `coin_market_cap.log`/`ath.log` destinations. The watcher
+modules now live as one `service/orchestration/` package (Phase 5f)
+behind a lazy public surface
 exposing only `Watcher`: only the composition root (`app.py`) imports
 it through that surface, member modules import siblings through deep
 `service.orchestration.<member>` paths, and tests use deep paths. The
-orchestration keeps sole ownership of live candles; consolidating the
-enrichment modules into one module is deferred to a later Phase 6
-slice. The replay archive and repair-queue
+orchestration keeps sole ownership of live candles. The replay archive and repair-queue
 modules now live as one `service/analytics/` package (Phase 5h) behind a
 lazy public surface: production code imports them as `from
 service.analytics import ...`, while member modules import siblings
@@ -212,5 +214,6 @@ directly and tests use deep paths.
 | History backfill planning, chart payloads, resampling | [marketdata/data.py](../backend/service/marketdata/data.py) |
 | Window math | [marketdata/data_timeframes.py](../backend/service/marketdata/data_timeframes.py) |
 | Live-candle snapshot seam | [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py) |
+| Rank lookup, ATH, external-volume parsing | [marketdata/enrichment.py](../backend/service/marketdata/enrichment.py) |
 | Retention | [marketdata/housekeeper.py](../backend/service/marketdata/housekeeper.py) |
 | Replay archives | [analytics/replay.py](../backend/service/analytics/replay.py) |
