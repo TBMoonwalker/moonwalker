@@ -51,6 +51,15 @@ All notable changes to Moonwalker are documented in this file.
   evidence and lifecycle code can use it without loading the flow
   module. Every moved helper is unchanged, and the dependency guards
   now reject the retired module names explicitly.
+- **Order persistence records and writes live in one module.** The
+  persistence record schemas and the transactional write helpers that
+  persist buys, closes, partial sales, take-profit limit arming and
+  cancellation, and unsellable remainders now live together in
+  `orders/contracts/persistence.py`. Record schemas, transaction
+  boundaries, SQLite retry behavior, placement marking, and post-commit
+  effects are unchanged, and flow imports the record types only for
+  type checking so importing it does not load the write boundary. The
+  dependency guards now reject the retired module names explicitly.
 - **Shared infrastructure lives in one package with a single public door.**
   The database lifecycle and SQLite resilience helpers, the schema
   migration runner, the minimum-supported-version preflight, the SQLite
