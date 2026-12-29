@@ -756,21 +756,32 @@ async def test_completed_windows_bypass_cache_for_empty_and_oversized_windows():
         required_since=0, required_until=20000 * 1000, timeframe_ms=1000
     )
     assert len(oversized_window.required_timestamps) == 20001
+
+    # Return a complete window so a broken bypass (caching it) would be
+    # caught by the second read hitting the cache instead of refetching.
+    oversized_calls = 0
+
+    async def complete_fetch():
+        nonlocal oversized_calls
+        oversized_calls += 1
+        return [_make_candle(ts, 1.0) for ts in range(0, 20001 * 1000, 1000)]
+
     await cache.read(
         config={},
         symbol="BTC/USDC",
         timeframe="1s",
         window=oversized_window,
-        fetch=fetch,
+        fetch=complete_fetch,
     )
     await cache.read(
         config={},
         symbol="BTC/USDC",
         timeframe="1s",
         window=oversized_window,
-        fetch=fetch,
+        fetch=complete_fetch,
     )
-    assert calls == 4
+    assert oversized_calls == 2
+    assert len(cache._rows) == 0
     assert not cache._locks
 
 

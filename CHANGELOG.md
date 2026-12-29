@@ -43,7 +43,8 @@ All notable changes to Moonwalker are documented in this file.
   history-backfill planning, completed-window cache, candle resampling and
   chart-payload helpers that used to be spread across three modules now
   live together in `service/marketdata/data.py`, behind the same public
-  names. Every moved helper is unchanged, the timeframe helpers remain a
+  names. Every moved helper keeps its existing behaviour apart from the
+  timerange guard described under Fixed, the timeframe helpers remain a
   dependency-free leaf, and the dependency guards now reject the retired
   module names explicitly.
 - **The durable sell fallback lives inside DCA.** It is used only by the
