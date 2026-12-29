@@ -501,6 +501,7 @@ def test_enrichment_first_import_resolves_merged_helpers(tmp_path: Path) -> None
             for retired in _RETIRED_ENRICHMENT_MODULES
         )
         + _NO_SIDE_EFFECTS_PROBE
+        + "assert enrichment.coin_market_cap_rank_service._client is None\n"
         + "print('enrichment-first-ok')\n",
         tmp_path,
     )
@@ -537,6 +538,8 @@ def test_lazy_enrichment_access_loads_only_enrichment(tmp_path: Path) -> None:
             for retired in _RETIRED_ENRICHMENT_MODULES
         )
         + _NO_SIDE_EFFECTS_PROBE
+        + "from service.marketdata.enrichment import coin_market_cap_rank_service\n"
+        + "assert coin_market_cap_rank_service._client is None\n"
         + "print('lazy-enrichment-ok')\n",
         tmp_path,
     )
