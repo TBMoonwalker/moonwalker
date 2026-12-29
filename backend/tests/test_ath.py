@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -214,6 +215,7 @@ async def test_fetch_ath_since_uses_local_calendar_days_across_dst(
     # Calendar subtraction lands on 2026-03-11 01:30 CET (UTC+1) =
     # 2026-03-11 00:30 UTC; fixed 86400-second intervals land an hour
     # earlier, at 2026-03-10 23:30 UTC.
+    original_tz = os.environ.get("TZ")
     monkeypatch.setenv("TZ", "Europe/Vienna")
     time.tzset()
     try:
@@ -237,7 +239,12 @@ async def test_fetch_ath_since_uses_local_calendar_days_across_dst(
             == 10.0
         )
     finally:
-        monkeypatch.delenv("TZ", raising=False)
+        # Restore the original environment before tzset so the process
+        # timezone does not leak into later tests.
+        if original_tz is None:
+            monkeypatch.delenv("TZ", raising=False)
+        else:
+            monkeypatch.setenv("TZ", original_tz)
         time.tzset()
 
     assert captured["since"] == 1_773_189_000_000
