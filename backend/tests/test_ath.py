@@ -207,6 +207,9 @@ def test_normalize_lookback_normalizes_timeframe_and_history() -> None:
 # cannot distinguish calendar from fixed-duration arithmetic; seam=
 # injected epoch clock under a ``TZ``/``tzset`` local timezone;
 # no_claim=exchange-side candle bucketing, which the exchange owns.
+@pytest.mark.skipif(
+    not hasattr(time, "tzset"), reason="requires time.tzset (not on Windows)"
+)
 @pytest.mark.asyncio
 async def test_fetch_ath_since_uses_local_calendar_days_across_dst(
     monkeypatch,
