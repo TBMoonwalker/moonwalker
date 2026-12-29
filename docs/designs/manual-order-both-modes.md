@@ -241,7 +241,7 @@ Stop: MAX_ITERATIONS
 
 **Problem**
 
-> Carries prior finding R2-7. The vocabulary contract renders real manual orders as 'Manual buy (market/limit)' in history, but no marking mechanism is specified: _resolve_buy_execution_role (backend/service/order_persistence.py, line 170) collapses real manual orders into the 'safety_order' role, and nothing stores market-vs-limit for the rendered suffix. The changed DCA adapter bullet re-commits that market and limit fills both record as safetyorder rows, making the collision with strategy safety-order rows explicit.
+> Carries prior finding R2-7. The vocabulary contract renders real manual orders as 'Manual buy (market/limit)' in history, but no marking mechanism is specified: _resolve_buy_execution_role (backend/service/orders/contracts/persistence.py, line 430) collapses real manual orders into the 'safety_order' role, and nothing stores market-vs-limit for the rendered suffix. The changed DCA adapter bullet re-commits that market and limit fills both record as safetyorder rows, making the collision with strategy safety-order rows explicit.
 
 **Remedy**
 

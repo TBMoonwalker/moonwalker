@@ -103,8 +103,7 @@ MEMBERS = {
         "orders.contracts.order_routing",
         "orders.contracts.flow",
         "orders.contracts.symbols",
-        "orders.contracts.order_persistence",
-        "orders.contracts.persistence_records",
+        "orders.contracts.persistence",
     ],
     "orders.admission": [
         "orders.admission.capital_budget",
@@ -400,7 +399,7 @@ def test_context_boundaries() -> None:
         ),
         # Phase 4 #3: the shared trading policy removed this import; it must stay rejected.
         (
-            "service.orders.contracts.order_persistence",
+            "service.orders.contracts.persistence",
             "service.dca.recovery_sizing",
         ),
         # Phase 4 #4: the shared accumulation identity removed this import; it must stay rejected.
@@ -673,6 +672,30 @@ def test_former_flow_contract_modules_are_unmapped(former: str) -> None:
     filesystem only — ``_owner`` maps any ``orders.contracts.*`` name
     through the subgroup fallback, so the inventory and file presence
     are the pin).
+    """
+    assert former not in OWNERS
+    assert former not in {
+        f"service.{member}" for members in MEMBERS.values() for member in members
+    }
+    assert not (BACKEND / Path(*former.split(".")).with_suffix(".py")).exists()
+
+
+@pytest.mark.parametrize(
+    "former",
+    [
+        "service.orders.contracts.order_persistence",
+        "service.orders.contracts.persistence_records",
+    ],
+)
+def test_former_persistence_contract_modules_are_unmapped(former: str) -> None:
+    """Phase 6d consolidated the two persistence modules into ``persistence``.
+
+    Value: protects=the retired ``order_persistence``/``persistence_records``
+    paths from returning as forwarding or duplicate modules; fails_when=any
+    former name rejoins the inventory or its file reappears; seam=none
+    (inventory and filesystem only — ``_owner`` maps any
+    ``orders.contracts.*`` name through the subgroup fallback, so the
+    inventory and file presence are the pin).
     """
     assert former not in OWNERS
     assert former not in {

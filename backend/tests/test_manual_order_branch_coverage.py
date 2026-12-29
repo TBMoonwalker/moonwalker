@@ -72,7 +72,7 @@ import pytest
 import pytest_asyncio
 import service.config.settings as config_module
 import service.ledger.trades as trades_module
-import service.orders.contracts.order_persistence as order_persistence_module
+import service.orders.contracts.persistence as persistence_module
 from service.config import Config
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.admission.capital_budget import CapitalBudgetService
@@ -377,7 +377,7 @@ async def env(tmp_path, monkeypatch):
     # fetches candles over the network through a fresh Exchange instance;
     # neutralize it with the established pattern (test_manual_orders_cancel).
     monkeypatch.setattr(
-        order_persistence_module,
+        persistence_module,
         "archive_replay_candles_for_deal",
         AsyncMock(return_value=0),
     )

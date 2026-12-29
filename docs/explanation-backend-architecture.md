@@ -139,9 +139,11 @@ This is where the weight is, and it is split fourteen ways:
   (2026-12-20) and Phase 3c (2026-12-20), with the four exchange order
   managers consolidated into `exchange/orders.py` in Phase 6a, the three
   lifecycle contract modules consolidated into `contracts/lifecycle.py` in
-  Phase 6b, and the order flow helpers consolidated into
+  Phase 6b, the order flow helpers consolidated into
   `contracts/flow.py` (with the dependency-free symbol normalizer in
-  `contracts/symbols.py`) in Phase 6c:
+  `contracts/symbols.py`) in Phase 6c, and the persistence records and
+  transactional write helpers consolidated into `contracts/persistence.py`
+  in Phase 6d:
   `placement/` (the durable intent journal, workflow, reconciliation,
   recovery, and repair), `exchange/` (`transport.py` — the `Exchange`
   facade — plus `orders.py`, holding `ExchangeBuyManager`,
@@ -150,8 +152,9 @@ This is where the weight is, and it is split fourteen ways:
    (the mode-neutral lifecycle
   mutation/snapshot/routing vocabulary, the order flow helpers in `flow.py`
   (requests, intents, payloads and close context) and the symbol normalizer
-  in `symbols.py`, mutation results, and the persistence records that bind
-  order writes to the trade ledger), `admission/` (the global capital budget
+  in `symbols.py`, mutation results, and `persistence.py` (the persistence
+  records and transactional write helpers binding order writes to the
+  trade ledger)), `admission/` (the global capital budget
   and its pure calculation logic, the shared trading-pause controls, and the
   delisting protection gate), and the package root (the shared manual-order
   service, the maintenance barrier that drains order work for destructive

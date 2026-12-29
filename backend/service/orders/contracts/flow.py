@@ -6,16 +6,8 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from service.orders.contracts.persistence_records import (
-    ClosedTradePayloadBundle,
-    ClosedTradePersistenceRecord,
-    ClosedTradeSummaryRecord,
-    OpenTradeUpdateRecord,
-    TradePersistenceRecord,
-    UnsellableTradePersistenceRecord,
-)
 from service.orders.contracts.symbols import normalize_order_symbol
 from service.orders.exchange.evidence_types import (
     ExchangeOrderPayload,
@@ -35,6 +27,19 @@ from service.trading import (
     positive_finite_number,
     trade_datetime_from_ms,
 )
+
+if TYPE_CHECKING:
+    # Annotation-only: a runtime import would load the transactional
+    # persistence boundary (placement intents, analytics, autopilot)
+    # from flow, breaking its isolation from the mode engines.
+    from service.orders.contracts.persistence import (
+        ClosedTradePayloadBundle,
+        ClosedTradePersistenceRecord,
+        ClosedTradeSummaryRecord,
+        OpenTradeUpdateRecord,
+        TradePersistenceRecord,
+        UnsellableTradePersistenceRecord,
+    )
 
 
 @dataclass(frozen=True)

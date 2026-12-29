@@ -547,7 +547,7 @@ async def test_tp_metadata_writes_refresh_cached_reads_only_on_success(
 ) -> None:
     """Public cached reads must reflect committed TP metadata, not failed writes."""
     import model
-    import service.orders.contracts.order_persistence as persistence_module
+    import service.orders.contracts.persistence as persistence_module
     from service.ledger import Trades
     from tortoise import Tortoise
     from tortoise.exceptions import OperationalError
@@ -727,7 +727,7 @@ def _inject_persistence_failure(
     monkeypatch: pytest.MonkeyPatch, state: dict[str, bool]
 ) -> None:
     """Fail orders-persistence writes while ``state["enabled"]`` is set."""
-    import service.orders.contracts.order_persistence as persistence_module
+    import service.orders.contracts.persistence as persistence_module
     from tortoise.exceptions import OperationalError
 
     original = persistence_module.run_sqlite_write_with_retry

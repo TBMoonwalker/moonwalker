@@ -330,7 +330,7 @@ def test_contracts_flow_first_import(tmp_path: Path) -> None:
         "from service.orders.contracts import symbols\n"
         "assert flow.normalize_order_symbol is symbols.normalize_order_symbol\n"
         f"{checks}\n"
-        "assert 'service.orders.contracts.persistence_records' in sys.modules\n"
+        "assert 'service.orders.contracts.persistence' not in sys.modules\n"
         "assert 'service.orders.exchange.evidence_types' in sys.modules\n"
         "assert not any(n.startswith('service.dca') for n in sys.modules)\n"
         "assert not any(n.startswith('service.accumulation') "
@@ -397,12 +397,140 @@ def test_contracts_flow_consumers_first_import(tmp_path: Path) -> None:
         "assert lifecycle.normalize_order_symbol is "
         "symbols.normalize_order_symbol\n"
         "assert flow.normalize_order_symbol is symbols.normalize_order_symbol\n"
-        "from service.orders.contracts import order_persistence\n"
-        "assert 'service.orders.contracts.flow' in sys.modules\n"
+        "from service.orders.contracts import persistence\n"
+        "assert 'service.orders.contracts.persistence' in sys.modules\n"
+        "assert persistence.persist_buy_trade is "
+        "dca_finalization.persist_buy_trade\n"
+        "assert persistence.persist_unsellable_remainder is "
+        "dca_dust.persist_unsellable_remainder\n"
         "print('flow-consumers-first-ok')\n",
         tmp_path,
     )
     assert stdout == "flow-consumers-first-ok"
+
+
+PERSISTENCE_RECORD_NAMES = [
+    "ClosedTradePayloadBundle",
+    "ClosedTradePersistenceRecord",
+    "ClosedTradeSummaryRecord",
+    "OpenTradeBuyDefaults",
+    "OpenTradeCreateRecord",
+    "OpenTradeDcaDefaults",
+    "OpenTradeLifecycleDefaults",
+    "OpenTradeUpdateRecord",
+    "TradeExecutionRecord",
+    "TradePersistenceRecord",
+    "UnsellableTradePersistenceRecord",
+]
+
+PERSISTENCE_WRITE_NAMES = [
+    "invalidate_analytics_overview_cache",
+    "persist_buy_trade",
+    "persist_closed_trade",
+    "persist_manual_buy_add",
+    "persist_partial_sell_execution",
+    "persist_tp_limit_arming",
+    "persist_tp_limit_cancellation",
+    "persist_unsellable_remainder",
+]
+
+
+def test_contracts_persistence_first_import(tmp_path: Path) -> None:
+    """Phase 6d: importing the merged persistence must not load flow.
+
+    Value: protects=``service.orders.contracts.persistence`` (records plus
+    transactional writes) from growing a module-level flow import that
+    would cycle through flow's annotation-only record imports; fails_when=
+    importing persistence loads flow or any record/write resolves to a
+    retired module; why_new=the two persistence modules were separate
+    import targets, so the merged module needs its own isolation probe;
+    seam=fresh-process probe; no_claim=runtime wiring beyond module
+    identity.
+    """
+    checks = "\n".join(
+        f"assert getattr(persistence, {name!r}).__module__ == "
+        f"'service.orders.contracts.persistence', {name!r}"
+        for name in PERSISTENCE_RECORD_NAMES + PERSISTENCE_WRITE_NAMES
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.orders.contracts import persistence\n"
+        f"{checks}\n"
+        "assert 'service.orders.contracts.flow' not in sys.modules\n"
+        "assert 'service.orders.exchange.evidence_types' in sys.modules\n"
+        "assert not any(n.startswith('service.accumulation') "
+        "for n in sys.modules)\n"
+        "assert not any(n.startswith('service.orders.admission') "
+        "for n in sys.modules)\n"
+        "print('persistence-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "persistence-first-ok"
+
+
+def test_contracts_persistence_consumers_first_import(tmp_path: Path) -> None:
+    """Phase 6d: consumers importing first still share one persistence.
+
+    Value: protects=controller and DCA consumers from resolving record or
+    write symbols from different modules depending on import order;
+    fails_when=a consumer binds a retired module or a distinct function;
+    seam=fresh-process probe; no_claim=exchange or database behavior.
+    """
+    stdout = _run_probe(
+        "from service.dca import dust as dca_dust\n"
+        "from service.dca import finalization as dca_finalization\n"
+        "from service.dca import order_lifecycle as dca_order_lifecycle\n"
+        "from controller import trades as trades_controller\n"
+        "from service.orders.contracts import flow, persistence\n"
+        "assert dca_finalization.persist_buy_trade is "
+        "persistence.persist_buy_trade\n"
+        "assert dca_finalization.persist_closed_trade is "
+        "persistence.persist_closed_trade\n"
+        "assert dca_finalization.persist_partial_sell_execution is "
+        "persistence.persist_partial_sell_execution\n"
+        "assert dca_dust.persist_unsellable_remainder is "
+        "persistence.persist_unsellable_remainder\n"
+        "assert dca_order_lifecycle.persist_tp_limit_arming is "
+        "persistence.persist_tp_limit_arming\n"
+        "assert dca_order_lifecycle.persist_tp_limit_cancellation is "
+        "persistence.persist_tp_limit_cancellation\n"
+        "assert dca_order_lifecycle.persist_manual_buy_add is "
+        "persistence.persist_manual_buy_add\n"
+        "assert trades_controller.invalidate_analytics_overview_cache is "
+        "persistence.invalidate_analytics_overview_cache\n"
+        "assert flow.build_buy_trade_payload.__annotations__['return'] == "
+        "'TradePersistenceRecord'\n"
+        "print('persistence-consumers-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "persistence-consumers-first-ok"
+
+
+def test_persistence_logger_is_shared_once(tmp_path: Path) -> None:
+    """Phase 6d: persistence and the repair queue share one log handler.
+
+    Value: protects=the retained ``order_persistence`` logger from
+    double-attaching its file handler when both the merged persistence
+    module and ``analytics/repair_queue`` are imported; fails_when=the
+    two modules hold distinct loggers or the file handler appears twice;
+    seam=fresh-process probe; no_claim=log contents.
+    """
+    stdout = _run_probe(
+        "import logging\n"
+        "from service.orders.contracts import persistence\n"
+        "from service.analytics import repair_queue\n"
+        "assert persistence.logging is repair_queue.logging\n"
+        "assert len(\n"
+        "    [\n"
+        "        handler\n"
+        "        for handler in logging.getLogger('order_persistence').handlers\n"
+        "        if isinstance(handler, logging.FileHandler)\n"
+        "    ]\n"
+        ") == 1\n"
+        "print('persistence-logger-once-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "persistence-logger-once-ok"
 
 
 def test_public_surface_is_curated() -> None:

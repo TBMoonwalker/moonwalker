@@ -29,7 +29,7 @@ from service.orders.contracts.flow import (
     build_buy_trade_payload,
     build_closed_trade_payloads,
 )
-from service.orders.contracts.order_persistence import (
+from service.orders.contracts.persistence import (
     persist_buy_trade,
     persist_closed_trade,
     persist_partial_sell_execution,
