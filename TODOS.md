@@ -2,111 +2,119 @@
 
 ## Next up
 
-### Backend refactor Phase 6d — order persistence contracts
+### Backend refactor Phase 6e — market data consolidation
 
-**Implemented** on `codex/phase-6d-order-persistence` from `0e4cb0ac`
-(focused run: 1,192 tests passed, `persistence.py` at 91% combined
-contracts coverage, mypy clean; ship verification: Step 5 lanes passed —
-646 affected backend tests, 562 frontend — plus clean red-team and
-Codex outside-voice reviews; full CI and PR record pending the ship
-step).
-Combine `order_persistence.py` and `persistence_records.py` into
-`backend/service/orders/contracts/persistence.py` in one PR. Preserve
-record schemas, transaction ownership, retry behavior and post-commit
-effects. See the [target map](docs/designs/backend-target-architecture.md#module-mapping)
-and [Phase 6 constraints](docs/designs/backend-target-architecture.md#migration-phases).
+**Implemented** on `codex/phase-6e-market-data` from `5d5bbe5d` (focused
+run: 577 tests passed — the 571-test baseline plus 4 new package-guard
+probes and 2 former-module pins — merged `data.py` at 72% combined
+coverage, mypy clean, dependency matrix unchanged; full backend suite:
+3,890 passed, 9 skipped, coverage ratchet passed; full CI/E2E and PR
+record pending the ship step).
+Consolidate OHLCV processing and history synchronization into
+`backend/service/marketdata/data.py` in one behavior-preserving PR.
+Keep the [market data API](docs/explanation-market-data.md), storage,
+exchange calls and candle semantics unchanged. Defer enrichment, replay
+and backup consolidation to separate slices.
 
-**Two constraints verified on main**
+**Proposed refinement to the [target map](docs/designs/backend-target-architecture.md#module-mapping).**
+Retain `data_timeframes.py` as a standard-library-only module. A fresh
+process resolving `timeframe_to_seconds` loads just that member today.
+Moving it into `data.py` would also load pandas, models, the exchange
+transport and live candle bindings. Preserve the existing isolation test
+and document this exception in the architecture map.
 
-- Importing `flow` currently loads the record types without loading DCA,
-  accumulation, admission or placement. Importing the write module also
-  loads DCA recovery sizing and placement intents. A direct runtime import
-  from flow to the merged module would break the Phase 6c isolation guard.
-- Applying the write module's `from __future__ import annotations` to the
-  records changes `__required_keys__` for `TradePersistenceRecord`,
-  `ClosedTradeSummaryRecord` and `ClosedTradePersistenceRecord`. A local
-  in-memory merge probe without that directive preserved required and
-  optional keys for all 11 record types.
+| Module under `backend/service/marketdata/` | Phase 6e action |
+| --- | --- |
+| `data.py` | Keep `Data`, listings, SQLite reads and writes, and the existing logger here. |
+| `data_history_sync.py` | Move all seven exports and private history helpers into `data.py`. Preserve the single per-event-loop cache registry. |
+| `data_ohlcv.py` | Move all nine exports and private timezone and resampling helpers into `data.py`. |
+| `data_timeframes.py` | Retain all seven exports and the Monday UTC weekly origin. |
+| `live_candles.py` | Keep the snapshot reader and its application lifecycle unchanged. |
 
-#### Phase 6d execution plan
+#### Phase 6e execution plan
 
-1. [x] **Pin the baseline.** Run the commands below. Extend
-   `test_persistence_records.py` to assert the exact required and optional
-   key sets for all 11 types, including inheritance and `total=False`.
-   Inventory imports, aliases, string patches, runtime type introspection
-   and tests that scan file paths. Save the dependency matrix.
-2. [x] **Protect flow isolation.** In `flow.py`, use `TYPE_CHECKING` for
-   the six record types used only in annotations. Keep its postponed
-   annotations. Check for consumers that resolve annotations at runtime,
-   including dataclass fields. If they need concrete record types, retain
-   the independent record module and revisit the layout before merging.
-   Keep the symbol helper independent and timestamp helpers in trading.
-3. [x] **Combine records and writes.** Define the records in dependency
-   order before the write helpers. Use the record module's annotation
-   semantics. Remove the old self-import and keep the existing exchange
-   evidence type. Preserve SQLite retry wrappers, transaction boundaries,
-   placement marking, error propagation, cache invalidation and replay
-   scheduling. Retain the `order_persistence` logger and
-   `logs/order_persistence.log` shared with the repair queue.
-4. [x] **Switch callers and guards.** Update the trades controller, DCA
-   dust, finalization and order lifecycle, test aliases and patches at
-   their lookup sites. Retain the test filenames used by the shipment
-   checks. Replace the exact reader path in `test_placement_repair.py`.
-   In `test_context_dependency_guards.py`, replace both owner entries
-   with `orders.contracts.persistence` and retarget the forbidden
-   import of `service.dca.recovery_sizing`. Compare the matrix for new
-   edges, keep `EXCEPTIONS` empty and preserve orders → mode prohibitions.
-5. [x] **Prove import and recovery safety.** In `test_orders_package_guards.py`,
-   replace the assertion that flow loads the old record module with one
-   that it leaves persistence unloaded. Retain the mode, admission and
-   placement exclusions. Probe flow first, persistence first and consumers
-   first in fresh interpreters. Verify record identity, no module-level
-   cycle and one log handler. Run the acceptance cases below.
-6. [ ] **Verify and ship.** (Local verification done; E2E CI and ship record pending.) Repeat the baseline. Neither source has a
-   pinned floor. Confirm coverage includes the merged path and retain
-   lifecycle 100%, mutation result 100% and routing 90%. Update the target
-   map, import-cycle notes, [development guide](docs/development.md),
-   [manual order design](docs/designs/manual-order-both-modes.md) and
-   `analytics/overview.py` references. Run
+1. [x] **Capture the baseline.** Run the commands below. Save the dependency
+   matrix, coverage report and all 47 public names. Record cold imports of
+   `Data`, `HistorySyncWindow`, `rows_to_dataframe` and `timeframe_to_seconds`.
+   Inventory local imports, annotations, patch targets and module state.
+2. [x] **Combine the helpers.** Define the history types before their uses,
+   merge imports and remove self-imports. Keep the existing timeframe
+   helpers as sibling imports. Preserve `_completed_windows`, per-key lock
+   cleanup, TTL and size limits, the normalized timestamp SQL and one
+   `data.log` logger. Remove the two obsolete modules without shims.
+3. [x] **Retarget the lazy API.** Update `TYPE_CHECKING`, `_LAZY_EXPORTS`
+   and the test owner map for exactly 16 names. Keep `__all__` unchanged.
+   Retarget imports in `test_data_history_sync.py` and
+   `test_data_ohlcv_serialization.py`, including function-local imports.
+   Preserve test filenames and production use of `service.marketdata`.
+4. [x] **Prove import safety.** Extend `test_marketdata_package_guards.py`
+   with fresh processes loading data first and consumers first. Include
+   accumulation exchange, analytics backtest, replay indicators and the
+   orchestration engine. Resolve all 47 names by identity. Verify the
+   retired modules stay unloaded and bare package import loads no members.
+   Measure the additional imports for history and OHLCV access. Confirm
+   they create no exchange client, database connection or worker. Keep
+   the timeframe-only probe and snapshot reader isolation intact.
+5. [x] **Check dependencies and coverage.** Remove only the two retired
+   entries from `MEMBERS["marketdata"]` in `test_context_dependency_guards.py`.
+   Compare the matrix, accounting for collapsed owner pairs. Preserve D5,
+   keep `EXCEPTIONS` empty and add no cycles. None of the three merged
+   sources has a pinned floor. Retain the 76% CoinMarketCap branch floor,
+   compare coverage by behavior and run the full ratchet.
+6. [ ] **Update references and ship.** Refresh the target map, module counts,
+   [current architecture](docs/explanation-backend-architecture.md),
+   [market data guide](docs/explanation-market-data.md), [dependency notes](docs/dependencies.md)
+   and `AGENTS.md`. Check for stale source links. Run
    `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before scheduling another slice.
+   PR, merge SHA and green main CI and CodeQL before the next slice.
 
-**Acceptance checks** — Use isolated SQLite and fake exchange responses.
+**Acceptance checks**
 
-- [x] `test_order_persistence.py` and `test_orders_unsellable_archive.py`
-  verify buy, close, partial-sale and dust records commit atomically with
-  placement state. Invalid evidence fails before writes. A retryable
-  failure rolls back and replays once.
-- [x] `test_orders_tp_limit_prearm.py`, `test_placement_recovery_entry.py`
-  and `test_placement_repair.py` cover arming and cancellation through
-  restart. Preserve quarantine, newer TP identities and partial proceeds.
-- [x] `test_manual_orders_proof.py`, `test_trade_replay_archive.py` and
-  `test_trades_delete_invalidation.py` verify production wiring, archive
-  repair and cache refresh without duplicate submissions or accounting.
+- [x] `test_data_history_sync.py` verifies boundary-only backfill, internal
+  gap refill, failed-fetch preservation, concurrent read sharing, source
+  isolation, defensive copies and retries after cancellation.
+- [x] `test_data_ohlcv_serialization.py` and `test_data_timeframes.py`
+  verify epoch seconds, timezone offsets, duplicate timestamps, Monday
+  weekly buckets, incomplete candle exclusion and closed-window alignment.
+- [x] `test_watcher_ohlcv_merge.py` and `test_trade_replay_archive.py`
+  verify independent live snapshots. Charts exclude bounded requests and
+  equal start timestamps. Replay includes both endpoints and prefers the
+  live row at a duplicate timestamp.
+- [x] Re-run accumulation, backtest and indicator suites against identical
+  fixtures. Preserve warmup eligibility, candle ranges and indicator values.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `0e4cb0ac`, 1,182 tests passed. The focused run reported 91% combined
-coverage for the write module and 100% for the record module. After the
-merge the same focused run reports 1,192 tests passed and 91% branch
-coverage for the merged `persistence.py` (lifecycle 100%, mutation
-result 100%, routing 96%).
+On `5d5bbe5d`, 571 tests passed. Focused combined coverage was 65% for
+data, 95% for history sync, 73% for OHLCV and 86% for timeframes.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
-    -p pytest_cov.plugin --cov=backend/service/orders/contracts --cov-branch \
-    --cov-report=term-missing -q -rs backend/tests/test_order_*.py \
-    backend/tests/test_{persistence_records,context_dependency_guards,dca_finalization}.py \
-    backend/tests/test_orders_*.py backend/tests/test_placement_*.py \
-    backend/tests/test_manual_order*.py backend/tests/test_lifecycle_*.py \
-    backend/tests/test_{trade_replay_archive,trades_delete_invalidation,monitoring}.py \
-    backend/tests/test_{execution_fee_accounting,ai_trust,analytics_package_guards}.py
+    -p pytest_cov.plugin --cov=backend/service/marketdata --cov-branch \
+    --cov-report=term-missing -q -rs backend/tests/test_data_*.py \
+    backend/tests/test_{exchange_history,history_lookback,indicators,strategy_chart_indicators}.py \
+    backend/tests/test_{backtest,trade_replay_archive,trade_replay_indicators}.py \
+    backend/tests/test_accumulation_{execution,backtest,replay}.py \
+    backend/tests/test_{watcher_ohlcv_merge,watcher_runtime,app_startup}.py \
+    backend/tests/test_{marketdata_package_guards,context_dependency_guards}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 6d — order persistence contracts
+
+**Complete** — [PR #264](https://github.com/TBMoonwalker/moonwalker/pull/264)
+merged at `5d5bbe5d`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52483633434)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52483632464)
+passed on `main`.
+
+The record definitions and transactional writes now share
+`backend/service/orders/contracts/persistence.py`. Flow imports record
+types under `TYPE_CHECKING` and stays independent of the write module
+at runtime.
 
 ### Backend refactor Phase 6c — order flow contracts
 
