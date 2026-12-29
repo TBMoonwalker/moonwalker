@@ -182,11 +182,14 @@ This is where the weight is, and it is split fourteen ways:
   public surface. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/marketdata/`** — the market-data context, packaged by backend
-  refactor Phase 5b: `data` (OHLCV and listings access), `data_ohlcv`
-  (chart payloads and resampling), `data_history_sync` (history backfill
-  planning), `data_timeframes` (window math), `indicators` (shared indicator
-  values), `coin_market_cap` (rank cache), `ath` (all-time highs),
-  `external_volume` (volume parsing), and `housekeeper` (ticker retention).
+  refactor Phase 5b and consolidated in Phase 6e: `data` (OHLCV and
+  listings access, chart payloads and resampling, and history backfill
+  planning with the completed-window cache), `data_timeframes` (window
+  math, retained as the standard-library-only leaf so resolving
+  `timeframe_to_seconds` loads no pandas, models or exchange transport),
+  `indicators` (shared indicator values), `coin_market_cap` (rank cache),
+  `ath` (all-time highs), `external_volume` (volume parsing), and
+  `housekeeper` (ticker retention).
   `live_candles.py`, seeded by the Phase 5 prerequisite, is the live-candle
   snapshot seam (`get_live_candle_snapshot`, `bind_live_candle_reader`,
   `unbind_live_candle_reader`), bound by `app.py` to
@@ -195,8 +198,8 @@ This is where the weight is, and it is split fourteen ways:
   without importing orchestration. The package carries a lazy public
   surface (`from service.marketdata import ...`); production code outside
   the context uses only the public surface, while member modules import
-  siblings through deep paths and tests use deep paths. Consolidation of
-  the data helpers and enrichment modules remains Phase 6. See the
+  siblings through deep paths and tests use deep paths. Enrichment
+  consolidation remains a later Phase 6 slice. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/signals/`** — the signal-intake context, packaged by
   backend refactor Phase 5c: `runner` (plugin loading/supervision),

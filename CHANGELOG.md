@@ -39,6 +39,14 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **History sync and OHLCV helpers live in one market-data module.** The
+  history-backfill planning, completed-window cache, candle resampling and
+  chart-payload helpers that used to be spread across three modules now
+  live together in `service/marketdata/data.py`, behind the same public
+  names. Every moved helper keeps its existing behaviour apart from the
+  timerange guard described under Fixed, the timeframe helpers remain a
+  dependency-free leaf, and the dependency guards now reject the retired
+  module names explicitly.
 - **The durable sell fallback lives inside DCA.** It is used only by the
   DCA order lifecycle. Only `__init__.py` and `runtime_services.py`
   remain at the `service/` root. Fallback behavior, durable intent
@@ -248,6 +256,11 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Fixed
 
+- **Unusual chart timeranges can no longer exhaust server memory.** Chart
+  resampling now only accepts minute, hour, day and week rules and rejects
+  requests whose estimated bin count or interval is unreasonable, instead
+  of passing the raw value to the charting library. Unsupported values
+  return an empty chart instead of hanging a request worker.
 - **Minimum-notional take-profit sells below the exchange minimum stay
   rejected while their remainder archives.** The preflight minimum-notional
   check now archives the unsellable remainder in one atomic step without

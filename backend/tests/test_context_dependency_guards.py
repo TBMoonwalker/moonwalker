@@ -43,8 +43,6 @@ MEMBERS = {
     ],
     "marketdata": [
         "marketdata.data",
-        "marketdata.data_ohlcv",
-        "marketdata.data_history_sync",
         "marketdata.data_timeframes",
         "marketdata.indicators",
         "marketdata.coin_market_cap",
@@ -696,6 +694,30 @@ def test_former_persistence_contract_modules_are_unmapped(former: str) -> None:
     (inventory and filesystem only — ``_owner`` maps any
     ``orders.contracts.*`` name through the subgroup fallback, so the
     inventory and file presence are the pin).
+    """
+    assert former not in OWNERS
+    assert former not in {
+        f"service.{member}" for members in MEMBERS.values() for member in members
+    }
+    assert not (BACKEND / Path(*former.split(".")).with_suffix(".py")).exists()
+
+
+@pytest.mark.parametrize(
+    "former",
+    [
+        "service.marketdata.data_history_sync",
+        "service.marketdata.data_ohlcv",
+    ],
+)
+def test_former_marketdata_helper_modules_are_unmapped(former: str) -> None:
+    """Phase 6e consolidated the history/OHLCV helpers into ``data``.
+
+    Value: protects=the retired ``data_history_sync``/``data_ohlcv`` paths
+    from returning as forwarding or duplicate modules; fails_when=any
+    former name rejoins the inventory or its file reappears; seam=none
+    (inventory and filesystem only — ``_owner`` maps any
+    ``marketdata.*`` name through the context fallback, so the inventory
+    and file presence are the pin).
     """
     assert former not in OWNERS
     assert former not in {

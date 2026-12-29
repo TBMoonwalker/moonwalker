@@ -423,8 +423,12 @@ this section).
   `tz.tzfile` rewrite, so the "post-2038 TZif support" rationale that justified
   pinning dateutil for pandas still holds. The one behavior change is a stricter
   `parser.isoparse` (each numeric field must carry exactly the expected number
-  of ASCII digits), which Moonwalker does not exercise — its only dateutil usage
-  is `dateutil.tz.gettz` in `backend/service/marketdata/data_ohlcv.py`.
+  of ASCII digits), which Moonwalker does not exercise — its only
+  `dateutil.tz.gettz` calls are in tests
+  (`backend/tests/test_data_ohlcv_serialization.py`); production code only
+  handles dateutil tzinfo objects that pandas produces, as in
+  `backend/service/marketdata/data.py` (consolidated from `data_ohlcv.py`
+  in Phase 6e).
 - pandas 3.1.1 (released 2026-11-04, after dateutil 4.0.0) declares
   `python-dateutil>=2.9.0` with no upper bound and ships an explicit
   dateutil>=3.0 compatibility fix for timezones such as `dateutil/US/Pacific`

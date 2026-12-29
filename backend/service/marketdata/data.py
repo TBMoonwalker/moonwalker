@@ -1,9 +1,19 @@
-"""Data access helpers for OHLCV and listings."""
+"""Data access, OHLCV transformation and history synchronization helpers."""
+
+from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import os
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
+from weakref import WeakKeyDictionary
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import ccxt.async_support as ccxt
 import helper
@@ -16,22 +26,10 @@ from service.infra import (
     run_sqlite_write_with_retry,
 )
 from service.marketdata import get_live_candle_snapshot
-from service.marketdata.data_history_sync import (
-    HistorySyncState,
-    HistorySyncWindow,
-    completed_history_window,
-    plan_boundary_fetch_starts,
-)
-from service.marketdata.data_ohlcv import (
-    build_archived_ohlcv_payload,
-    build_live_candle_payload,
-    build_pair_ohlcv_payload,
-    resample_ohlcv_data,
-    rows_to_dataframe,
-)
 from service.marketdata.data_timeframes import (
     calculate_min_candle_date,
     resolve_required_history_window,
+    timeframe_bucket_origin_milliseconds,
 )
 from service.orders.exchange.transport import Exchange
 from tortoise import Tortoise
@@ -60,6 +58,506 @@ _TIME_SERIES_QUERY_SPECS: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 _NORMALIZED_ROW_TIMESTAMP_SQL = build_normalized_text_timestamp_sql()
+
+
+@dataclass(frozen=True)
+class HistorySyncWindow:
+    """Normalized required OHLCV window for one history sync request."""
+
+    required_since: int
+    required_until: int
+    timeframe_ms: int
+    required_timestamps: set[int]
+
+    @classmethod
+    def build(
+        cls,
+        *,
+        required_since: int,
+        required_until: int,
+        timeframe_ms: int,
+    ) -> "HistorySyncWindow":
+        """Build a normalized history sync window."""
+        return cls(
+            required_since=required_since,
+            required_until=required_until,
+            timeframe_ms=timeframe_ms,
+            required_timestamps=build_required_timestamps(
+                required_since=required_since,
+                required_until=required_until,
+                timeframe_ms=timeframe_ms,
+            ),
+        )
+
+
+@dataclass
+class HistorySyncState:
+    """Mutable progress for one history sync attempt."""
+
+    stored_timestamps: set[int]
+    earliest_available_timestamp: int | None = None
+
+    def is_required_complete(self, window: HistorySyncWindow) -> bool:
+        """Return True when all required candle timestamps are present."""
+        return window.required_timestamps.issubset(self.stored_timestamps)
+
+    def is_complete_from_first_available(self, window: HistorySyncWindow) -> bool:
+        """Return True when history is complete from the first exchange candle onward."""
+        return is_complete_since_first_available_candle(
+            stored_timestamps=self.stored_timestamps,
+            available_since=self.earliest_available_timestamp,
+            required_until=window.required_until,
+            timeframe_ms=window.timeframe_ms,
+        )
+
+    def record_fetch(
+        self,
+        *,
+        fetched_timestamps: set[int],
+        inserted_timestamps: set[int],
+    ) -> None:
+        """Record one fetch attempt into the current history sync state."""
+        if fetched_timestamps:
+            fetched_earliest = min(fetched_timestamps)
+            if self.earliest_available_timestamp is None:
+                self.earliest_available_timestamp = fetched_earliest
+            else:
+                self.earliest_available_timestamp = min(
+                    self.earliest_available_timestamp,
+                    fetched_earliest,
+                )
+
+        self.stored_timestamps.update(inserted_timestamps)
+
+    def missing_count(self, window: HistorySyncWindow) -> int:
+        """Return the remaining number of missing required timestamps."""
+        return len(window.required_timestamps - self.stored_timestamps)
+
+
+def build_required_timestamps(
+    required_since: int,
+    required_until: int,
+    timeframe_ms: int,
+) -> set[int]:
+    """Build the exact timestamp set required for a history window."""
+    if timeframe_ms <= 0 or required_until < required_since:
+        return set()
+    return set(range(required_since, required_until + 1, timeframe_ms))
+
+
+def is_complete_since_first_available_candle(
+    *,
+    stored_timestamps: set[int],
+    available_since: int | None,
+    required_until: int,
+    timeframe_ms: int,
+) -> bool:
+    """Return True when history is complete from the first exchange candle onward."""
+    if available_since is None or timeframe_ms <= 0 or required_until < available_since:
+        return False
+
+    effective_required = build_required_timestamps(
+        required_since=available_since,
+        required_until=required_until,
+        timeframe_ms=timeframe_ms,
+    )
+    return bool(effective_required) and effective_required.issubset(stored_timestamps)
+
+
+def plan_boundary_fetch_starts(
+    *,
+    window: HistorySyncWindow,
+    stored_timestamps: set[int],
+) -> list[int]:
+    """Plan fetch start timestamps for missing boundary segments."""
+    if not stored_timestamps:
+        return [window.required_since]
+
+    fetch_starts: list[int] = []
+    earliest_stored = min(stored_timestamps)
+    latest_stored = max(stored_timestamps)
+
+    if earliest_stored > window.required_since:
+        fetch_starts.append(window.required_since)
+    if latest_stored < window.required_until:
+        fetch_starts.append(latest_stored + window.timeframe_ms)
+
+    if not fetch_starts:
+        return [window.required_since]
+
+    return list(dict.fromkeys(fetch_starts))
+
+
+class CompletedHistoryWindows:
+    """Coalesce source-qualified windows without sharing authenticated clients.
+
+    Only complete windows are cached. A cancelled fetch owns no detached task;
+    the next waiter retries through its own client's existing lifecycle.
+    """
+
+    def __init__(self) -> None:
+        self._rows: TTLCache[str, tuple[tuple[Any, ...], ...]] = TTLCache(
+            maxsize=20000, ttl=60, getsizeof=len
+        )
+        self._locks: dict[str, tuple[asyncio.Lock, int]] = {}
+
+    async def read(
+        self,
+        *,
+        config: dict[str, Any],
+        symbol: str,
+        timeframe: str,
+        window: HistorySyncWindow,
+        fetch: Callable[[], Awaitable[list[list[Any]]]],
+    ) -> list[list[Any]]:
+        """Return defensive rows for one exact completed window.
+
+        All configuration participates in invalidation, including venue, market,
+        sandbox and credential changes. The digest never exposes credentials.
+        Legacy unqualified ticker rows are deliberately not a cache input.
+        """
+        if not window.required_timestamps or len(window.required_timestamps) > 20000:
+            return await fetch()
+        key = hashlib.sha256(
+            json.dumps(
+                [
+                    config,
+                    symbol,
+                    timeframe,
+                    window.required_since,
+                    window.required_until,
+                    window.timeframe_ms,
+                ],
+                sort_keys=True,
+                default=str,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        lock, users = self._locks.get(key, (asyncio.Lock(), 0))
+        self._locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                cached = self._rows.get(key)
+                if cached is not None:
+                    return [list(row) for row in cached]
+                rows = [
+                    row
+                    for row in await fetch()
+                    if not (
+                        isinstance(row, (list, tuple))
+                        and row
+                        and isinstance(row[0], (int, float))
+                        and not window.required_since <= row[0] <= window.required_until
+                    )
+                ]
+                # Do not normalize malformed evidence into valid market data.
+                valid = all(
+                    isinstance(row, (list, tuple))
+                    and len(row) >= 6
+                    and isinstance(row[0], (int, float))
+                    and row[0] in window.required_timestamps
+                    for row in rows
+                )
+                timestamps = {row[0] for row in rows} if valid else set()
+                if (
+                    valid
+                    and timestamps == window.required_timestamps
+                    and len(rows) == len(timestamps)
+                ):
+                    self._rows[key] = tuple(tuple(row) for row in rows)
+                return [
+                    list(row) if isinstance(row, (list, tuple)) else row for row in rows
+                ]
+        finally:
+            _, users = self._locks[key]
+            if users == 1:
+                del self._locks[key]
+            else:
+                self._locks[key] = (lock, users - 1)
+
+
+_completed_windows: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, CompletedHistoryWindows
+] = WeakKeyDictionary()
+
+
+async def completed_history_window(
+    *,
+    config: dict[str, Any],
+    symbol: str,
+    timeframe: str,
+    window: HistorySyncWindow,
+    fetch: Callable[[], Awaitable[list[list[Any]]]],
+) -> list[list[Any]]:
+    """Share bounded history windows within the current application event loop."""
+    loop = asyncio.get_running_loop()
+    windows = _completed_windows.get(loop)
+    if windows is None:
+        windows = CompletedHistoryWindows()
+        _completed_windows[loop] = windows
+    return await windows.read(
+        config=config, symbol=symbol, timeframe=timeframe, window=window, fetch=fetch
+    )
+
+
+def rows_to_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """Create and sanitize a DataFrame from database rows."""
+    df = pd.DataFrame(rows)
+    df = df.dropna()
+    return df
+
+
+def append_live_candle(
+    df_source: pd.DataFrame, live_candle: dict[str, float | str]
+) -> pd.DataFrame:
+    """Append in-memory live candle data to database candles."""
+    return pd.concat([df_source, pd.DataFrame([live_candle])], ignore_index=True)
+
+
+def build_resampled_ohlcv_payload(
+    df_source: pd.DataFrame,
+    timerange: str,
+    offset: float,
+) -> str | dict[str, Any]:
+    """Resample and serialize OHLCV rows into the frontend payload shape."""
+    if df_source.empty:
+        return {}
+
+    resampled = resample_ohlcv_data(df_source, timerange)
+    if resampled is None or resampled.empty:
+        return {}
+    return serialize_ohlcv_dataframe(resampled, offset)
+
+
+def build_pair_ohlcv_payload(
+    df_source: pd.DataFrame | None,
+    timerange: str,
+    offset: float,
+    *,
+    live_candle: dict[str, float | str] | None = None,
+) -> str | dict[str, Any]:
+    """Build the chart payload for live/stored pair OHLCV data."""
+    source = df_source.copy() if df_source is not None else pd.DataFrame()
+    if live_candle is not None:
+        source = append_live_candle(source, live_candle)
+    return build_resampled_ohlcv_payload(source, timerange, offset)
+
+
+def build_archived_ohlcv_payload(
+    df_source: pd.DataFrame | None,
+    timerange: str,
+    offset: float,
+) -> str | dict[str, Any]:
+    """Build the chart payload for archived replay OHLCV data."""
+    source = df_source.copy() if df_source is not None else pd.DataFrame()
+    return build_resampled_ohlcv_payload(source, timerange, offset)
+
+
+def _fresh_iana_zone(tzinfo: Any) -> ZoneInfo | None:
+    """Resolve a binary TZif tzinfo to a fresh IANA-backed ``ZoneInfo``.
+
+    ``dateutil``'s ``gettz`` and ``pytz`` hand back tzinfo objects whose
+    transition tables are baked into the OS-shipped ``TZif`` binary, which
+    stops at ~2037 on most systems. For any instant past that boundary the
+    stale offset is reused, producing off-by-an-hour DST answers. The
+    stdlib ``zoneinfo`` database resolves the same IANA name through a
+    separately-updated data source, which has current far-future rules.
+    """
+    key = getattr(tzinfo, "key", None)
+    if key:
+        try:
+            return ZoneInfo(str(key))
+        except (ValueError, ZoneInfoNotFoundError):
+            return None
+    path = getattr(tzinfo, "_filename", None)
+    if path is None:
+        return None
+    path_str = str(path)
+    match = re.search(r"zoneinfo/", path_str, re.IGNORECASE)
+    if match is not None:
+        name = path_str[match.end() :].strip(os.sep)
+        try:
+            return ZoneInfo(name)
+        except (ValueError, ZoneInfoNotFoundError):
+            return None
+    return None
+
+
+def _reanchor_stale_tz(value: Any) -> Any:
+    """Re-resolve a tz-aware value through a fresh IANA zone when available.
+
+    No-op for naive timestamps and for any tzinfo we cannot resolve to a
+    ``ZoneInfo``. Wall-clock and ``fold`` are preserved (Python's
+    ``datetime.replace`` keeps both); only the ``tzinfo`` changes.
+    """
+    tzinfo = getattr(value, "tzinfo", None)
+    if tzinfo is None:
+        return value
+    zone = _fresh_iana_zone(tzinfo)
+    if zone is None:
+        return value
+    try:
+        return value.replace(tzinfo=zone)
+    except (TypeError, ValueError):
+        return value
+
+
+def _column_should_reanchor(series: pd.Series) -> bool:
+    """Whether to re-anchor far-future tz-aware timestamps in this column.
+
+    Numeric columns keep the original pandas unit inference untouched;
+    tz-aware ``datetime64[<tz>]`` dtypes are re-anchored as a whole, and
+    object-dtype columns are scanned lazily so a single tz-aware element
+    among naive ones still triggers the re-anchoring pass.
+    """
+    dtype = series.dtype
+    unit_kind = dtype.kind
+    if unit_kind in ("i", "u", "f", "b"):
+        return False
+    if unit_kind == "M" and getattr(dtype, "tz", None) is not None:
+        return True
+    # object dtype: only scan until we hit the first aware element.
+    for value in series:
+        if getattr(value, "tzinfo", None) is not None:
+            return True
+    return False
+
+
+def timestamp_to_unix_seconds(timestamp: Any) -> float | None:
+    """Convert arbitrary timestamp-like values to UTC unix seconds."""
+    if pd.isna(timestamp):
+        return None
+    try:
+        return pd.Timestamp(timestamp).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def serialize_ohlcv_dataframe(df_source: pd.DataFrame, offset: float) -> str:
+    """Convert an OHLCV DataFrame into the frontend payload JSON."""
+    df = df_source.copy()
+    offset_minutes = int(offset)
+    offset_seconds = offset_minutes * 60
+    # dateutil/pytz tzinfos carry a stale binary TZif whose transitions
+    # stop at ~2037; re-anchor tz-aware inputs through the IANA zoneinfo
+    # database so far-future instants resolve with current rules.
+    column = df.get("timestamp")
+    if column is not None and _column_should_reanchor(column):
+        # The per-value re-anchor boxes each element, which on pandas >= 3.1
+        # raises while materialising a dateutil/pytz tzfile column (get_dst_info
+        # calls .total_seconds() on a None offset). That release ships a fresh
+        # tz database, so its native UTC conversion is already correct; fall back
+        # to it instead of letting the boxing error escape.
+        try:
+            df["timestamp"] = column.map(_reanchor_stale_tz)
+        except AttributeError:
+            pass
+    timestamp_series = pd.to_datetime(df["timestamp"], utc=True, errors="coerce")
+    df["time"] = timestamp_series.map(timestamp_to_unix_seconds)
+    df = df.dropna(subset=["time"])
+    df["time"] = df["time"].astype(float) + float(offset_seconds)
+    df = df.drop_duplicates(subset=["time"])
+    df = df.drop("volume", axis=1)
+    df = df.drop("timestamp", axis=1)
+    return df.to_json(orient="records")
+
+
+def build_live_candle_payload(
+    snapshot: list[Any] | tuple[Any, ...] | None,
+    symbol: str,
+    start_timestamp: float,
+) -> dict[str, float | str] | None:
+    """Normalize a watcher live-candle snapshot into a DataFrame-ready row."""
+    if not snapshot or len(snapshot) < 6:
+        return None
+
+    try:
+        timestamp = float(snapshot[0])
+        if timestamp <= float(start_timestamp):
+            return None
+
+        return {
+            "timestamp": timestamp,
+            "symbol": symbol,
+            "open": float(snapshot[1]),
+            "high": float(snapshot[2]),
+            "low": float(snapshot[3]),
+            "close": float(snapshot[4]),
+            "volume": float(snapshot[5]),
+        }
+    except (TypeError, ValueError):
+        return None
+
+
+# Resampling only ever uses minute/hour/day/week rules (see
+# data_timeframes.timeframe_to_seconds). Rejecting everything else matters:
+# lowercasing a case-sensitive pandas rule such as "1MS" yields "1ms", and
+# passing an unmatched rule verbatim to pandas materialises one bin per
+# unit over the whole loaded span, which exhausts memory for long spans.
+_MAX_RESAMPLE_BINS = 5_000_000
+_MAX_RESAMPLE_INTERVAL_MS = 365_250 * 86_400_000  # 1000 years
+_INTERVAL_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
+
+
+def resample_ohlcv_data(ohlcv: pd.DataFrame, timerange: str) -> pd.DataFrame | None:
+    """Resample OHLCV data to the requested timerange.
+
+    Only minute/hour/day/week rules are supported; anything else, an
+    interval beyond 1000 years, or a span whose estimated bin count
+    exceeds the cap returns None (callers map that to an empty payload).
+    """
+    df = pd.DataFrame(ohlcv)
+    if df.empty:
+        return None
+
+    normalized_timerange = str(timerange or "").strip().lower().replace("min", "m")
+    match = re.fullmatch(r"(\d+)\s*([mhdw])", normalized_timerange)
+    digits = match.group(1).lstrip("0") or "0" if match else ""
+    if not match or len(digits) > 9:
+        # >9 significant digits always exceeds the interval cap below,
+        # and a longer digit string would raise ValueError on int().
+        return None
+    interval_ms = max(1, int(digits)) * _INTERVAL_MS[match.group(2)]
+    if interval_ms > _MAX_RESAMPLE_INTERVAL_MS:
+        return None
+
+    df["timestamp"] = pd.to_datetime(
+        df["timestamp"].astype(float), utc=True, origin="unix", unit="ms"
+    )
+    df = df.set_index("timestamp")
+
+    if len(df) > 1:
+        span_ms = (df.index.max() - df.index.min()).total_seconds() * 1000
+        if span_ms / interval_ms > _MAX_RESAMPLE_BINS:
+            return None
+
+    resample_kwargs: dict[str, Any] = {}
+    if match.group(2) == "w":
+        # Use fixed-duration 7-day windows anchored to Monday 00:00 UTC so
+        # weekly charts align with exchange weekly candle timestamps and the
+        # history sync window math.
+        resample_kwargs["origin"] = pd.Timestamp(
+            timeframe_bucket_origin_milliseconds(normalized_timerange),
+            unit="ms",
+            tz="UTC",
+        )
+    else:
+        resample_kwargs["origin"] = "epoch"
+
+    df_resample = df.resample(
+        pd.Timedelta(milliseconds=interval_ms), **resample_kwargs
+    ).agg(
+        {
+            "open": "first",
+            "high": "max",
+            "close": "last",
+            "low": "min",
+            "volume": "sum",
+        }
+    )
+    df_resample = df_resample.reset_index()
+    df_resample = df_resample.dropna()
+    return df_resample
 
 
 class Data:

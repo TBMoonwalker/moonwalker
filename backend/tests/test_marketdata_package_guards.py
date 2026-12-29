@@ -93,39 +93,39 @@ CURATED_SURFACE = [
 EXPECTED_OWNERS = {
     "AthService": "service.marketdata.ath",
     "CoinMarketCapRankService": "service.marketdata.coin_market_cap",
-    "CompletedHistoryWindows": "service.marketdata.data_history_sync",
+    "CompletedHistoryWindows": "service.marketdata.data",
     "Data": "service.marketdata.data",
     "ExternalVolume": "service.marketdata.external_volume",
     "ExternalVolumeParseResult": "service.marketdata.external_volume",
-    "HistorySyncState": "service.marketdata.data_history_sync",
-    "HistorySyncWindow": "service.marketdata.data_history_sync",
+    "HistorySyncState": "service.marketdata.data",
+    "HistorySyncWindow": "service.marketdata.data",
     "Housekeeper": "service.marketdata.housekeeper",
     "Indicators": "service.marketdata.indicators",
     "MarketCapRankLookup": "service.marketdata.coin_market_cap",
     "MarketCapRankSnapshot": "service.marketdata.coin_market_cap",
     "align_timestamp_to_bucket_ceil": "service.marketdata.data_timeframes",
     "align_timestamp_to_bucket_floor": "service.marketdata.data_timeframes",
-    "append_live_candle": "service.marketdata.data_ohlcv",
+    "append_live_candle": "service.marketdata.data",
     "bind_live_candle_reader": "service.marketdata.live_candles",
-    "build_archived_ohlcv_payload": "service.marketdata.data_ohlcv",
-    "build_live_candle_payload": "service.marketdata.data_ohlcv",
-    "build_pair_ohlcv_payload": "service.marketdata.data_ohlcv",
-    "build_required_timestamps": "service.marketdata.data_history_sync",
-    "build_resampled_ohlcv_payload": "service.marketdata.data_ohlcv",
+    "build_archived_ohlcv_payload": "service.marketdata.data",
+    "build_live_candle_payload": "service.marketdata.data",
+    "build_pair_ohlcv_payload": "service.marketdata.data",
+    "build_required_timestamps": "service.marketdata.data",
+    "build_resampled_ohlcv_payload": "service.marketdata.data",
     "calculate_min_candle_date": "service.marketdata.data_timeframes",
-    "completed_history_window": "service.marketdata.data_history_sync",
+    "completed_history_window": "service.marketdata.data",
     "get_live_candle_snapshot": "service.marketdata.live_candles",
-    "is_complete_since_first_available_candle": "service.marketdata.data_history_sync",
+    "is_complete_since_first_available_candle": "service.marketdata.data",
     "parse_external_volume": "service.marketdata.external_volume",
-    "plan_boundary_fetch_starts": "service.marketdata.data_history_sync",
-    "resample_ohlcv_data": "service.marketdata.data_ohlcv",
+    "plan_boundary_fetch_starts": "service.marketdata.data",
+    "resample_ohlcv_data": "service.marketdata.data",
     "resolve_required_history_window": "service.marketdata.data_timeframes",
-    "rows_to_dataframe": "service.marketdata.data_ohlcv",
-    "serialize_ohlcv_dataframe": "service.marketdata.data_ohlcv",
+    "rows_to_dataframe": "service.marketdata.data",
+    "serialize_ohlcv_dataframe": "service.marketdata.data",
     "timeframe_bucket_origin_milliseconds": "service.marketdata.data_timeframes",
     "timeframe_to_milliseconds": "service.marketdata.data_timeframes",
     "timeframe_to_seconds": "service.marketdata.data_timeframes",
-    "timestamp_to_unix_seconds": "service.marketdata.data_ohlcv",
+    "timestamp_to_unix_seconds": "service.marketdata.data",
     "unbind_live_candle_reader": "service.marketdata.live_candles",
 }
 
@@ -154,8 +154,6 @@ _MARKETDATA_MEMBERS = frozenset(
         "ath",
         "coin_market_cap",
         "data",
-        "data_history_sync",
-        "data_ohlcv",
         "data_timeframes",
         "external_volume",
         "housekeeper",
@@ -255,6 +253,202 @@ def test_public_surface_access_loads_only_the_owner_module(tmp_path: Path) -> No
         tmp_path,
     )
     assert stdout == "['service.marketdata.data_timeframes']"
+
+
+# Phase 6e merged these 16 exports from the retired
+# ``data_history_sync`` (7) and ``data_ohlcv`` (9) modules into ``data``.
+MERGED_DATA_NAMES = [
+    "CompletedHistoryWindows",
+    "HistorySyncState",
+    "HistorySyncWindow",
+    "append_live_candle",
+    "build_archived_ohlcv_payload",
+    "build_live_candle_payload",
+    "build_pair_ohlcv_payload",
+    "build_required_timestamps",
+    "build_resampled_ohlcv_payload",
+    "completed_history_window",
+    "is_complete_since_first_available_candle",
+    "plan_boundary_fetch_starts",
+    "resample_ohlcv_data",
+    "rows_to_dataframe",
+    "serialize_ohlcv_dataframe",
+    "timestamp_to_unix_seconds",
+]
+
+_RETIRED_MARKETDATA_MODULES = (
+    "service.marketdata.data_history_sync",
+    "service.marketdata.data_ohlcv",
+)
+
+_NO_SIDE_EFFECTS_PROBE = (
+    "import asyncio\n"
+    "import gc\n"
+    "from tortoise import Tortoise\n"
+    "assert Tortoise.is_inited() is False\n"
+    "assert not [o for o in gc.get_objects() if type(o).__name__ == 'Exchange']\n"
+    "try:\n"
+    "    asyncio.get_running_loop()\n"
+    "except RuntimeError:\n"
+    "    pass\n"
+    "else:\n"
+    "    raise AssertionError('importing data started an event loop')\n"
+)
+
+
+def test_data_first_import_resolves_merged_helpers(tmp_path: Path) -> None:
+    """Phase 6e: importing ``data`` first resolves all 16 merged helpers.
+
+    Value: protects=``service.marketdata.data`` from keeping the history
+    and OHLCV helpers in retired modules (or shims) that a data-first
+    import would resolve to a different owner; fails_when=a merged name
+    resolves to anything but ``service.marketdata.data`` or a retired
+    module loads; seam=fresh-process probe; no_claim=runtime wiring
+    beyond module identity and the no-side-effects inventory.
+    """
+    checks = "\n".join(
+        f"assert getattr(data_module, {name!r}).__module__ == "
+        f"'service.marketdata.data', {name!r}"
+        for name in MERGED_DATA_NAMES
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.marketdata.data as data_module\n"
+        f"{checks}\n"
+        "assert sorted(\n"
+        "    n for n in sys.modules if n.startswith('service.marketdata.')\n"
+        ") == [\n"
+        "    'service.marketdata.data',\n"
+        "    'service.marketdata.data_timeframes',\n"
+        "    'service.marketdata.live_candles',\n"
+        "]\n"
+        + "".join(
+            f"assert {retired!r} not in sys.modules\n"
+            for retired in _RETIRED_MARKETDATA_MODULES
+        )
+        + _NO_SIDE_EFFECTS_PROBE
+        + "print('data-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "data-first-ok"
+
+
+def test_lazy_history_and_ohlcv_access_loads_only_data_family(
+    tmp_path: Path,
+) -> None:
+    """Phase 6e: lazy history/OHLCV access adds only the data family.
+
+    Value: protects=the lazy surface from a merged helper growing an
+    import cascade (exchange transport, database, workers) on first
+    access; fails_when=accessing ``HistorySyncWindow`` or
+    ``rows_to_dataframe`` loads any member beyond ``data``,
+    ``data_timeframes`` and ``live_candles``, or creates a database
+    connection, exchange client or event loop; seam=fresh-process
+    probe; no_claim=runtime behavior beyond the import inventory.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.marketdata\n"
+        "assert not [n for n in sys.modules "
+        "if n.startswith('service.marketdata.')]\n"
+        "from service.marketdata import HistorySyncWindow, rows_to_dataframe\n"
+        "from service.marketdata.data import (\n"
+        "    HistorySyncWindow as _DataHistorySyncWindow,\n"
+        "    rows_to_dataframe as _data_rows_to_dataframe,\n"
+        ")\n"
+        "assert HistorySyncWindow is _DataHistorySyncWindow\n"
+        "assert rows_to_dataframe is _data_rows_to_dataframe\n"
+        "assert sorted(\n"
+        "    n for n in sys.modules if n.startswith('service.marketdata.')\n"
+        ") == [\n"
+        "    'service.marketdata.data',\n"
+        "    'service.marketdata.data_timeframes',\n"
+        "    'service.marketdata.live_candles',\n"
+        "]\n"
+        + "".join(
+            f"assert {retired!r} not in sys.modules\n"
+            for retired in _RETIRED_MARKETDATA_MODULES
+        )
+        + _NO_SIDE_EFFECTS_PROBE
+        + "print('lazy-data-family-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "lazy-data-family-ok"
+
+
+def test_merged_helpers_consumers_first_import(tmp_path: Path) -> None:
+    """Phase 6e: consumers importing first still share one ``data`` module.
+
+    Value: protects=accumulation exchange, analytics backtest, replay
+    indicators and the orchestration engine from binding merged helpers
+    from different modules (or stale retired paths) depending on import
+    order; fails_when=a consumer binds a retired module or the full
+    47-name surface no longer resolves by identity after the consumers
+    load; seam=fresh-process probe; no_claim=exchange or database
+    behavior (no client or connection is attached).
+    """
+    owners = EXPECTED_OWNERS | EXPECTED_CONSTANT_OWNERS
+    checks = "\n".join(
+        (
+            f"_exported = getattr(service.marketdata, {name!r})\n"
+            f"assert _exported is getattr(import_module({owner!r}), {name!r}), "
+            f"{name!r}"
+        ).rstrip("\n")
+        for name, owner in owners.items()
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.accumulation.exchange as accumulation_exchange\n"
+        "import service.analytics.backtest as backtest\n"
+        "import service.analytics.replay_indicators as replay_indicators\n"
+        "import service.orchestration.engine as engine\n"
+        "import service.marketdata\n"
+        "import service.marketdata.data as data_module\n"
+        "assert accumulation_exchange.HistorySyncWindow is "
+        "data_module.HistorySyncWindow\n"
+        "assert accumulation_exchange.completed_history_window is "
+        "data_module.completed_history_window\n"
+        "assert backtest.resample_ohlcv_data is data_module.resample_ohlcv_data\n"
+        "assert replay_indicators.rows_to_dataframe is "
+        "data_module.rows_to_dataframe\n"
+        "assert replay_indicators.resample_ohlcv_data is "
+        "data_module.resample_ohlcv_data\n"
+        "assert engine.Data is data_module.Data\n"
+        + "".join(
+            f"assert {retired!r} not in sys.modules\n"
+            for retired in _RETIRED_MARKETDATA_MODULES
+        )
+        + f"{checks}\n"
+        + "print('consumers-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "consumers-first-ok"
+
+
+def test_retired_marketdata_helper_modules_do_not_exist(tmp_path: Path) -> None:
+    """Phase 6e: the retired helper modules import no longer exist.
+
+    Value: protects=``data_history_sync`` and ``data_ohlcv`` from
+    returning as forwarding shims or duplicate definitions; fails_when
+    =either retired path imports in a fresh process; seam=fresh-process
+    probe; no_claim=anything beyond import existence.
+    """
+    stdout = _run_probe(
+        "for _name in (\n"
+        "    'service.marketdata.data_history_sync',\n"
+        "    'service.marketdata.data_ohlcv',\n"
+        "):\n"
+        "    try:\n"
+        "        __import__(_name)\n"
+        "    except ModuleNotFoundError:\n"
+        "        pass\n"
+        "    else:\n"
+        "        raise AssertionError(_name)\n"
+        "print('retired-absent')\n",
+        tmp_path,
+    )
+    assert stdout == "retired-absent"
 
 
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
