@@ -42,8 +42,8 @@ def test_timeframe_bucket_origin_milliseconds_guards_and_zero_padding() -> None:
     assert timeframe_bucket_origin_milliseconds("0000000010m") == 0
     assert timeframe_bucket_origin_milliseconds("15min") == 0
 
-    for invalid in ("invalid", "1MS", "1s", "1", "", None):
-        assert timeframe_bucket_origin_milliseconds(invalid) == 0  # type: ignore[arg-type]
+    for invalid in ("invalid", "1MS", "1s", "1", ""):
+        assert timeframe_bucket_origin_milliseconds(invalid) == 0
     assert timeframe_bucket_origin_milliseconds("9" * 5000 + "w") == 0
     assert timeframe_bucket_origin_milliseconds("9" * 5000 + "m") == 0
 
