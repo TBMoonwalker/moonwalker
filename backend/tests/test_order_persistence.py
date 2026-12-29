@@ -5,8 +5,8 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
-import service.orders.contracts.order_persistence as persistence_module
-from service.orders.contracts.persistence_records import (
+import service.orders.contracts.persistence as persistence_module
+from service.orders.contracts.persistence import (
     ClosedTradePersistenceRecord,
     TradePersistenceRecord,
     UnsellableTradePersistenceRecord,

@@ -14,7 +14,7 @@ from litestar.params import FromPath, FromQuery
 from service.accumulation.csv_accounting import declared_purchase_history
 from service.config import Config
 from service.infra import WebSocketFanout
-from service.orders.contracts.order_persistence import (
+from service.orders.contracts.persistence import (
     invalidate_analytics_overview_cache,
 )
 from service.orders.contracts.symbols import normalize_order_symbol

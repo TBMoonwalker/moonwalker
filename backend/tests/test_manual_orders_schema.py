@@ -51,7 +51,7 @@ from service.orders.contracts.flow import (
     build_manual_buy_open_trade_payload,
     build_manual_buy_trade_payload,
 )
-from service.orders.contracts.order_persistence import (
+from service.orders.contracts.persistence import (
     persist_buy_trade,
     persist_manual_buy_add,
 )

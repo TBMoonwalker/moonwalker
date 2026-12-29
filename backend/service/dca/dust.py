@@ -15,7 +15,7 @@ from service.orders.contracts.flow import (
     build_unsellable_remainder_context,
     build_unsellable_status_snapshot,
 )
-from service.orders.contracts.order_persistence import persist_unsellable_remainder
+from service.orders.contracts.persistence import persist_unsellable_remainder
 from service.orders.exchange.evidence_types import PartialSellStatus
 from service.orders.monitoring import MonitoringService
 from service.orders.placement.intents import QuarantineResolution

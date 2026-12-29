@@ -25,7 +25,7 @@ from unittest.mock import AsyncMock
 
 import model
 import pytest
-import service.orders.contracts.order_persistence as order_persistence_module
+import service.orders.contracts.persistence as persistence_module
 import service.orders.placement.recovery_entry as entry_module
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.placement.intents import (
@@ -553,7 +553,7 @@ async def _assert_interrupted_before_commit(
     both in flight before the interruption; only a pre-commit rollback can
     leave both uncommitted.
     """
-    original_marker = order_persistence_module.mark_placement_persisted_in_transaction
+    original_marker = persistence_module.mark_placement_persisted_in_transaction
     hook_calls: list[str | None] = []
 
     async def interrupted_marker(
@@ -565,7 +565,7 @@ async def _assert_interrupted_before_commit(
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            order_persistence_module,
+            persistence_module,
             "mark_placement_persisted_in_transaction",
             interrupted_marker,
         )
@@ -702,7 +702,7 @@ async def test_tp_arming_rollback_recovers_once_through_startup_after_restart(
         assert intent.deal_id == "tp-restart-deal"
 
         async def invoke_arming() -> bool:
-            return await order_persistence_module.persist_tp_limit_arming(
+            return await persistence_module.persist_tp_limit_arming(
                 "BTC/USDC",
                 order_id="tp-1",
                 price=11.0,
@@ -829,7 +829,7 @@ async def test_tp_cancellation_rollback_recovers_once_through_startup_after_rest
         assert intent.deal_id == "tp-restart-deal"
 
         async def invoke_cancellation() -> bool:
-            return await order_persistence_module.persist_tp_limit_cancellation(
+            return await persistence_module.persist_tp_limit_cancellation(
                 "BTC/USDC",
                 canceled_evidence(),
                 placement_operation_id=operation_id,

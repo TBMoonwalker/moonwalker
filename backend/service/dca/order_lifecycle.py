@@ -58,13 +58,13 @@ from service.orders.contracts.order_mutation_result import (
     OrderMutationResult,
     OrderMutationStatus,
 )
-from service.orders.contracts.order_persistence import (
+from service.orders.contracts.order_routing import OrderLifecycleRouting
+from service.orders.contracts.persistence import (
     persist_closed_trade,
     persist_manual_buy_add,
     persist_tp_limit_arming,
     persist_tp_limit_cancellation,
 )
-from service.orders.contracts.order_routing import OrderLifecycleRouting
 from service.orders.contracts.symbols import normalize_order_symbol
 from service.orders.exchange.balances import BalanceNotifier
 from service.orders.exchange.capabilities import (

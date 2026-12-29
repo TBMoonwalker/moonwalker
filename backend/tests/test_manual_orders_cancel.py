@@ -76,7 +76,7 @@ import model
 import pytest
 import pytest_asyncio
 import service.config.settings as config_module
-import service.orders.contracts.order_persistence as order_persistence_module
+import service.orders.contracts.persistence as persistence_module
 from service.autopilot import ResolvedTradingPolicy
 from service.config import Config
 from service.dca import Dca
@@ -371,7 +371,7 @@ async def env(tmp_path, monkeypatch):
     # it with the established pattern (test_order_persistence.py) so completed
     # closes stay deterministic and offline.
     monkeypatch.setattr(
-        order_persistence_module,
+        persistence_module,
         "archive_replay_candles_for_deal",
         AsyncMock(return_value=0),
     )

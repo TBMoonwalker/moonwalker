@@ -31,7 +31,7 @@ async def stopped_trade_db(tmp_path, monkeypatch):
     lifecycle = DcaOrderLifecycle()
     # Replay exchange repair is unrelated to the accounting transaction.
     monkeypatch.setattr(
-        "service.orders.contracts.order_persistence._repair_replay_archive_after_commit",
+        "service.orders.contracts.persistence._repair_replay_archive_after_commit",
         AsyncMock(),
     )
     monkeypatch.setattr(lifecycle.exchange, "create_spot_sell", AsyncMock())
@@ -124,7 +124,7 @@ async def test_operator_stop_includes_fill_during_tp_cancellation(
     lifecycle = stopped_trade_db
 
     async def cancel_with_partial_fill(_symbol, _config):
-        from service.orders.contracts.order_persistence import (
+        from service.orders.contracts.persistence import (
             persist_tp_limit_cancellation,
         )
 

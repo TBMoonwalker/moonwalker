@@ -24,7 +24,7 @@ from typing import Any
 
 import model
 import pytest
-import service.orders.contracts.order_persistence as order_persistence
+import service.orders.contracts.persistence as persistence
 from service.dca.order_lifecycle import DcaOrderLifecycle
 from service.orders.contracts.lifecycle import (
     LifecycleRoute,
@@ -318,7 +318,7 @@ async def test_real_repair_persists_buy_and_resolves_quarantine_atomically(
         lifecycle = DcaOrderLifecycle()
         lifecycle.exchange = exchange
         repair = PlacementRecoveryEntry(lifecycle=lifecycle).build_placement_repair()
-        marker = order_persistence.mark_placement_persisted_in_transaction
+        marker = persistence.mark_placement_persisted_in_transaction
 
         await model.OpenTrades.create(symbol="BTC/USDC", deal_id="newer-deal")
         collision = await repair.repair("atomic-buy", REPAIR_CONFIG)
@@ -331,7 +331,7 @@ async def test_real_repair_persists_buy_and_resolves_quarantine_atomically(
             raise ValueError("synthetic transaction failure")
 
         monkeypatch.setattr(
-            order_persistence,
+            persistence,
             "mark_placement_persisted_in_transaction",
             fail_before_commit,
         )
@@ -350,7 +350,7 @@ async def test_real_repair_persists_buy_and_resolves_quarantine_atomically(
             await marker(*args, **kwargs)
 
         monkeypatch.setattr(
-            order_persistence,
+            persistence,
             "mark_placement_persisted_in_transaction",
             change_scope_before_marker,
         )
@@ -365,7 +365,7 @@ async def test_real_repair_persists_buy_and_resolves_quarantine_atomically(
         current_config = dict(REPAIR_CONFIG)
 
         monkeypatch.setattr(
-            order_persistence, "mark_placement_persisted_in_transaction", marker
+            persistence, "mark_placement_persisted_in_transaction", marker
         )
 
         async def fail_after_commit(*_args: Any, **_kwargs: Any) -> None:
@@ -585,7 +585,7 @@ async def test_failed_tp_cancel_replays_once_through_repair_after_restart(
 
         lifecycle = DcaOrderLifecycle()
         lifecycle.exchange = _CancelExchange()  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[assignment]
-        original_retry = order_persistence.run_sqlite_write_with_retry
+        original_retry = persistence.run_sqlite_write_with_retry
         fail_state = {"enabled": True}
 
         async def fail_when_enabled(operation: Any, description: str) -> Any:
@@ -594,7 +594,7 @@ async def test_failed_tp_cancel_replays_once_through_repair_after_restart(
             return await original_retry(operation, description)
 
         monkeypatch.setattr(
-            order_persistence, "run_sqlite_write_with_retry", fail_when_enabled
+            persistence, "run_sqlite_write_with_retry", fail_when_enabled
         )
         assert await lifecycle.cancel_tp_limit_order("BTC/USDC", REPAIR_CONFIG) is False
         intent = await model.PlacementIntent.get(action="cancel")
@@ -3068,7 +3068,7 @@ async def test_repair_business_write_is_bound_to_intent_symbol(
     tmp_path, monkeypatch: pytest.MonkeyPatch, target_symbol: str
 ) -> None:
     """The transaction cannot update another symbol even with a verified intent."""
-    from service.orders.contracts.order_persistence import persist_tp_limit_arming
+    from service.orders.contracts.persistence import persist_tp_limit_arming
 
     await _init_database(tmp_path)
     try:
@@ -5815,14 +5815,14 @@ def test_acknowledged_order_guard_consumers_are_enumerated() -> None:
     # the single guard derivation), orders/placement/recovery.py (the
     # recompute's marking scope — the T19/T25 decision, not a guard),
     # orders/contracts/flow.py and
-    # orders/contracts/order_persistence.py (the trade-ledger role
+    # orders/contracts/persistence.py (the trade-ledger role
     # classification — persistence, not a guard).
     documented = {
         "orders/manual_orders.py",
         "orders/placement/intents.py",
         "orders/placement/recovery.py",
         "orders/contracts/flow.py",
-        "orders/contracts/order_persistence.py",
+        "orders/contracts/persistence.py",
     }
     readers: set[str] = set()
     for path in scanned_paths():

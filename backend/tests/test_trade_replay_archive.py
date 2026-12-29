@@ -4,13 +4,13 @@ import os
 
 import ccxt.async_support as ccxt
 import pytest
-import service.orders.contracts.order_persistence as order_persistence_module
+import service.orders.contracts.persistence as persistence_module
 from service.analytics import archive_replay_candles_for_deal
 from service.infra.database import Database
 from service.infra.work_queue import BoundedWorkQueue
 from service.ledger import Trades
 from service.marketdata.data import Data
-from service.orders.contracts.order_persistence import persist_closed_trade
+from service.orders.contracts.persistence import persist_closed_trade
 from tortoise import Tortoise
 
 
@@ -22,7 +22,7 @@ async def test_post_commit_replay_repair_runs_in_supervised_queue(
     queue = BoundedWorkQueue(
         name="Replay repair test",
         task_prefix="replay-repair-test",
-        logger=order_persistence_module.logging,
+        logger=persistence_module.logging,
         capacity=2,
         worker_count=1,
     )
@@ -35,16 +35,16 @@ async def test_post_commit_replay_repair_runs_in_supervised_queue(
         await release.wait()
         completed.set()
 
-    monkeypatch.setattr(order_persistence_module, "replay_repair_queue", queue)
+    monkeypatch.setattr(persistence_module, "replay_repair_queue", queue)
     monkeypatch.setattr(
-        order_persistence_module,
+        persistence_module,
         "archive_replay_candles_for_deal",
         fake_archive,
     )
 
     async with asyncio.TaskGroup() as task_group:
         await queue.start(task_group)
-        await order_persistence_module._repair_replay_archive_after_commit(
+        await persistence_module._repair_replay_archive_after_commit(
             "11111111-1111-4111-8111-111111111111",
             "BTC/USDC",
             open_date="0",
@@ -745,7 +745,7 @@ async def test_persist_closed_trade_repairs_sparse_archive_after_commit(
     monkeypatch.setattr(replay_module.Config, "instance", _fake_config_instance)
     monkeypatch.setattr(replay_module, "Exchange", _FakeExchange)
     monkeypatch.setattr(
-        "service.orders.contracts.order_persistence.has_prediction_for_deal",
+        "service.orders.contracts.persistence.has_prediction_for_deal",
         _no_prediction,
     )
 
