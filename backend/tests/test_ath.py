@@ -31,6 +31,15 @@ async def _isolated_db(tmp_path: Path) -> AsyncIterator[None]:
         await Tortoise.close_connections()
 
 
+def _expected_since(now: float, days: int) -> int:
+    """Expected exchange ``since``: local calendar-day subtraction.
+
+    Mirrors ``_fetch_ath_from_exchange`` so the assertion tracks the
+    daylight-saving behavior instead of fixed 86400-second intervals.
+    """
+    return int((datetime.fromtimestamp(now) - timedelta(days=days)).timestamp() * 1000)
+
+
 def _candles(*highs: float) -> list[list[float]]:
     return [
         [1_700_000_000_000, high - 1.0, high, high - 2.0, high, 10.0] for high in highs
@@ -267,7 +276,7 @@ async def test_get_recent_ath_cold_miss_fetches_persists_and_isolates_symbols(
         assert calls[0]["symbol"] == "BTC/USDT"
         assert calls[0]["timeframe"] == "4h"
         assert calls[0]["limit"] == 500
-        assert calls[0]["since"] == int((clock["now"] - 30 * 24 * 60 * 60) * 1000)
+        assert calls[0]["since"] == _expected_since(clock["now"], 30)
 
         persisted = await model.AthCache.get_or_none(
             symbol="BTC/USDT", window=WINDOW_30D_4H
@@ -478,7 +487,7 @@ async def test_get_recent_ath_isolates_windows_for_same_symbol(
         calls = service.exchange._calls  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[attr-defined]
         assert len(calls) == 2
         assert calls[1]["timeframe"] == "1d"
-        assert calls[1]["since"] == int((clock["now"] - 7 * 24 * 60 * 60) * 1000)
+        assert calls[1]["since"] == _expected_since(clock["now"], 7)
         # The first window's entry is still a memory hit.
         assert await service.get_recent_ath("BTC/USDT", dict(CONFIG_30D_4H)) == (
             42.0,
