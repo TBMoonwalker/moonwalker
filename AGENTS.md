@@ -299,11 +299,13 @@ target placement; refactor slices follow the migration plan.
   intents, calculations, and trade-mode configuration errors, with a lazy
   public surface), the packaged `config/` context (Phase 5a: `settings`,
   `contract`, `views`, `persistence`, `redaction`, and `migrations`, with a
-  lazy public surface), the packaged `marketdata/` context (Phase 5b:
-  `data`, `data_ohlcv`, `data_history_sync`, `data_timeframes`,
-  `indicators`, `coin_market_cap`, `ath`, `external_volume`, and
-  `housekeeper`, plus `live_candles.py`, the live-candle snapshot seam
-  bound by `app.py`, with a lazy public surface), the packaged
+  lazy public surface), the packaged `marketdata/` context (Phase 5b;
+  Phase 6e consolidated the history-sync and OHLCV helpers into `data`,
+  retaining `data_timeframes` as the standard-library-only leaf:
+  `data`, `data_timeframes`, `indicators`, `coin_market_cap`, `ath`,
+  `external_volume`, and `housekeeper`, plus `live_candles.py`, the
+  live-candle snapshot seam bound by `app.py`, with a lazy public
+  surface), the packaged
   `signals/` context (Phase 5c: `runner`, `admission`, `settings`,
   `csv_import`, and `filter`, with a lazy public surface; the plugins
   stay in `backend/signals/`), the packaged `strategies/` context

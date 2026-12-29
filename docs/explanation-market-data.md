@@ -16,8 +16,10 @@ layer see [exchange reference](reference-exchange.md). Implementation:
 [orchestration/runtime.py](../backend/service/orchestration/runtime.py),
 [orchestration/queue.py](../backend/service/orchestration/queue.py),
 [orchestration/tasks.py](../backend/service/orchestration/tasks.py),
-[marketdata/data.py](../backend/service/marketdata/data.py),
-[marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py),
+[marketdata/data.py](../backend/service/marketdata/data.py) (data access,
+history backfill planning and chart payloads/resampling, consolidated in
+Phase 6e),
+[marketdata/data_timeframes.py](../backend/service/marketdata/data_timeframes.py),
 [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py).
 
 ## The problem
@@ -136,7 +138,7 @@ reload does not cancel watcher startup (shielded).
 ## Data sync: completing the history
 
 The `tickers` table only accumulates what the watcher sees live.
-[marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py) backfills the
+[marketdata/data.py](../backend/service/marketdata/data.py) backfills the
 rest with **boundary-first** planning: only the missing leading/trailing edges
 of a required window are fetched; internal gaps trigger a full-window refill.
 Success can be partial when a strategy's warmup requirement is satisfied
@@ -178,18 +180,22 @@ the operator view.
   warmup is satisfied — a partial history is a supported state, surfaced in
   logs rather than hidden.
 
-The nine market-data modules above now live as one `service/marketdata/`
+The eight market-data modules now live as one `service/marketdata/`
 package (Phase 5b) behind a lazy public surface: production code outside
 the package imports them as `from service.marketdata import ...`, member
 modules import siblings through deep `service.marketdata.<member>` paths,
-and tests use deep paths. The watcher modules now live as one
+and tests use deep paths. Phase 6e consolidated the history-sync and
+OHLCV helpers into `marketdata/data.py`, retaining `data_timeframes.py`
+as the standard-library-only leaf so a fresh process resolving
+`timeframe_to_seconds` loads no pandas, models, exchange transport or
+live-candle bindings. The watcher modules now live as one
 `service/orchestration/` package (Phase 5f) behind a lazy public surface
 exposing only `Watcher`: only the composition root (`app.py`) imports
 it through that surface, member modules import siblings through deep
 `service.orchestration.<member>` paths, and tests use deep paths. The
 orchestration keeps sole ownership of live candles; consolidating the
-data helpers into a single `data.py` and the enrichment modules into one
-module is deferred to Phase 6. The replay archive and repair-queue
+enrichment modules into one module is deferred to a later Phase 6
+slice. The replay archive and repair-queue
 modules now live as one `service/analytics/` package (Phase 5h) behind a
 lazy public surface: production code imports them as `from
 service.analytics import ...`, while member modules import siblings
@@ -203,9 +209,8 @@ directly and tests use deep paths.
 | Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
 | Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
 | Worker/symbol task sync | [orchestration/tasks.py](../backend/service/orchestration/tasks.py) |
-| History backfill planning | [marketdata/data_history_sync.py](../backend/service/marketdata/data_history_sync.py) |
+| History backfill planning, chart payloads, resampling | [marketdata/data.py](../backend/service/marketdata/data.py) |
 | Window math | [marketdata/data_timeframes.py](../backend/service/marketdata/data_timeframes.py) |
 | Live-candle snapshot seam | [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py) |
-| Chart payloads, resampling | [marketdata/data_ohlcv.py](../backend/service/marketdata/data_ohlcv.py) |
 | Retention | [marketdata/housekeeper.py](../backend/service/marketdata/housekeeper.py) |
 | Replay archives | [analytics/replay.py](../backend/service/analytics/replay.py) |
