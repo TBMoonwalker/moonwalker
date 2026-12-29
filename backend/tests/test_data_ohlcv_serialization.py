@@ -341,6 +341,48 @@ def test_candle_serialization_preserves_timezone_instants(
     ]
 
 
+def test_serialize_ohlcv_dataframe_falls_back_when_reanchor_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An ``AttributeError`` from re-anchoring falls back to native UTC conversion.
+
+    Value: protects=``serialize_ohlcv_dataframe`` from leaking the
+    pandas >= 3.1 ``get_dst_info`` ``AttributeError`` raised while
+    materialising a dateutil/pytz tzfile column; fails_when=the
+    exception escapes or the fallback produces a different instant than
+    native UTC conversion; why_new=no existing test drives the
+    ``except AttributeError`` branch (the real trigger is
+    pandas-version-dependent, so the branch is driven deterministically
+    through the re-anchor seam); seam=monkeypatched
+    ``_reanchor_stale_tz``; no_claim=real pandas >= 3.1 tzfile
+    materialisation behaviour, only the fallback control flow.
+    """
+
+    def boom(_value: object) -> object:
+        raise AttributeError("simulated pandas >= 3.1 get_dst_info failure")
+
+    monkeypatch.setattr(data_module, "_reanchor_stale_tz", boom)
+
+    timezone = tz.gettz("Europe/Vienna")
+    assert timezone is not None
+    frame = pd.DataFrame(
+        {
+            "timestamp": [datetime(2040, 7, 1, 12, 0, 0, tzinfo=timezone)],
+            "open": [1.0],
+            "high": [1.2],
+            "low": [0.8],
+            "close": [1.1],
+            "volume": [10.0],
+        }
+    )
+
+    records = json.loads(serialize_ohlcv_dataframe(frame, offset=0))
+
+    assert [row["time"] for row in records] == [
+        datetime(2040, 7, 1, 10, 0, 0, tzinfo=UTC).timestamp()
+    ]
+
+
 def test_ohlcv_helpers_emit_no_pandas4_deprecations() -> None:
     """The OHLCV helpers must not call pandas APIs removed in pandas 4.x."""
     rows = [
