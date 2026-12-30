@@ -617,10 +617,6 @@ class Config:
         expected_revision: int | None = None,
     ) -> bool:
         """Persist several config keys. The caller must hold the write lock."""
-        from service.accumulation import reject_read_only_config_key
-
-        for key in updates:
-            reject_read_only_config_key(key)
         actions: list[ConfigUpdateAction] = []
         for key, raw_value in updates.items():
             actions.append(self.__build_update_action(key, raw_value))

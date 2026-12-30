@@ -756,10 +756,9 @@ async def test_config_read_only_key_is_rejected_before_payload_parsing(
                 "timezone": {"value": "Europe/Vienna", "type": "str"},
             }
         )
-    # The read-only scan covers the whole batch before any payload is
-    # parsed, so a later read-only key beats a malformed earlier payload,
-    # and nothing from either batch is persisted.
-    with pytest.raises(ValueError, match="read-only"):
+    # Per-item order is preserved: a malformed earlier payload beats a
+    # later read-only key, and nothing from either batch is persisted.
+    with pytest.raises(TypeError):
         await config.batch_set(
             {
                 "timezone": "not-a-payload",
@@ -923,4 +922,42 @@ async def test_config_forced_write_failure_rolls_back_revision_and_cache(
 
     assert (await model.AppConfig.get(key="timezone")).value == "Europe/Vienna"
     assert await model.AppConfig.filter(key="exchange").exists() is False
+    await Tortoise.close_connections()
+
+
+# Value: protects=_batch_set_locked's original per-item error order
+#     after Phase 6i: an earlier item's payload error must beat a later
+#     read-only key, and a read-only key must beat its own malformed
+#     payload (trimmed before comparison); fails_when=a whole-batch
+#     read-only pre-scan is reintroduced (the later read-only error wins
+#     over the earlier payload error), or the key trim is lost; seam=real
+#     Config with isolated SQLite; no_claim=revision / notification side
+#     effects of a rejected batch (covered by
+#     test_config_rejected_second_update_writes_nothing).
+@pytest.mark.asyncio
+async def test_config_batch_preserves_per_item_error_order(
+    tmp_path, monkeypatch
+) -> None:
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    with pytest.raises(TypeError):
+        await config.batch_set(
+            {
+                "timezone": "not-a-payload",
+                " accumulation_available ": {"value": True, "type": "bool"},
+            }
+        )
+    assert await model.AppConfig.all().exists() is False
+    assert config.get("timezone") is None
+
+    with pytest.raises(ValueError, match="read-only"):
+        await config.batch_set({" accumulation_available ": "not-a-payload"})
+    assert await model.AppConfig.all().exists() is False
+
     await Tortoise.close_connections()

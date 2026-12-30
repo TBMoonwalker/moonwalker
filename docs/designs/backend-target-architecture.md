@@ -163,7 +163,7 @@ backend/
       database.py  schema_migrations.py  msv.py  sqlite_timestamps.py
       redis.py  websocket_fanout.py  origin_policy.py  work_queue.py
     dca/                                package (17 files, incl. sell_fallback.py — Phase 5 closeout)
-    accumulation/                       UNCHANGED package
+    accumulation/                       package (lazy surface, Phase 6i)
 ```
 
 Moved-file accounting: 106 flat files = trading 4 + config 7 + marketdata 9 +
@@ -246,7 +246,7 @@ stays empty. The guards live in `backend/tests/test_config_package_guards.py`
 
 | Source (LOC) | Target |
 |---|---|
-| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 834 LOC after Phase 6i) |
+| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 838 LOC after Phase 6i) |
 | `config_contract.py` (178) | `config/contract.py` |
 | `config_views.py` (363) | `config/views.py` |
 | `config_persistence.py` (17) + `config_runtime_store.py` (90) | `config/persistence.py` (consolidated) |
@@ -941,7 +941,7 @@ contain multiple slices; the TODO entries schedule them.
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;
-  32 methods / 834 LOC / ★72 after Phase 6i moved the entry-mode input
+  32 methods / 838 LOC / ★72 after Phase 6i moved the entry-mode input
    checks to `accumulation/config.py` (★72), scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package), `Exchange`

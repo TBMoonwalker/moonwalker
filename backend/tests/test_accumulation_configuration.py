@@ -266,6 +266,49 @@ def test_validate_trade_mode_update_rejects_non_str_tags(value_type):
         validate_trade_mode_update("trade_mode", value_type, "accumulation")
 
 
+# Value: protects=the exact-key contract of validate_strategy_pin_update:
+#     only the literal key is checked, so a padded / case-variant key
+#     must ignore even a payload that would fail for the exact key;
+#     fails_when=the validator trims or case-folds the key before
+#     comparing; why_new=the check moved into accumulation/config.py
+#     in Phase 6i, and existing tests only exercise "timezone" as the
+#     other key; seam=direct function; no_claim=integration through
+#     Config (covered by test_pin_requires_exact_positive_integer).
+@pytest.mark.parametrize(
+    "key",
+    [
+        " accumulation_strategy_version_id ",
+        "Accumulation_strategy_version_id",
+        "ACCUMULATION_STRATEGY_VERSION_ID",
+        "accumulation_strategy_version_idx",
+    ],
+)
+def test_validate_strategy_pin_update_uses_exact_key_only(key):
+    validate_strategy_pin_update(key, "str", "not-an-int")
+    validate_strategy_pin_update(key, "int", 0)
+
+
+# Value: protects=the exact-key and tag-only contracts of
+#     validate_trade_mode_update: only the literal key is checked, and
+#     only its type tag is inspected (a "str" tag with a non-string
+#     value_data passes, as it did in Config before Phase 6i);
+#     fails_when=the validator trims / case-folds the key or starts
+#     inspecting value_data's Python type; why_new=the check moved
+#     into accumulation/config.py in Phase 6i, and existing tests use
+#     only "timezone" as the other key and only string values under a
+#     "str" tag; seam=direct function; no_claim=integration through
+#     Config (covered by test_entry_mode_type_tags_rejected_via_set_and_batch).
+@pytest.mark.parametrize(
+    "key", [" trade_mode ", "Trade_Mode", "TRADE_MODE", "trade_modex"]
+)
+def test_validate_trade_mode_update_uses_exact_key_only(key):
+    validate_trade_mode_update(key, "int", "accumulation")
+
+
+def test_validate_trade_mode_update_checks_tag_not_value_type():
+    validate_trade_mode_update("trade_mode", "str", 123)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "key,value,type_name",

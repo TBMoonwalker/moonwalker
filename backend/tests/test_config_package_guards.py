@@ -544,6 +544,31 @@ def _accumulation_identity_checks() -> str:
     return f"import service.accumulation\n{checks}\n"
 
 
+# Value: protects=the lazy service.accumulation surface against
+#     __all__ drift and against __getattr__ falling through to a
+#     non-AttributeError for uncurated names (which breaks hasattr /
+#     getattr-default / star-import semantics); fails_when=__all__ gains
+#     or loses a name, or an unknown attribute raises anything other
+#     than AttributeError; why_new=the surface is new in Phase 6i, and
+#     the probes above only check that the five exports resolve;
+#     seam=none (in-process attribute access; unknown names load no
+#     member module); no_claim=runtime wiring of the five exports
+#     (covered by the fresh-process probes above).
+def test_accumulation_public_surface_all_and_unknown_attribute() -> None:
+    import service.accumulation
+
+    assert service.accumulation.__all__ == [
+        "configuration_mode_boundary",
+        "reject_read_only_config_key",
+        "validate_accumulation_configuration",
+        "validate_strategy_pin_update",
+        "validate_trade_mode_update",
+    ]
+    with pytest.raises(AttributeError, match="has no attribute 'no_such_export'"):
+        service.accumulation.no_such_export  # type: ignore[attr-defined]
+    assert not hasattr(service.accumulation, "no_such_export")
+
+
 def test_importing_service_accumulation_loads_no_member_module(
     tmp_path: Path,
 ) -> None:
