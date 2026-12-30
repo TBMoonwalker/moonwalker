@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -155,8 +155,8 @@ backend/
     autopilot/                          autopilot + AI trust (10 files)
       mode.py  mode_runtime.py  green_phase.py  green_phase_logic.py  memory.py
       trust/{trust,analytics,calibration,provider,work_queue}.py
-    analytics/                          analytics + backtest + replay (6 files → 6 modules, Phase 5h)
-      overview.py  performance.py  backtest.py  replay.py  repair_queue.py  replay_indicators.py
+    analytics/                          analytics + backtest + replay (4 modules + lazy surface, Phase 5h; Phase 6g consolidated `replay`)
+      overview.py  performance.py  backtest.py  replay.py
     operations/                         operations (3 files → 3 modules, Phase 5i)
       backup.py  backup_vintage.py  logs.py
     infra/                              shared infrastructure (8 files → 8 modules, Phase 5j)
@@ -559,13 +559,12 @@ module, and its members are exported through `service.autopilot`.
 | `analytics.py` (469) | `analytics/overview.py` |
 | `statistic.py` (898) | `analytics/performance.py` (`Statistic`, +typed accumulation-performance reader) |
 | `backtest.py` (1,203) | `analytics/backtest.py` |
-| `replay_candles.py` (405) | `analytics/replay.py` |
-| `replay_repair_queue.py` (17) | `analytics/repair_queue.py` (kept separate so its name cannot shadow the public `replay_repair_queue` instance) |
-| `trade_replay_indicators.py` (358) | `analytics/replay_indicators.py` |
+| `replay_candles.py` (405), `replay_repair_queue.py` (17), `trade_replay_indicators.py` (358) | `analytics/replay.py` (803 LOC; Phase 6g: consolidated into one module retaining the archive transaction, the lifespan-owned `replay_repair_queue` singleton (capacity 128, one worker), and the indicator overlays; heavy collaborators load lazily inside their functions so queue access loads neither pandas nor ccxt) |
 
 Phase 5h (landed on `codex/phase-5h-analytics`): six files moved 1:1 with a
-lazy public surface and no coverage-floor moves. Replay consolidation into
-one `replay.py` remains a Phase 6 slice. The two
+lazy public surface and no coverage-floor moves. Phase 6g consolidated the
+three replay sources into `replay.py` (no coverage-floor moves; none was
+pinned). The two
 `get_active_accumulation_runtime` reads in `performance.py` were replaced by
 the typed `AccumulationPerformanceReader` seam bound in
 `activate_runtime_services` (entry layer) and cleared only when the matching
@@ -915,8 +914,9 @@ contain multiple slices; the TODO entries schedule them.
   `orders/contracts/persistence.py`; market-data history/OHLCV merge —
   landed in Phase 6e into `marketdata/data.py` (`data_timeframes.py`
   retained as the standard-library-only leaf); market-data enrichment
-  merge — landed in Phase 6f into `marketdata/enrichment.py`; cycle-safe
-  contracts merges, replay/backup merges); god-class
+  merge — landed in Phase 6f into `marketdata/enrichment.py`; replay
+  merge — landed in Phase 6g into `analytics/replay.py`; backup merges);
+  god-class
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;

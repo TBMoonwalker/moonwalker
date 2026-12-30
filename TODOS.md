@@ -2,97 +2,103 @@
 
 ## Next up
 
-### Backend refactor Phase 6f — market data enrichment
+### Backend refactor Phase 6g — analytics replay
 
-**Implemented** on `codex/phase-6f-market-enrichment` from `368823c4`
-(focused run: 707 tests passed — the 660-test baseline plus 47 new cases;
-`enrichment.py` at 100% line and branch coverage against the migrated
-76% branch floor; full Step 5 lanes passed — backend 3943, frontend 562; E2E CI
-ran with only the pre-existing local Playwright Firefox launch failure,
-proven identical on `origin/main`; PR and merge record pending the
-ship step). Follow the
+**Implemented** on `codex/phase-6g-analytics-replay` from `f56bc222`
+(focused run: 314 tests passed — the 308-test baseline plus 6 new
+cases; combined `replay.py` at 76% line and branch coverage, no pinned
+floor; PR and merge record pending the ship step). Follow the
 [target map](docs/designs/backend-target-architecture.md#module-mapping)
-in one behavior-preserving PR. Combine `coin_market_cap.py`, `ath.py` and
-`external_volume.py` into `backend/service/marketdata/enrichment.py`.
-Keep rank lookup, all-time-high (ATH) caching and volume parsing independent.
-Callers must see identical results, rejection reasons and resource lifetimes.
-Leave candle data, timeframe math, indicators, housekeeping and live snapshots
-alone. Defer replay and backup to separate slices.
+in one behavior-preserving PR. Move `repair_queue.py` and
+`replay_indicators.py` into `backend/service/analytics/replay.py`.
+Keep the archive transaction, post-commit repair and chart results unchanged.
+Leave database backfill ownership, order persistence, the accumulation
+performance reader and backup consolidation outside this slice.
 
-#### Phase 6f execution plan
+#### Phase 6g execution plan
 
-1. [x] **Pin behavior before moving code.** Run the focused suite below
-   and save its coverage JSON and dependency matrix. Add the ATH cases below
-   against the original module using a controlled clock, isolated SQLite and
-   a fake exchange. Record cold imports before and after the move.
-   Today `parse_external_volume` loads only the volume member, `AthService`
-   pulls in `ccxt` and `model`, and the rank singleton loads `httpx`.
-2. [x] **Combine the three modules.** Keep one `coin_market_cap_rank_service`
-   singleton, the existing HTTP client lifecycle and per-instance ATH caches.
-   Give the two module globals named `logging` distinct names. Verify rank
-   warnings still reach `coin_market_cap.log` and ATH failures reach `ath.log`
-   once each without exposing credentials. Remove the old files without shims.
-3. [x] **Retarget the lazy API.** In `service/marketdata/__init__.py`, move
-   14 owners in `_LAZY_EXPORTS` and `TYPE_CHECKING` (10 rank names, one ATH
-   class and three volume names). Keep all 47 names in `__all__`. Update
-   imports in `test_ath.py` and `test_external_volume.py` and the
-   `RETRY_DELAY_SECONDS` patch in `test_filter.py`. Keep production callers
-   on the public package.
-4. [x] **Prove import safety.** Update member and owner assertions in
-   `test_marketdata_package_guards.py`, including constants. Test both import
-   orders with signal and trading consumers in fresh processes. Verify all
-   exports by identity, bare package laziness and timeframe isolation.
-   Resolving the parser must open no client or database and start no worker.
-   Replace the three old entries in `MEMBERS["marketdata"]` with
-   `marketdata.enrichment` in `test_context_dependency_guards.py`. Compare
-   the matrix after combining owners. Preserve D5 and zero exceptions.
-5. [x] **Transfer the coverage floor.** Move the 76% branch requirement to
-   `backend/service/marketdata/enrichment.py` in
-   `scripts/check_coverage_thresholds.py` and update the regression in
-   `test_coverage_thresholds.py` to reject obsolete paths. Compare rank
-   branches separately so parser coverage cannot mask a regression. Add
-   missing cases and run the full ratchet without lowering any threshold.
-6. [ ] **Update references and verify.** Refresh the target map, module
-   counts, [current architecture](docs/explanation-backend-architecture.md),
-   [market data guide](docs/explanation-market-data.md) and `AGENTS.md`.
-   Check stale paths and links. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
-   before shipping. Record the PR, merge SHA and green main CI and CodeQL.
+1. [x] **Capture the baseline.** Run the focused suite below and save the
+   dependency matrix. Add fresh-process probes in
+   `test_analytics_package_guards.py` starting with the queue, archive,
+   indicator service, database, ledger and order persistence in turn.
+   Today queue access loads only `repair_queue` among analytics members
+   and loads neither pandas nor ccxt. Preserve that lightweight access.
+2. [x] **Break the import cycle before combining files.** The indicator
+   module imports `Trades`, which imports `run_sqlite_write_with_retry`
+   from infra. Its owner `database.py` imports the public archive function.
+   Keep the type import under `TYPE_CHECKING` and resolve the default
+   `Trades` dependency at construction. Preserve injected collaborators.
+   Defer heavy chart and exchange imports as needed. Run the probes both
+   ways and check that imports start no worker, database or exchange client.
+3. [x] **Consolidate replay ownership.** Keep one `replay_repair_queue`
+   with capacity 128, one worker and the existing app start/stop hooks.
+   Give the three `logging` globals distinct names and verify routing to
+   `replay_candles.log`, `order_persistence.log` and `trades.log`.
+   Preserve both timestamp SQL helpers and remove the two former modules
+   without shims.
+4. [x] **Retarget the lazy exports.** In `analytics/__init__.py`, update
+   `TYPE_CHECKING` and `_LAZY_EXPORTS` for the queue, `ReplayIndicatorCandle`,
+   `ReplayIndicatorData` and `TradeReplayIndicatorService`. Keep all 29
+   public names and verify identity, including the queue shared by app and
+   persistence. Retarget the indicator builder patch in
+   `test_trade_replay_indicators.py` and the helper identity checks in
+   `test_marketdata_package_guards.py` to where the names are resolved.
+5. [x] **Verify boundaries and coverage.** Update analytics owner, member,
+   cold-import and retired-path assertions. Remove only the two retired
+   members from `test_context_dependency_guards.py`. Compare the matrix
+   after combining owners. Preserve live snapshot isolation, lazy package
+   import and zero exceptions. No replay module has a pinned coverage floor.
+   Compare each behavior before and after the move and run the full ratchet.
+6. [ ] **Refresh documentation and ship.** Update the target map, module
+   counts, [current architecture](docs/explanation-backend-architecture.md)
+   and `AGENTS.md`. Check links and stale imports. Run
+   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
+   PR, merge SHA and green main CI and CodeQL before the next slice.
 
 **Acceptance checks**
 
-- [x] ATH tests cover normalized windows, symbol isolation, memory and
-  SQLite hits, expiry, successful refresh, stale fallback after a nonpositive
-  fetch and a cold miss. Preserve recoverable exchange errors, propagation
-  of programming errors and exchange cleanup.
-- [x] Filter and startup tests cover concurrent refresh sharing, retry limits,
-  stale expiry, key changes, malformed responses and shutdown. Confirm
-  application and filter use the same rank service.
-- [x] Volume and signal tests preserve numeric scaling, mixed-case K/M/B
-  input and exact rejection codes for missing units, malformed text,
-  booleans, negative numbers and nonfinite values. Recheck DCA and
-  accumulation decisions on unchanged fixtures.
+- [ ] `test_trade_replay_archive.py` and `test_order_persistence.py` prove
+  the initial archive shares the close transaction and repair runs only
+  after commit. Cover rollback, queue submission and inline fallback.
+  Failed exchange repair must preserve the closed trade and sparse archive.
+- [ ] Preserve the two-day pre-roll, four-day post-roll, inclusive bounds,
+  sorted rows and live candle precedence at equal timestamps. Verify
+  startup backfill, read-only sparse reads and cascading deletion.
+- [ ] `test_trade_replay_indicators.py` pins the saved strategy version,
+  missing snapshots, warmup and visible timestamps. Preserve current DCA
+  overlays for open trades and exclude them from closed trades. Recheck
+  accumulation replay and app shutdown against the same fixtures.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `368823c4`, 660 tests passed. Branch coverage was 40/52 for rank lookup,
-0/14 for ATH and 18/20 for volume. Together that is 58/86 (67.4%) before
-the move. Treat this as a focused baseline. Measure the merged file again
-under full CI.
+On `f56bc222`, 308 tests passed. Focused combined line and branch coverage
+was 86% for the archive and 68% for indicators.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
-    -p pytest_cov.plugin --cov=backend/service/marketdata --cov-branch \
-    --cov-report=term-missing --cov-report="json:$T/coverage.json" -q -rs \
-    backend/tests/test_{ath,external_volume,filter,app_startup,coverage_thresholds}.py \
-    backend/tests/test_{marketdata_package_guards,context_dependency_guards}.py \
-    backend/tests/test_signal_*.py backend/tests/test_accumulation_execution.py \
-    backend/tests/test_dca_*.py
+    -p pytest_cov.plugin --cov=backend/service/analytics --cov-branch \
+    --cov-report=term-missing -q -rs backend/tests/test_analytics*.py \
+    backend/tests/test_{trade_replay_archive,trade_replay_indicators,accumulation_replay}.py \
+    backend/tests/test_{order_persistence,app_startup,database_init_regression}.py \
+    backend/tests/test_{marketdata_package_guards,context_dependency_guards}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 6f — market data enrichment
+
+**Complete** — [PR #266](https://github.com/TBMoonwalker/moonwalker/pull/266)
+merged at `f56bc222`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52686973661)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52686973663)
+passed on `main`.
+
+Rank lookup, ATH caching and external volume parsing now share
+`backend/service/marketdata/enrichment.py`. The 76% branch coverage floor
+moved with them. The previous local Firefox launch failure was also
+reproduced on the pre-merge base. GitHub's dry-run E2E job passed.
 
 ### Backend refactor Phase 6e — market data consolidation
 

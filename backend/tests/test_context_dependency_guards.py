@@ -130,8 +130,6 @@ MEMBERS = {
         "analytics.performance",
         "analytics.backtest",
         "analytics.replay",
-        "analytics.repair_queue",
-        "analytics.replay_indicators",
     ],
     "operations": [
         "operations.backup",
@@ -719,6 +717,30 @@ def test_former_marketdata_helper_modules_are_unmapped(former: str) -> None:
     the inventory or its file reappears; seam=none (inventory and
     filesystem only — ``_owner`` maps any ``marketdata.*`` name through
     the context fallback, so the inventory and file presence are the pin).
+    """
+    assert former not in OWNERS
+    assert former not in {
+        f"service.{member}" for members in MEMBERS.values() for member in members
+    }
+    assert not (BACKEND / Path(*former.split(".")).with_suffix(".py")).exists()
+
+
+@pytest.mark.parametrize(
+    "former",
+    [
+        "service.analytics.repair_queue",
+        "service.analytics.replay_indicators",
+    ],
+)
+def test_former_replay_modules_are_unmapped(former: str) -> None:
+    """Phase 6g consolidated the repair queue and indicators into ``replay``.
+
+    Value: protects=the retired ``repair_queue``/``replay_indicators``
+    paths from returning as forwarding or duplicate modules;
+    fails_when=any former name rejoins the inventory or its file
+    reappears; seam=none (inventory and filesystem only — ``_owner``
+    maps any ``analytics.*`` name through the context fallback, so the
+    inventory and file presence are the pin).
     """
     assert former not in OWNERS
     assert former not in {

@@ -334,9 +334,10 @@ target placement; refactor slices follow the migration plan.
   `trust/` subpackage with `trust.py`, `analytics.py`,
   `calibration.py`, `provider.py`, and `work_queue.py`; with a lazy
   public surface through `service.autopilot`), and the packaged
-  `analytics/` context (Phase 5h: `overview.py`, `performance.py`,
-  `backtest.py`, `replay.py`, `repair_queue.py`, and
-  `replay_indicators.py`, with a lazy public surface; the entry layer
+  `analytics/` context (Phase 5h, Phase 6g consolidated replay:
+  `overview.py`, `performance.py`, `backtest.py`, and `replay.py`
+  (replay candle archives, the lifespan-owned `replay_repair_queue`,
+  and indicator overlays), with a lazy public surface; the entry layer
   binds the typed accumulation-performance reader in `performance.py`),
   and the packaged `operations/` context (Phase 5i: `backup.py`,
   `backup_vintage.py`, and `logs.py`, with a lazy public surface

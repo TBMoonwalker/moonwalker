@@ -205,9 +205,9 @@ def test_public_surface_access_loads_database_and_its_sibling_chain(
 
     database.py imports the MSV and migration helpers through sibling
     imports and reaches the replay archive through the analytics public
-    surface, which in turn imports the timestamp helpers and the Redis
-    client through service.infra. Exactly those five infra members may
-    appear; no other member may.
+    surface, which in turn imports the timestamp helpers and the bounded
+    work queue through service.infra. Exactly those five infra members
+    may appear; no other member may.
     """
     stdout = _run_probe(
         "import sys\n"
@@ -222,8 +222,8 @@ def test_public_surface_access_loads_database_and_its_sibling_chain(
     )
     assert stdout == (
         "['service.infra.database', 'service.infra.msv', "
-        "'service.infra.redis', 'service.infra.schema_migrations', "
-        "'service.infra.sqlite_timestamps']"
+        "'service.infra.schema_migrations', 'service.infra.sqlite_timestamps', "
+        "'service.infra.work_queue']"
     )
 
 

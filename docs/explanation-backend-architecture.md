@@ -260,19 +260,21 @@ This is where the weight is, and it is split fourteen ways:
   [Autopilot Memory](explanation-autopilot-memory.md) and
   [AI Trust](ai-trust.md).
 - **`service/analytics/`** — reporting, backtests, and trade replay,
-  packaged by backend refactor Phase 5h: `overview` (closed-trade analytics
-  overview and shared trade aggregation), `performance` (`Statistic`:
-  profit/uPNL aggregates and the uPNL timeline, plus the typed
-  accumulation-performance reader seam bound by the entry layer),
-  `backtest` (candle-by-candle DCA simulation), `replay` (replay candle
-  archives), `repair_queue` (the lifespan-owned replay repair queue), and
-  `replay_indicators` (replay chart indicator overlays). The package
-  carries a lazy public surface (`from service.analytics import ...`);
-  production code outside the context uses only the public surface, while
-  member modules import siblings directly and tests use deep paths. The
-  repair queue stays a separate module so its name cannot shadow the
-  public `replay_repair_queue` instance; replay consolidation is
-  scheduled for Phase 6. See the
+  packaged by backend refactor Phase 5h and consolidated by Phase 6g:
+  `overview` (closed-trade analytics overview and shared trade
+  aggregation), `performance` (`Statistic`: profit/uPNL aggregates and
+  the uPNL timeline, plus the typed accumulation-performance reader seam
+  bound by the entry layer), `backtest` (candle-by-candle DCA
+  simulation), and `replay` (replay candle archives, the lifespan-owned
+  `replay_repair_queue` repair queue, and replay chart indicator
+  overlays). The package carries a lazy public surface
+  (`from service.analytics import ...`); production code outside the
+  context uses only the public surface, while member modules import
+  siblings directly and tests use deep paths. `replay` keeps its
+  module-level surface light — resolving the queue loads neither pandas
+  nor ccxt — by importing heavy collaborators (model, config, exchange
+  transport, chart helpers, strategies, ledger) inside the functions
+  that use them. See the
   [backend target architecture](designs/backend-target-architecture.md)
   and the [analytics reference](reference-analytics.md).
 - **`service/operations/`** — backup, restore, and log viewing,

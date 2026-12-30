@@ -511,15 +511,15 @@ def test_persistence_logger_is_shared_once(tmp_path: Path) -> None:
 
     Value: protects=the retained ``order_persistence`` logger from
     double-attaching its file handler when both the merged persistence
-    module and ``analytics/repair_queue`` are imported; fails_when=the
-    two modules hold distinct loggers or the file handler appears twice;
+    module and ``analytics/replay`` are imported; fails_when=the two
+    modules hold distinct loggers or the file handler appears twice;
     seam=fresh-process probe; no_claim=log contents.
     """
     stdout = _run_probe(
         "import logging\n"
         "from service.orders.contracts import persistence\n"
-        "from service.analytics import repair_queue\n"
-        "assert persistence.logging is repair_queue.logging\n"
+        "import service.analytics.replay as replay\n"
+        "assert persistence.logging is replay.order_persistence_logging\n"
         "assert len(\n"
         "    [\n"
         "        handler\n"
