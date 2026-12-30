@@ -359,19 +359,21 @@ def test_classify_does_not_mutate_the_payload() -> None:
     assert json.loads(json.dumps(payload)) == original
 
 
-# Value: protects=the moved backup_vintage helpers' edge semantics:
-#     campaign_residue_rows keeps only non-null campaign_id rows, and
-#     campaign_residue_symbols sorts, de-duplicates, and falls back to
-#     "<unknown>" for missing symbols;
-#     fails_when=a rewrite of the sibling-imported helpers preserves
-#     input order/duplicates or drops symbol-less rows, which the
-#     classify test (distinct, already-sorted, present symbols) misses;
-#     why_new=no direct test of service.operations.backup_vintage;
+# Value: protects=the backup helpers' edge semantics:
+#     campaign_residue_rows keeps only non-null campaign_id rows (missing
+#     and null are clean, while falsy non-null values such as zero and
+#     the empty string are residue), and campaign_residue_symbols sorts,
+#     de-duplicates, and falls back to "<unknown>" for missing symbols;
+#     fails_when=a rewrite of the backup helpers preserves
+#     input order/duplicates, drops symbol-less rows, or treats falsy
+#     campaign_id values as clean, which the classify test (distinct,
+#     already-sorted, present symbols) misses;
+#     why_new=no direct test of service.operations.backup;
 #     seam=none (pure functions); no_claim=restore/classify integration,
 #     already covered by the classify and restore residue tests.
-def test_backup_vintage_residue_helpers_sort_dedupe_and_fall_back() -> None:
+def test_backup_residue_helpers_sort_dedupe_and_fall_back() -> None:
     """Residue filtering and symbol display are stable for messy rows."""
-    from service.operations.backup_vintage import (
+    from service.operations.backup import (
         campaign_residue_rows,
         campaign_residue_symbols,
     )
@@ -379,6 +381,8 @@ def test_backup_vintage_residue_helpers_sort_dedupe_and_fall_back() -> None:
     rows = [
         {"symbol": "ZZZ/USDC", "campaign_id": 7},
         {"symbol": "AAA/USDC", "campaign_id": "legacy-1"},
+        {"symbol": "ZERO/USDC", "campaign_id": 0},
+        {"symbol": "EMPTY/USDC", "campaign_id": ""},
         {"symbol": "ZZZ/USDC", "campaign_id": 9},
         {"symbol": "", "campaign_id": 3},
         {"campaign_id": 4},
@@ -388,6 +392,89 @@ def test_backup_vintage_residue_helpers_sort_dedupe_and_fall_back() -> None:
 
     residue = campaign_residue_rows(rows)
 
-    assert residue == rows[:5]
-    assert campaign_residue_symbols(residue) == ["<unknown>", "AAA/USDC", "ZZZ/USDC"]
+    assert residue == rows[:7]
+    assert campaign_residue_symbols(residue) == [
+        "<unknown>",
+        "AAA/USDC",
+        "EMPTY/USDC",
+        "ZERO/USDC",
+        "ZZZ/USDC",
+    ]
     assert campaign_residue_symbols([]) == []
+
+
+# Value: protects=SIDESTEP_WAITING_STATE_COLUMNS is exactly the seven
+#     migration-021 waiting-state columns, as an immutable frozenset;
+#     fails_when=a consolidation renames, drops, or adds a member (the
+#     classify dropped-columns test samples only two of the seven, so a
+#     typo in any other member would still pass);
+#     why_new=no test pinned the constant's contents or type;
+#     seam=none (module constant); no_claim=migration 021's own drop
+#     list, pinned separately in test_schema_migrations.py.
+def test_sidestep_waiting_state_columns_are_exactly_the_seven() -> None:
+    """The sidestep set names every dropped waiting-state column, once."""
+    from service.operations.backup import SIDESTEP_WAITING_STATE_COLUMNS
+
+    assert isinstance(SIDESTEP_WAITING_STATE_COLUMNS, frozenset)
+    assert SIDESTEP_WAITING_STATE_COLUMNS == frozenset(
+        {
+            "reserved_reentry_quote",
+            "waiting_reference_price",
+            "waiting_reference_amount",
+            "waiting_reference_quote",
+            "virtual_waiting_profit",
+            "virtual_waiting_profit_percent",
+            "last_transition_at",
+        }
+    )
+
+
+# Value: protects=_dropped_columns_finding adds the legacy sidestep-era
+#     context only when a dropped column is in SIDESTEP_WAITING_STATE_COLUMNS;
+#     fails_when=the membership gate is dropped or hard-coded, so every
+#     dropped column (or none) gets the legacy explanation;
+#     why_new=the classify dropped-columns test mixes sidestep and
+#     non-sidestep columns, so the suffix is expected either way;
+#     seam=none (pure staticmethod); no_claim=full classify integration,
+#     already covered by test_classify_reports_dropped_columns_as_warning.
+def test_dropped_columns_finding_legacy_context_only_for_sidestep_columns() -> None:
+    """Non-sidestep drops get no legacy context; a sidestep drop does."""
+    non_legacy = BackupService._dropped_columns_finding(
+        {"trades": {"campaign_id": 1}, "open_trades": {"unknown_column": 2}}
+    )
+    assert non_legacy["code"] == "dropped_trade_columns"
+    assert non_legacy["severity"] == "warning"
+    assert non_legacy["detail"] == {
+        "trades": {"campaign_id": 1},
+        "open_trades": {"unknown_column": 2},
+    }
+    assert "legacy sidestep-era" not in non_legacy["message"]
+
+    legacy = BackupService._dropped_columns_finding(
+        {"open_trades": {"reserved_reentry_quote": 1}}
+    )
+    assert "legacy sidestep-era" in legacy["message"]
+
+
+# Value: protects=campaign_residue_symbols always returns strings, so a
+#     malformed (non-string) symbol in a hand-edited backup cannot crash
+#     the classify/restore message join or leak a non-string into the
+#     finding detail;
+#     fails_when=str() coercion is dropped (join raises TypeError on an
+#     int symbol) or the ``or`` fallback is lost (0 renders as ``0``
+#     instead of ``<unknown>``);
+#     why_new=the direct helper test uses only string, missing, and
+#     empty symbols;
+#     seam=none (pure function); no_claim=restore/classify integration,
+#     already covered by the classify and restore residue tests.
+def test_campaign_residue_symbols_coerces_non_string_symbols() -> None:
+    """Numeric and null symbols become display strings, not raw values."""
+    from service.operations.backup import campaign_residue_symbols
+
+    assert campaign_residue_symbols(
+        [
+            {"symbol": 123, "campaign_id": 1},
+            {"symbol": 0, "campaign_id": 2},
+            {"symbol": None, "campaign_id": 3},
+        ]
+    ) == ["123", "<unknown>"]
