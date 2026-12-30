@@ -529,8 +529,8 @@ async def test_load_candles_archived_first_then_ticker_fallback() -> None:
             )
         ]
 
-    service._query_rows = fake_query_rows  # type: ignore[method-assign]
-    service._rows_to_candles = fake_rows_to_candles  # type: ignore[method-assign]
+    service._query_rows = fake_query_rows  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[method-assign]
+    service._rows_to_candles = fake_rows_to_candles  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[method-assign]
 
     archived = await service._load_candles(
         DEAL_ID, "BTC/USDT", "1h", 1_000_000, 2_000_000, visible_start_ms=1_500_000
@@ -565,7 +565,7 @@ async def test_load_candles_archived_first_then_ticker_fallback() -> None:
             return []
         return [{"timestamp": "900000"}]
 
-    service._query_rows = fake_query_rows_no_archive  # type: ignore[method-assign]
+    service._query_rows = fake_query_rows_no_archive  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[method-assign]
     fallback = await service._load_candles(
         DEAL_ID, "BTC/USDT", "1h", 1_000_000, 2_000_000, visible_start_ms=1_500_000
     )
@@ -677,7 +677,7 @@ async def test_fetch_exchange_archive_rows_returns_empty_for_blank_exchange(
             def _snapshot() -> dict[str, Any]:
                 return snapshot
 
-            config.snapshot = _snapshot  # type: ignore[method-assign]
+            config.snapshot = _snapshot  # diff-guard-ok: test fake injection attribute assignment; suppression intentional  # type: ignore[method-assign]
             return config
 
     class _ExplodingExchange:
