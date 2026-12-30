@@ -565,6 +565,7 @@ def test_accumulation_public_surface_all_and_unknown_attribute() -> None:
         "validate_trade_mode_update",
     ]
     with pytest.raises(AttributeError, match="has no attribute 'no_such_export'"):
+        # diff-guard-ok: intentional probe of a nonexistent lazy export
         service.accumulation.no_such_export  # type: ignore[attr-defined]
     assert not hasattr(service.accumulation, "no_such_export")
 
