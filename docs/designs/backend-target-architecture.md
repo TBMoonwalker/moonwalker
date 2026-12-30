@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`, and Phase 6i moves the entry-mode input checks into `accumulation/config.py` behind a lazy `service.accumulation` public surface. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -246,7 +246,7 @@ stays empty. The guards live in `backend/tests/test_config_package_guards.py`
 
 | Source (LOC) | Target |
 |---|---|
-| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 838 LOC after Phase 6i) |
+| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 834 LOC after Phase 6i) |
 | `config_contract.py` (178) | `config/contract.py` |
 | `config_views.py` (363) | `config/views.py` |
 | `config_persistence.py` (17) + `config_runtime_store.py` (90) | `config/persistence.py` (consolidated) |
@@ -796,8 +796,9 @@ between contexts and need not be a Python import cycle.
   reader bound by the entry layer (`activate_runtime_services`); analytics
   no longer imports entry. Review `database` → `analytics/replay` in the
   Phase 6 database split.
-- **Configuration.** Phase 6 separates mode validation and strategy/signal
-  serialization. Include `config/views.py` → `dca.recovery_sizing` in that review.
+- **Configuration.** Phase 6i moved the entry-mode input checks to
+  `accumulation/config.py`; strategy/signal serialization remains Phase 6
+  work. Include `config/views.py` → `dca.recovery_sizing` in that review.
 
 ## Guard tests (per phase)
 
@@ -941,7 +942,7 @@ contain multiple slices; the TODO entries schedule them.
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;
-  32 methods / 838 LOC / ★72 after Phase 6i moved the entry-mode input
+  32 methods / 834 LOC / ★72 after Phase 6i moved the entry-mode input
    checks to `accumulation/config.py` (★72), scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package), `Exchange`
