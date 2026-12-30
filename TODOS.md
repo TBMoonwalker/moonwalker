@@ -2,83 +2,123 @@
 
 ## Next up
 
-### Backend refactor Phase 6h — backup classification and restore
+### Backend refactor Phase 6i — trade mode validation
 
-**Implemented** on `codex/phase-6h-operations-backup` from `02444e05`
-(focused run: 546 tests passed — the 541-test baseline plus 2 new
-guard cases and 3 coverage tests added at ship; `backup.py` at 89%
-line and branch coverage, no pinned floor; dependency matrix
-identical to baseline; PR and merge record pending the ship step). Follow the [target map](docs/designs/backend-target-architecture.md#module-mapping)
-in one behavior-preserving PR. Move the legacy backup checks from
-`backend/service/operations/backup_vintage.py` into its sole production
-consumer, `backup.py`. Preserve the [backup and restore contract](docs/operations.md#backup-and-restore),
-including preview findings, refusal before writes and safe restore defaults.
-Keep the backup format, database migrations, controllers, UI and log viewer
-unchanged. Defer larger class splits to separate slices.
+**Implemented** on `codex/phase-6i-config-validation` from `51ecb06a`
+(focused run: 216 tests passed — the 169-test baseline plus 47 added;
+full backend suite: 4,040 passed, 9 skipped; coverage ratchet passed with
+`config/settings.py` at 84.1% branch and `accumulation/config.py` at 87.5%
+branch against the 72% floors; PR and merge record pending the ship step).
+This is the proposed first PR of the
+[Config split](docs/designs/backend-target-architecture.md#migration-phases).
+Move the remaining entry-mode input checks from `Config` into
+`backend/service/accumulation/config.py`, which already owns mode changes
+and validation of the proposed selection. Keep the same decisions, error
+messages, write ordering and externally visible state for each request.
 
-#### Phase 6h execution plan
+**Scope.** Keep generic parsing, storage, revisions, cache and notifications
+in `service.config`. Leave controller policy and the public
+[configuration contract](docs/configuration.md) unchanged. Track signal
+serialization, strategy and plugin discovery, and the `config/views.py`
+dependency on `dca.recovery_sizing.resolve_recovery_atr_timeframe` as
+separate follow-ups. This slice does not complete the Config split.
 
-1. [x] **Pin the existing behavior.** Run the focused suite below and save
-   the dependency matrix. Extend the helper tests in `test_backup_classify.py`
-   to distinguish missing and null `campaign_id` from non-null values such
-   as zero. Compare preview findings and restore outcomes on matching
-   fixtures before and after the move.
-2. [x] **Move the definitions.** Place `SIDESTEP_WAITING_STATE_COLUMNS`,
-   `campaign_residue_rows` and `campaign_residue_symbols` above
-   `BackupService` in `backup.py`. Preserve the seven names, row order,
-   symbol formatting and type hints. Remove the sibling import and old
-   module without a shim. Retarget the direct helper test and its rationale.
-3. [x] **Keep startup independent.** Update the helper reference in
-   `Database._assert_no_open_trade_campaign_residue` in `infra/database.py`.
-   Keep the SQL predicate `campaign_id IS NOT NULL` and the missing-column
-   check local to infra. Verify agreement with the Python predicate in
-   `test_schema_migrations.py` without adding an infra import of operations.
-4. [x] **Update package guards.** In `test_operations_package_guards.py`,
-   remove the retired member and reject its former path. In fresh processes
-   verify that bare package import loads no members and that resolving
-   `BackupService` loads only `backup` within operations. Check the reverse
-   order with `LogViewerService`. Keep both public names and identities
-   unchanged. Remove only `operations.backup_vintage` from the context
-   guard and compare matrices for new edges, cycles or exceptions.
-5. [ ] **Verify and document.** Re-run the suite and compare coverage by
-   behavior. Neither source has a pinned module floor. Keep the full
-   coverage ratchet. Update the target map, module counts,
+#### Phase 6i execution plan
+
+1. [x] **Characterize the write paths.** Run the commands below. Save the
+   context matrix and full branch reports. In `test_config_store.py` and
+   `test_accumulation_configuration.py`, exercise the same cases through
+   `Config.set` and `batch_set` with real validation and isolated SQLite.
+   Record exception types, messages and the first error in a mixed batch.
+2. [x] **Move the checks in their current order.** Extract pure checks
+   alongside `validate_accumulation_configuration`. Reject the read-only
+   `accumulation_available` key before payload parsing. Check the raw
+   strategy pin and `trade_mode` type after parsing and before persistence
+   or coercion. Preserve key trimming and null handling at each call site.
+   Keep the existing action builder and full proposed-state validation.
+3. [x] **Use the accumulation public API.** Expose only the required checks,
+   `configuration_mode_boundary` and `validate_accumulation_configuration`
+   lazily from `service.accumulation`. Replace the four deep imports in
+   `settings.py` without eagerly importing the mode engine. Keep
+   `ConfigUpdateAction` available for typing without introducing a runtime
+   import cycle. Preserve the existing `Config` singleton and public names.
+4. [x] **Prove lock and transaction ordering.** Drain orders through the
+   maintenance barrier before acquiring the config write lock. Under that
+   lock validate the latest snapshot and the entire proposed batch before
+   opening the transaction. Preserve revision checks and runtime-status
+   exceptions. Update the cache and notify subscribers and Redis only after
+   commit, respecting suppressed notifications.
+5. [x] **Guard wiring and coverage.** Extend `test_config_package_guards.py`
+   with fresh processes importing config and accumulation in both orders.
+   Check lazy loading, callable identity, one `config.log` handler and no
+   new context pairs or exceptions. Keep the 72% branch floor on
+   `config/settings.py`. Add a floor of at least 72% on
+   `accumulation/config.py` in `scripts/check_coverage_thresholds.py` and
+   pin both paths in `test_coverage_thresholds.py`. Cover every moved
+   branch directly and compare both files with their full-suite baselines.
+6. [ ] **Document and verify.** Update the target map,
    [current architecture](docs/explanation-backend-architecture.md) and
-   `AGENTS.md`. Check obsolete paths and links. Before shipping run
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`. Record the PR, merge SHA
-   and green main CI and CodeQL before advancing.
+   `AGENTS.md` for the resulting ownership and remaining two-way imports.
+   Run the full ratchet and `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
+   before shipping. Record the PR, merge SHA, CI and CodeQL results.
 
 **Acceptance checks**
 
-- [x] Classification stays read-only. Count every affected open trade,
-  sort and deduplicate display symbols and use `<unknown>` for missing
-  or empty symbols. Campaign residue blocks full restore before any write.
-  Preserve the [recovery instructions](docs/operations.md#campaign-residue-recovery).
-- [x] Obsolete waiting-state values alone trigger the existing
-  `dropped_trade_columns` warning and are discarded on restore. Check mixed
-  payloads and malformed input without weakening blocking findings.
-- [x] Verify config-only restore leaves trades intact, restored configuration
-  forces `dry_run` and `trading_paused`, and failed writes roll back.
-  Recheck accumulation and CSV signal round trips with isolated SQLite.
+- [ ] For non-null strategy pins require type tag `int` and an exact Python
+  integer from 1 through `2**63 - 1`. Reject booleans, floats, numeric
+  strings, zero, negatives and overflow. Test clearing a pin separately
+  from whether the resulting mode selection is allowed.
+- [ ] Require type tag `str` for a non-null mode. Preserve the Dynamic DCA
+  fallback, unknown-mode errors, release gate, strategy and timeframe
+  compatibility, and live pause and exposure checks. Re-run the existing
+  drain test and verify pending orders still block switching.
+- [ ] Exercise stale revisions, a rejected second update and a forced write
+  failure. Verify unchanged SQLite rows, revision, runtime snapshot and
+  notification counts. Confirm a valid selection survives reload and
+  unrelated settings and denylist writes still work.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `02444e05`, 541 tests passed. Focused combined line and branch coverage
-was 89% for `backup.py` and 100% for `backup_vintage.py`.
+On `51ecb06a`, 169 focused tests passed. Use full-suite branch coverage
+for the ratchet. The full baseline covers 120/146 branches (82.2%) in
+`config/settings.py` and 48/56 (85.7%) in `accumulation/config.py`.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
-    -p pytest_cov.plugin --cov=backend/service/operations --cov-branch \
-    --cov-report=term-missing -q -rs backend/tests/test_backup_*.py \
-    backend/tests/test_{accumulation_backup,accumulation_execution,csv_signal_basis}.py \
-    backend/tests/test_{schema_migrations,database_init_regression}.py \
-    backend/tests/test_{operations_package_guards,context_dependency_guards}.py
+    -p pytest_cov.plugin --cov=backend/service/config --cov=backend/service/accumulation \
+    --cov-branch --cov-report=term-missing --cov-report="json:$T/coverage.json" \
+    -q -rs backend/tests/test_config*.py backend/tests/test_accumulation_configuration.py \
+    backend/tests/test_{orders_package_guards,context_dependency_guards,coverage_thresholds}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+**Full backend coverage** — Run before and after the extraction in an
+environment that allows the shared Redis launcher test to bind to localhost.
+
+```bash
+T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
+  env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
+    PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+    ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
+    -p pytest_cov.plugin --cov="$PWD/backend" --cov-branch \
+    --cov-report="json:$T/coverage.json" -q backend/tests/ &&
+  ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
+```
+
+### Backend refactor Phase 6h — backup classification and restore
+
+**Complete** — [PR #268](https://github.com/TBMoonwalker/moonwalker/pull/268)
+merged at `51ecb06a`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52741571359)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52741570775)
+passed on `main`.
+
+Legacy waiting-state columns and campaign residue checks now live in
+`backend/service/operations/backup.py`. The startup check retains its
+independent SQL predicate in `infra/database.py`.
 
 ### Backend refactor Phase 6g — analytics replay
 

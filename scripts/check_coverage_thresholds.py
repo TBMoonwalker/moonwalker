@@ -17,6 +17,7 @@ CRITICAL_MODULE_BRANCH_FLOORS = {
     "backend/service/autopilot/trust/calibration.py": 90.0,
     "backend/service/marketdata/enrichment.py": 76.0,
     "backend/service/config/settings.py": 72.0,
+    "backend/service/accumulation/config.py": 72.0,
     "backend/service/dca/decision.py": 100.0,
     "backend/service/trading/accumulation_identity.py": 100.0,
     "backend/service/trading/bounded_decimal.py": 100.0,

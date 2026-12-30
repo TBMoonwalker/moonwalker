@@ -509,3 +509,138 @@ def test_sibling_import_offenders_catch_package_itself() -> None:
     assert _sibling_import_offenders(path, ast.parse("from .. import config\n")) == [
         "views.py: from service import config ..."
     ]
+
+
+# Phase 6i: the entry-mode input checks live in accumulation/config.py and
+# reach Config only through the lazy service.accumulation surface.
+ACCUMULATION_CONFIG_EXPORTS = (
+    "configuration_mode_boundary",
+    "reject_read_only_config_key",
+    "validate_accumulation_configuration",
+    "validate_strategy_pin_update",
+    "validate_trade_mode_update",
+)
+
+_CONFIG_HANDLER_ASSERTION = (
+    "import logging\n"
+    "_file_handlers = [\n"
+    "    h for h in logging.getLogger('config').handlers\n"
+    "    if isinstance(h, logging.FileHandler)\n"
+    "]\n"
+    "assert len(_file_handlers) == 1, _file_handlers\n"
+    "assert _file_handlers[0].baseFilename.endswith('config.log')\n"
+)
+
+
+def _accumulation_identity_checks() -> str:
+    checks = "\n".join(
+        (
+            f"_exported = getattr(service.accumulation, {name!r})\n"
+            f"assert _exported is getattr(import_module('service.accumulation.config'), {name!r}), {name!r}\n"
+            f"assert _exported.__module__ == 'service.accumulation.config', {name!r}"
+        ).rstrip("\n")
+        for name in ACCUMULATION_CONFIG_EXPORTS
+    )
+    return f"import service.accumulation\n{checks}\n"
+
+
+def test_importing_service_accumulation_loads_no_member_module(
+    tmp_path: Path,
+) -> None:
+    """The accumulation surface must not pull its member modules at import."""
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.accumulation\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.accumulation.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "[]"
+
+
+def test_accumulation_config_surface_resolves_lazily(tmp_path: Path) -> None:
+    """Each Phase 6i export resolves to accumulation/config.py on access."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.accumulation\n"
+        "assert not [n for n in sys.modules if n.startswith('service.accumulation.')]\n"
+        + _accumulation_identity_checks().split("\n", 1)[1]
+        + "\nprint('accumulation-resolved')\n",
+        tmp_path,
+    )
+    assert stdout == "accumulation-resolved"
+
+
+def test_import_order_config_then_accumulation_keeps_single_config_handler(
+    tmp_path: Path,
+) -> None:
+    """Resolving Config first must not load the mode engine, and vice versa."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.config\n"
+        "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
+        "from service.config import Config\n"
+        "assert 'service.config.settings' in sys.modules\n"
+        "assert 'service.accumulation.config' not in sys.modules\n"
+        + _accumulation_identity_checks()
+        + "\nassert 'service.accumulation.config' in sys.modules\n"
+        + _CONFIG_HANDLER_ASSERTION
+        + "print('config-first')\n",
+        tmp_path,
+    )
+    assert stdout == "config-first"
+
+
+def test_import_order_accumulation_then_config_keeps_single_config_handler(
+    tmp_path: Path,
+) -> None:
+    """Accumulation exports first, then Config, share one identity and handler."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        + _accumulation_identity_checks()
+        + "\nfrom service.config import Config\n"
+        + "from service.config.settings import Config as SettingsConfig\n"
+        + "assert Config is SettingsConfig\n"
+        + _CONFIG_HANDLER_ASSERTION
+        + "print('accumulation-first')\n",
+        tmp_path,
+    )
+    assert stdout == "accumulation-first"
+
+
+def test_config_members_import_accumulation_only_through_public_surface() -> None:
+    """Phase 6i: no service/config module may import accumulation/config deep.
+
+    Value: protects=the Phase 6i public-surface boundary against reverting
+        the four settings.py imports to deep ``service.accumulation.config``
+        paths, which would re-couple the write paths to the member module
+        instead of the lazy surface; fails_when=any config member imports
+        ``service.accumulation.config`` (absolute or relative); why_new=
+        the checks moved in Phase 6i, so the deep paths are new revert
+        surface; seam=none (AST only); no_claim=runtime behavior (the
+        fresh-process probes pin that separately).
+    """
+    offenders: list[str] = []
+    for path in sorted((BACKEND_DIR / "service" / "config").glob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        relative = path.relative_to(BACKEND_DIR).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = _resolved_import_module(node, path)
+                if module == "service.accumulation.config":
+                    offenders.append(f"{relative}: from {module} import ...")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "service.accumulation.config":
+                        offenders.append(f"{relative}: import {alias.name}")
+    assert not offenders, (
+        "config members must use the service.accumulation public surface: "
+        + "; ".join(offenders)
+    )

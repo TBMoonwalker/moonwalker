@@ -228,12 +228,25 @@ import AST checks live in `backend/tests/test_config_package_guards.py`.
 (`parent.parent.parent`) so signal-plugin discovery still starts at
 `backend/`. The two-way pairs with `accumulation`, `dca` (via
 `views` → `dca.recovery_sizing`) and `signals` are preserved; `EXCEPTIONS`
-stays empty. The mode-validation and signal/strategy-serialization splits
-remain Phase 6.
+stays empty. The signal/strategy-serialization split remains Phase 6.
+Phase 6i moved the entry-mode input checks from `Config` into
+`backend/service/accumulation/config.py` (264 LOC, ★72 branch floor):
+`reject_read_only_config_key` (the read-only `accumulation_available`
+key, checked before payload parsing), `validate_strategy_pin_update`
+(exact positive integer pin, 1 through `2**63 - 1`, or null) and
+`validate_trade_mode_update` (`str` type tag for a non-null mode), joined
+by the existing `configuration_mode_boundary` and
+`validate_accumulation_configuration`, all exposed through a new lazy
+`service.accumulation` public surface (5 curated names). `Config` keeps
+generic parsing, storage, revisions, cache and notifications; the
+`accumulation` ↔ `config` two-way pair is preserved and `EXCEPTIONS`
+stays empty. The guards live in `backend/tests/test_config_package_guards.py`
+(fresh-process import-order probes and a no-deep-import AST check for
+`service/config/`).
 
 | Source (LOC) | Target |
 |---|---|
-| `config.py` (844) ★72 | `config/settings.py` (`Config` class) |
+| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 834 LOC after Phase 6i) |
 | `config_contract.py` (178) | `config/contract.py` |
 | `config_views.py` (363) | `config/views.py` |
 | `config_persistence.py` (17) + `config_runtime_store.py` (90) | `config/persistence.py` (consolidated) |
@@ -928,7 +941,8 @@ contain multiple slices; the TODO entries schedule them.
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;
-  33 methods / 844 LOC / ★72, scheduled 2026-12-19), `Watcher`
+  32 methods / 834 LOC / ★72 after Phase 6i moved the entry-mode input
+   checks to `accumulation/config.py` (★72), scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package), `Exchange`
   (`orders/exchange/`), `Database` (`infra/`), `Trades` (`ledger/`),

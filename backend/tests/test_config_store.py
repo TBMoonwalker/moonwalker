@@ -730,3 +730,197 @@ async def test_config_listener_resyncs_after_client_resubscribe(
     finally:
         await config.stop_listener()
         assert task.done()
+
+
+@pytest.mark.asyncio
+async def test_config_read_only_key_is_rejected_before_payload_parsing(
+    tmp_path, monkeypatch
+) -> None:
+    """The server-owned key fails before any payload shape is inspected."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    with pytest.raises(ValueError, match="read-only"):
+        await config.set("accumulation_available", "not-a-payload")
+    with pytest.raises(ValueError, match="read-only"):
+        await config.set(" accumulation_available ", {"value": True, "type": "bool"})
+    with pytest.raises(ValueError, match="read-only"):
+        await config.batch_set(
+            {
+                "accumulation_available": "not-a-payload",
+                "timezone": {"value": "Europe/Vienna", "type": "str"},
+            }
+        )
+    # The read-only scan covers the whole batch before any payload is
+    # parsed, so a later read-only key beats a malformed earlier payload,
+    # and nothing from either batch is persisted.
+    with pytest.raises(ValueError, match="read-only"):
+        await config.batch_set(
+            {
+                "timezone": "not-a-payload",
+                "accumulation_available": {"value": True, "type": "bool"},
+            }
+        )
+    assert await model.AppConfig.all().exists() is False
+    assert config.get("timezone") is None
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,payload,match",
+    [
+        (
+            "trade_mode",
+            {"value": "accumulation", "type": "int"},
+            "trade_mode must use config type 'str'",
+        ),
+        (
+            "accumulation_strategy_version_id",
+            {"value": 1, "type": "str"},
+            "exact positive integer",
+        ),
+        (
+            "accumulation_strategy_version_id",
+            {"value": 2**63, "type": "int"},
+            "exact positive integer",
+        ),
+        (
+            "accumulation_strategy_version_id",
+            {"value": 2**63 + 1, "type": "int"},
+            "exact positive integer",
+        ),
+    ],
+)
+async def test_config_entry_mode_type_tags_rejected_via_set_and_batch(
+    tmp_path, monkeypatch, key, payload, match
+) -> None:
+    """Raw type tags are checked before persistence or coercion."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    with pytest.raises(ValueError, match=match):
+        await config.set(key, payload)
+    with pytest.raises(ValueError, match=match):
+        await config.batch_set({key: payload})
+    assert await model.AppConfig.all().exists() is False
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_null_entry_mode_values_clear_regardless_of_type_tag(
+    tmp_path, monkeypatch
+) -> None:
+    """A null pin or mode clears the stored row instead of failing the tag check."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    await config.set("timezone", {"value": "Europe/Vienna", "type": "str"})
+    await config.batch_set(
+        {
+            "accumulation_strategy_version_id": {"value": None, "type": "str"},
+            "trade_mode": {"value": None, "type": "int"},
+        }
+    )
+    assert config.get("accumulation_strategy_version_id") is None
+    assert config.get("trade_mode") == "dynamic_dca"
+    assert (
+        await model.AppConfig.filter(
+            key__in=("accumulation_strategy_version_id", "trade_mode")
+        ).exists()
+        is False
+    )
+    assert config.get("timezone") == "Europe/Vienna"
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_rejected_second_update_writes_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    """Validation of the whole batch precedes the transaction."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    redis = DummyRedis()
+    monkeypatch.setattr(config_module, "redis_client", redis)
+
+    config = Config()
+    notified: list[dict[str, Any]] = []
+    config.subscribe(lambda snapshot: notified.append(snapshot))
+    _, revision_before = await config.snapshot_with_revision()
+    with pytest.raises(ValueError, match="exact positive integer"):
+        await config.batch_set(
+            {
+                "timezone": {"value": "Europe/Vienna", "type": "str"},
+                "accumulation_strategy_version_id": {"value": 0, "type": "int"},
+            }
+        )
+    assert config.get("timezone") is None
+    _, revision_after = await config.snapshot_with_revision()
+    assert revision_after == revision_before
+    assert notified == []
+    assert redis.messages == []
+
+    import model
+
+    assert await model.AppConfig.all().exists() is False
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_forced_write_failure_rolls_back_revision_and_cache(
+    tmp_path, monkeypatch
+) -> None:
+    """A failure inside the transaction leaves DB, revision and cache unchanged."""
+    from unittest.mock import AsyncMock
+
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    redis = DummyRedis()
+    monkeypatch.setattr(config_module, "redis_client", redis)
+
+    config = Config()
+    await config.set("timezone", {"value": "Europe/Vienna", "type": "str"})
+    notified: list[dict[str, Any]] = []
+    config.subscribe(lambda snapshot: notified.append(snapshot))
+    redis.messages.clear()
+    _, revision_before = await config.snapshot_with_revision()
+    monkeypatch.setattr(
+        config_module.AppConfig,
+        "update_or_create",
+        AsyncMock(side_effect=RuntimeError("forced write failure")),
+    )
+    with pytest.raises(RuntimeError, match="forced write failure"):
+        await config.batch_set({"exchange": {"value": "binance", "type": "str"}})
+    assert config.get("timezone") == "Europe/Vienna"
+    assert config.get("exchange") is None
+    _, revision_after = await config.snapshot_with_revision()
+    assert revision_after == revision_before
+    assert notified == []
+    assert redis.messages == []
+
+    import model
+
+    assert (await model.AppConfig.get(key="timezone")).value == "Europe/Vienna"
+    assert await model.AppConfig.filter(key="exchange").exists() is False
+    await Tortoise.close_connections()
