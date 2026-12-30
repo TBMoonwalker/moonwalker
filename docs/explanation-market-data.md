@@ -197,11 +197,11 @@ behind a lazy public surface
 exposing only `Watcher`: only the composition root (`app.py`) imports
 it through that surface, member modules import siblings through deep
 `service.orchestration.<member>` paths, and tests use deep paths. The
-orchestration keeps sole ownership of live candles. The replay archive and repair-queue
-modules now live as one `service/analytics/` package (Phase 5h) behind a
-lazy public surface: production code imports them as `from
-service.analytics import ...`, while member modules import siblings
-directly and tests use deep paths.
+orchestration keeps sole ownership of live candles. The replay archive, repair queue and indicator overlays now live in the
+single `analytics/replay.py` module (Phase 5h package, Phase 6g
+consolidation) behind a lazy public surface: production code imports them
+as `from service.analytics import ...`, while member modules import
+siblings directly and tests use deep paths.
 
 ## Implementation map
 

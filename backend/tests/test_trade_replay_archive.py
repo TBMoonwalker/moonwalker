@@ -521,8 +521,10 @@ async def test_archive_replay_candles_repairs_sparse_archive_from_exchange_histo
         "get_live_candle_snapshot",
         lambda _symbol: [43_200_000, 12.8, 13.2, 12.6, 13.0, 10.0],
     )
-    monkeypatch.setattr(replay_module.Config, "instance", _fake_config_instance)
-    monkeypatch.setattr(replay_module, "Exchange", _FakeExchange)
+    from service.config import Config as _Config
+
+    monkeypatch.setattr(_Config, "instance", _fake_config_instance)
+    monkeypatch.setattr("service.orders.exchange.transport.Exchange", _FakeExchange)
 
     deal_id = "4c4c4c4c-4444-4444-8888-444444444444"
     symbol = "ABC/USDT"
@@ -630,7 +632,7 @@ async def test_archive_replay_candles_skips_exchange_repair_for_missing_archive(
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_PRE_ROLL_MS", 0)
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_POST_ROLL_MS", 0)
     monkeypatch.setattr(replay_module, "get_live_candle_snapshot", lambda _symbol: None)
-    monkeypatch.setattr(replay_module, "Exchange", _FailingExchange)
+    monkeypatch.setattr("service.orders.exchange.transport.Exchange", _FailingExchange)
 
     deal_id = "5c5c5c5c-5555-4444-8888-555555555555"
     symbol = "ABC/USDT"
@@ -742,8 +744,10 @@ async def test_persist_closed_trade_repairs_sparse_archive_after_commit(
         "get_live_candle_snapshot",
         lambda _symbol: [43_200_000, 12.8, 13.2, 12.6, 13.0, 10.0],
     )
-    monkeypatch.setattr(replay_module.Config, "instance", _fake_config_instance)
-    monkeypatch.setattr(replay_module, "Exchange", _FakeExchange)
+    from service.config import Config as _Config
+
+    monkeypatch.setattr(_Config, "instance", _fake_config_instance)
+    monkeypatch.setattr("service.orders.exchange.transport.Exchange", _FakeExchange)
     monkeypatch.setattr(
         "service.orders.contracts.persistence.has_prediction_for_deal",
         _no_prediction,
@@ -866,8 +870,10 @@ async def test_background_replay_backfill_repairs_missing_archive_before_reads(
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_PRE_ROLL_MS", 0)
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_POST_ROLL_MS", 0)
     monkeypatch.setattr(replay_module, "get_live_candle_snapshot", lambda _symbol: None)
-    monkeypatch.setattr(replay_module.Config, "instance", _fake_config_instance)
-    monkeypatch.setattr(replay_module, "Exchange", _FakeExchange)
+    from service.config import Config as _Config
+
+    monkeypatch.setattr(_Config, "instance", _fake_config_instance)
+    monkeypatch.setattr("service.orders.exchange.transport.Exchange", _FakeExchange)
 
     deal_id = "5e5e5e5e-5555-4444-8888-555555555555"
     symbol = "ABC/USDT"
@@ -1024,8 +1030,10 @@ async def test_archive_replay_candles_keeps_sparse_archive_when_exchange_repair_
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_PRE_ROLL_MS", 0)
     monkeypatch.setattr(replay_module, "REPLAY_ARCHIVE_POST_ROLL_MS", 0)
     monkeypatch.setattr(replay_module, "get_live_candle_snapshot", lambda _symbol: None)
-    monkeypatch.setattr(replay_module.Config, "instance", _fake_config_instance)
-    monkeypatch.setattr(replay_module, "Exchange", _FailingExchange)
+    from service.config import Config as _Config
+
+    monkeypatch.setattr(_Config, "instance", _fake_config_instance)
+    monkeypatch.setattr("service.orders.exchange.transport.Exchange", _FailingExchange)
 
     deal_id = "5d5d5d5d-5555-4444-8888-555555555555"
     symbol = "ABC/USDT"

@@ -63,23 +63,17 @@ if TYPE_CHECKING:
     from service.analytics.performance import (
         unbind_accumulation_performance_reader as unbind_accumulation_performance_reader,
     )
-    from service.analytics.repair_queue import (
-        replay_repair_queue as replay_repair_queue,
+    from service.analytics.replay import ReplayIndicatorCandle as ReplayIndicatorCandle
+    from service.analytics.replay import ReplayIndicatorData as ReplayIndicatorData
+    from service.analytics.replay import (
+        TradeReplayIndicatorService as TradeReplayIndicatorService,
     )
     from service.analytics.replay import (
         archive_replay_candles_for_deal as archive_replay_candles_for_deal,
     )
+    from service.analytics.replay import replay_repair_queue as replay_repair_queue
     from service.analytics.replay import (
         resolve_replay_archive_window_ms as resolve_replay_archive_window_ms,
-    )
-    from service.analytics.replay_indicators import (
-        ReplayIndicatorCandle as ReplayIndicatorCandle,
-    )
-    from service.analytics.replay_indicators import (
-        ReplayIndicatorData as ReplayIndicatorData,
-    )
-    from service.analytics.replay_indicators import (
-        TradeReplayIndicatorService as TradeReplayIndicatorService,
     )
 
 __all__ = [
@@ -127,11 +121,11 @@ _LAZY_EXPORTS = {
     "DcaSimulator": "service.analytics.backtest",
     "OhlcvCandle": "service.analytics.backtest",
     "PROFIT_TIMELINE_HORIZON": "service.analytics.performance",
-    "ReplayIndicatorCandle": "service.analytics.replay_indicators",
-    "ReplayIndicatorData": "service.analytics.replay_indicators",
+    "ReplayIndicatorCandle": "service.analytics.replay",
+    "ReplayIndicatorData": "service.analytics.replay",
     "Statistic": "service.analytics.performance",
     "TIMELINE_CACHE_TTL_SECONDS": "service.analytics.performance",
-    "TradeReplayIndicatorService": "service.analytics.replay_indicators",
+    "TradeReplayIndicatorService": "service.analytics.replay",
     "archive_replay_candles_for_deal": "service.analytics.replay",
     "bind_accumulation_performance_reader": "service.analytics.performance",
     "calculate_atr_percent_series": "service.analytics.backtest",
@@ -140,7 +134,7 @@ _LAZY_EXPORTS = {
     "estimate_candle_count": "service.analytics.backtest",
     "fetch_ohlcv": "service.analytics.backtest",
     "read_accumulation_performance": "service.analytics.performance",
-    "replay_repair_queue": "service.analytics.repair_queue",
+    "replay_repair_queue": "service.analytics.replay",
     "resolve_replay_archive_window_ms": "service.analytics.replay",
     "unbind_accumulation_performance_reader": "service.analytics.performance",
     "validate_backtest_range": "service.analytics.backtest",

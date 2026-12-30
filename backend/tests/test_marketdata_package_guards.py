@@ -380,10 +380,13 @@ def test_merged_helpers_consumers_first_import(tmp_path: Path) -> None:
     Value: protects=accumulation exchange, analytics backtest, replay
     indicators and the orchestration engine from binding merged helpers
     from different modules (or stale retired paths) depending on import
-    order; fails_when=a consumer binds a retired module or the full
-    47-name surface no longer resolves by identity after the consumers
-    load; seam=fresh-process probe; no_claim=exchange or database
-    behavior (no client or connection is attached).
+    order; replay resolves ``rows_to_dataframe`` and
+    ``resample_ohlcv_data`` lazily through the public surface, so the
+    identity check goes through ``service.marketdata``; fails_when=a
+    consumer binds a retired module or the full 47-name surface no
+    longer resolves by identity after the consumers load;
+    seam=fresh-process probe; no_claim=exchange or database behavior
+    (no client or connection is attached).
     """
     owners = EXPECTED_OWNERS | EXPECTED_CONSTANT_OWNERS
     checks = "\n".join(
@@ -397,9 +400,12 @@ def test_merged_helpers_consumers_first_import(tmp_path: Path) -> None:
     stdout = _run_probe(
         "import sys\n"
         "from importlib import import_module\n"
+        "import service.analytics.replay as replay\n"
+        "# Phase 6g: replay resolves chart helpers lazily, so importing\n"
+        "# it alone must not load the pandas/ccxt-backed data module.\n"
+        "assert 'service.marketdata.data' not in sys.modules\n"
         "import service.accumulation.exchange as accumulation_exchange\n"
         "import service.analytics.backtest as backtest\n"
-        "import service.analytics.replay_indicators as replay_indicators\n"
         "import service.orchestration.engine as engine\n"
         "import service.marketdata\n"
         "import service.marketdata.data as data_module\n"
@@ -408,9 +414,9 @@ def test_merged_helpers_consumers_first_import(tmp_path: Path) -> None:
         "assert accumulation_exchange.completed_history_window is "
         "data_module.completed_history_window\n"
         "assert backtest.resample_ohlcv_data is data_module.resample_ohlcv_data\n"
-        "assert replay_indicators.rows_to_dataframe is "
+        "assert service.marketdata.rows_to_dataframe is "
         "data_module.rows_to_dataframe\n"
-        "assert replay_indicators.resample_ohlcv_data is "
+        "assert service.marketdata.resample_ohlcv_data is "
         "data_module.resample_ohlcv_data\n"
         "assert engine.Data is data_module.Data\n"
         + "".join(

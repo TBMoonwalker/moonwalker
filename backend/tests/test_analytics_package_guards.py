@@ -13,10 +13,11 @@ fails_when=service/analytics/__init__.py regrows an eager first-party
     ``service.analytics.<member>`` import reappears outside the context,
     or a probe passes green under PYTHONOPTIMIZE;
 why_new=Phase 5h moved the six flat analytics modules into
-    service/analytics/; the context guard pins the static import graph,
-    but no test pinned the package surface or the public-surface-only
-    boundary for cross-context callers, mirroring the dedicated guards
-    for config, marketdata, signals, and autopilot;
+    service/analytics/; Phase 6g consolidated the repair queue and
+    indicator overlays into ``replay``; the context guard pins the
+    static import graph, but no test pinned the package surface or the
+    public-surface-only boundary for cross-context callers, mirroring
+    the dedicated guards for config, marketdata, signals, and autopilot;
 seam=none (subprocess import probes with the venv interpreter;
     AST-only checks for the import-shape rules);
 no_claim=runtime wiring, reporting values, or economic results.
@@ -86,11 +87,11 @@ EXPECTED_OWNERS = {
     "DcaSimulator": "service.analytics.backtest",
     "OhlcvCandle": "service.analytics.backtest",
     "PROFIT_TIMELINE_HORIZON": "service.analytics.performance",
-    "ReplayIndicatorCandle": "service.analytics.replay_indicators",
-    "ReplayIndicatorData": "service.analytics.replay_indicators",
+    "ReplayIndicatorCandle": "service.analytics.replay",
+    "ReplayIndicatorData": "service.analytics.replay",
     "Statistic": "service.analytics.performance",
     "TIMELINE_CACHE_TTL_SECONDS": "service.analytics.performance",
-    "TradeReplayIndicatorService": "service.analytics.replay_indicators",
+    "TradeReplayIndicatorService": "service.analytics.replay",
     "archive_replay_candles_for_deal": "service.analytics.replay",
     "bind_accumulation_performance_reader": "service.analytics.performance",
     "calculate_atr_percent_series": "service.analytics.backtest",
@@ -99,7 +100,7 @@ EXPECTED_OWNERS = {
     "estimate_candle_count": "service.analytics.backtest",
     "fetch_ohlcv": "service.analytics.backtest",
     "read_accumulation_performance": "service.analytics.performance",
-    "replay_repair_queue": "service.analytics.repair_queue",
+    "replay_repair_queue": "service.analytics.replay",
     "resolve_replay_archive_window_ms": "service.analytics.replay",
     "unbind_accumulation_performance_reader": "service.analytics.performance",
     "validate_backtest_range": "service.analytics.backtest",
@@ -113,10 +114,15 @@ _ANALYTICS_MEMBERS = frozenset(
         "backtest",
         "overview",
         "performance",
-        "repair_queue",
         "replay",
-        "replay_indicators",
     }
+)
+
+# Phase 6g consolidated the repair queue and indicator overlays into
+# ``replay``; the retired member paths must not resolve again.
+_RETIRED_REPLAY_MODULES = (
+    "service.analytics.repair_queue",
+    "service.analytics.replay_indicators",
 )
 
 # ``service.analytics`` itself survives as the package; the five other
@@ -195,19 +201,25 @@ def test_importing_service_analytics_loads_no_member_module(tmp_path: Path) -> N
 
 
 def test_public_surface_access_loads_only_the_owner_module(tmp_path: Path) -> None:
-    """Accessing the queue export loads its owner module and nothing else."""
+    """Accessing the queue export loads only ``replay`` and no heavy deps."""
     stdout = _run_probe(
         "import sys\n"
         "import service.analytics\n"
         "assert not [n for n in sys.modules if n.startswith('service.analytics.')]\n"
         "assert service.analytics.replay_repair_queue is not None\n"
+        "assert service.analytics.replay_repair_queue._queue.maxsize == 128\n"
+        "assert service.analytics.replay_repair_queue._worker_count == 1\n"
         "loaded = sorted(\n"
         "    name for name in sys.modules if name.startswith('service.analytics.')\n"
         ")\n"
-        "print(loaded)\n",
+        "print(loaded)\n"
+        "assert 'pandas' not in sys.modules\n"
+        "assert 'ccxt' not in sys.modules\n"
+        "assert 'model' not in sys.modules\n"
+        "print('queue-lightweight-ok')\n",
         tmp_path,
     )
-    assert stdout == "['service.analytics.repair_queue']"
+    assert stdout == "['service.analytics.replay']\nqueue-lightweight-ok"
 
 
 def test_public_surface_access_loads_only_the_owner_module_for_overview(
@@ -299,9 +311,135 @@ def test_unknown_attribute_raises_attribute_error() -> None:
 
 def test_queue_singleton_identity_is_preserved() -> None:
     """The public surface returns the repair queue's own singleton object."""
-    from service.analytics.repair_queue import replay_repair_queue
+    from service.analytics.replay import replay_repair_queue
 
     assert service.analytics.replay_repair_queue is replay_repair_queue
+
+
+def test_replay_exports_stay_lightweight(tmp_path: Path) -> None:
+    """Archive and indicator exports load only ``replay`` (Phase 6g).
+
+    Value: protects=the consolidated module from regrowing module-level
+    pandas/ccxt/model/ledger imports that would re-enter the
+    ledger -> infra -> analytics cycle or make queue access heavy;
+    fails_when=accessing a replay export loads pandas, ccxt, model, the
+    ledger, strategies, or the market-data ``data`` module;
+    seam=fresh-process probe; no_claim=runtime behavior.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.analytics\n"
+        "assert not [n for n in sys.modules if n.startswith('service.analytics.')]\n"
+        "from service.analytics import (\n"
+        "    ReplayIndicatorCandle,\n"
+        "    TradeReplayIndicatorService,\n"
+        "    archive_replay_candles_for_deal,\n"
+        "    replay_repair_queue,\n"
+        "    resolve_replay_archive_window_ms,\n"
+        ")\n"
+        "assert sorted(\n"
+        "    n for n in sys.modules if n.startswith('service.analytics.')\n"
+        ") == ['service.analytics.replay']\n"
+        "for _heavy in (\n"
+        "    'pandas', 'ccxt', 'ccxt.async_support', 'model',\n"
+        "    'service.ledger', 'service.ledger.trades',\n"
+        "    'service.strategies', 'service.marketdata.data',\n"
+        "):\n"
+        "    assert _heavy not in sys.modules, _heavy\n"
+        "print('replay-lightweight-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "replay-lightweight-ok"
+
+
+def test_replay_import_orders_do_not_cycle(tmp_path: Path) -> None:
+    """Database, ledger and persistence import first without a cycle (Phase 6g).
+
+    Value: protects=the deferred ``Trades``/archive imports from
+    re-entering a half-initialized ``replay`` module when a consumer
+    loads before analytics; fails_when=any consumer-first order raises
+    ``ImportError`` or the queue identity splits;
+    seam=fresh-process probes; no_claim=runtime behavior.
+    """
+    probes = (
+        (
+            "from service.infra.database import Database\n"
+            "from service.analytics import archive_replay_candles_for_deal\n"
+            "print('database-first-ok')\n",
+            "database-first-ok",
+        ),
+        (
+            "from service.ledger import Trades\n"
+            "from service.analytics import TradeReplayIndicatorService\n"
+            "print('ledger-first-ok')\n",
+            "ledger-first-ok",
+        ),
+        (
+            "from service.orders.contracts import persistence\n"
+            "from service.analytics import replay_repair_queue\n"
+            "assert persistence.replay_repair_queue is replay_repair_queue\n"
+            "print('persistence-first-ok')\n",
+            "persistence-first-ok",
+        ),
+        (
+            "from service.analytics import replay_repair_queue\n"
+            "from service.infra.database import Database\n"
+            "from service.ledger import Trades\n"
+            "print('analytics-first-ok')\n",
+            "analytics-first-ok",
+        ),
+    )
+    for probe, expected in probes:
+        assert _run_probe(probe, tmp_path) == expected
+
+
+def test_replay_loggers_route_to_distinct_files(tmp_path: Path) -> None:
+    """The three replay loggers keep their separate files (Phase 6g).
+
+    Value: protects=archive repair, order persistence and trade
+    indicator messages from collapsing into one file when the three
+    former ``logging`` globals were renamed; fails_when=a logger
+    attaches a handler for a different log file;
+    seam=fresh-process probe; no_claim=log contents.
+    """
+    stdout = _run_probe(
+        "import logging\n"
+        "import service.analytics.replay as replay\n"
+        "expected = {\n"
+        "    replay.replay_candles_logging: 'replay_candles.log',\n"
+        "    replay.order_persistence_logging: 'order_persistence.log',\n"
+        "    replay.trades_logging: 'trades.log',\n"
+        "}\n"
+        "for _logger, _filename in expected.items():\n"
+        "    _files = [\n"
+        "        handler.baseFilename\n"
+        "        for handler in _logger.handlers\n"
+        "        if isinstance(handler, logging.FileHandler)\n"
+        "    ]\n"
+        "    assert len(_files) == 1, _logger.name\n"
+        "    assert _files[0].endswith('/' + _filename), _logger.name\n"
+        "assert replay.order_persistence_logging is logging.getLogger(\n"
+        "    'order_persistence'\n"
+        ")\n"
+        "print('replay-loggers-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "replay-loggers-ok"
+
+
+def test_retired_replay_modules_are_gone(tmp_path: Path) -> None:
+    """Phase 6g: ``repair_queue`` and ``replay_indicators`` no longer exist."""
+    probe = (
+        "import importlib\n"
+        f"for _name in {_RETIRED_REPLAY_MODULES!r}:\n"
+        "    try:\n"
+        "        importlib.import_module(_name)\n"
+        "    except ModuleNotFoundError:\n"
+        "        continue\n"
+        "    raise AssertionError(_name)\n"
+        "print('retired replay modules gone')\n"
+    )
+    assert _run_probe(probe, tmp_path) == "retired replay modules gone"
 
 
 def test_old_flat_analytics_modules_are_gone(tmp_path: Path) -> None:
