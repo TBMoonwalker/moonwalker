@@ -279,11 +279,11 @@ This is where the weight is, and it is split fourteen ways:
   and the [analytics reference](reference-analytics.md).
 - **`service/operations/`** — backup, restore, and log viewing,
   packaged by backend refactor Phase 5i: `backup` (export,
-  read-only classification, validation and restore), `backup_vintage`
-  (legacy campaign-residue detection, kept separate until the Phase 6
-  backup consolidation), and `logs` (allowlisted log discovery, cursor
-  reads and downloads). The package carries a lazy public surface
-  exposing only `BackupService` and `LogViewerService`
+  read-only classification, validation and restore, including the
+  legacy campaign-residue and waiting-state checks consolidated from
+  `backup_vintage` in Phase 6h), and `logs` (allowlisted log
+  discovery, cursor reads and downloads). The package carries a lazy
+  public surface exposing only `BackupService` and `LogViewerService`
   (`from service.operations import ...`); production code outside the
   context uses only the public surface, while member modules import
   siblings directly and tests use deep paths. `logs` anchors the

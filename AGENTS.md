@@ -339,9 +339,10 @@ target placement; refactor slices follow the migration plan.
   (replay candle archives, the lifespan-owned `replay_repair_queue`,
   and indicator overlays), with a lazy public surface; the entry layer
   binds the typed accumulation-performance reader in `performance.py`),
-  and the packaged `operations/` context (Phase 5i: `backup.py`,
-  `backup_vintage.py`, and `logs.py`, with a lazy public surface
-  exposing only `BackupService` and `LogViewerService`), and the packaged
+  and the packaged `operations/` context (Phase 5i, Phase 6h
+  consolidated `backup_vintage.py` into `backup.py`: `backup.py` and
+  `logs.py`, with a lazy public surface exposing only `BackupService`
+  and `LogViewerService`), and the packaged
   `infra/` context (Phase 5j: `database.py`, `schema_migrations.py`,
   `msv.py`, `sqlite_timestamps.py`, `redis.py`, `websocket_fanout.py`,
   `origin_policy.py`, and `work_queue.py` — formerly

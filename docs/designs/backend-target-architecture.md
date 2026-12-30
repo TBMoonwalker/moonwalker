@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -157,8 +157,8 @@ backend/
       trust/{trust,analytics,calibration,provider,work_queue}.py
     analytics/                          analytics + backtest + replay (4 modules + lazy surface, Phase 5h; Phase 6g consolidated `replay`)
       overview.py  performance.py  backtest.py  replay.py
-    operations/                         operations (3 files → 3 modules, Phase 5i)
-      backup.py  backup_vintage.py  logs.py
+    operations/                         operations (2 modules, Phase 5i; Phase 6h consolidated `backup_vintage` into `backup`)
+      backup.py  logs.py
     infra/                              shared infrastructure (8 files → 8 modules, Phase 5j)
       database.py  schema_migrations.py  msv.py  sqlite_timestamps.py
       redis.py  websocket_fanout.py  origin_policy.py  work_queue.py
@@ -575,17 +575,24 @@ graph deactivates; the `analytics → entry` bidirectional pair is removed.
 | Source (LOC) | Target |
 |---|---|
 | `backup_restore.py` (1,149) | `operations/backup.py` |
-| `backup_vintage.py` (56) | `operations/backup_vintage.py` |
+| `backup_vintage.py` (56) | `operations/backup.py` (consolidated in Phase 6h) |
 | `log_viewer.py` (341) | `operations/logs.py` |
 
 Phase 5i (landed on `codex/phase-5i-operations`): three files moved 1:1
 with a lazy public surface exposing only `BackupService` and
-`LogViewerService`. The vintage checks stay a separate module until the
-Phase 6 backup consolidation, so `backup.py` imports them via a sibling
-import. `logs.py` re-anchors the `run.log` source to
-`helper/logger.py`'s `REPO_ROOT`; the other 19 log sources stay under
-`helper.logger.LOG_DIR`, and `MOONWALKER_LOG_DIR` never relocates
-`run.log`. No coverage-floor moves.
+`LogViewerService`. The vintage checks stayed a separate module until
+the Phase 6 backup consolidation. `logs.py` re-anchors the `run.log`
+source to `helper/logger.py`'s `REPO_ROOT`; the other 19 log sources
+stay under `helper.logger.LOG_DIR`, and `MOONWALKER_LOG_DIR` never
+relocates `run.log`. No coverage-floor moves.
+
+Phase 6h consolidated the vintage checks (`SIDESTEP_WAITING_STATE_COLUMNS`,
+`campaign_residue_rows`, and `campaign_residue_symbols`) into
+`operations/backup.py`, above `BackupService`, removing the sibling
+import and the former module without a shim. `infra/database.py` keeps
+its local SQL form of the residue gate (`campaign_id IS NOT NULL`) and
+now names `service.operations.backup.campaign_residue_rows` as the
+canonical definition. No coverage-floor moves.
 
 ### `service/infra/` (Phase 5)
 
@@ -915,7 +922,8 @@ contain multiple slices; the TODO entries schedule them.
   landed in Phase 6e into `marketdata/data.py` (`data_timeframes.py`
   retained as the standard-library-only leaf); market-data enrichment
   merge — landed in Phase 6f into `marketdata/enrichment.py`; replay
-  merge — landed in Phase 6g into `analytics/replay.py`; backup merges);
+  merge — landed in Phase 6g into `analytics/replay.py`; backup
+  merge — landed in Phase 6h into `operations/backup.py`);
   god-class
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy

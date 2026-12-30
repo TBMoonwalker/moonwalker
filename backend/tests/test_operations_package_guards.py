@@ -13,7 +13,8 @@ fails_when=service/operations/__init__.py regrows an eager first-party
     ``service.operations.<member>`` import reappears outside the
     context, or a probe passes green under PYTHONOPTIMIZE;
 why_new=Phase 5i moved the three flat operations modules into
-    service/operations/; the context guard pins the static import
+    service/operations/; Phase 6h consolidated the vintage checks
+    into ``backup``; the context guard pins the static import
     graph, but no test pinned the package surface or the
     public-surface-only boundary for cross-context callers, mirroring
     the dedicated guards for config, marketdata, signals, analytics,
@@ -50,7 +51,11 @@ EXPECTED_OWNERS = {
 # Member modules of the operations package; importing one by name from
 # the package itself (``from service.operations import logs``) is a
 # deep import.
-_OPERATIONS_MEMBERS = frozenset({"backup", "backup_vintage", "logs"})
+_OPERATIONS_MEMBERS = frozenset({"backup", "logs"})
+
+# Phase 6h consolidated the vintage checks into ``backup``; the retired
+# member path must not resolve again.
+_RETIRED_OPERATIONS_MODULES = ("service.operations.backup_vintage",)
 
 _OLD_FLAT_MODULES = (
     "service.backup_restore",
@@ -132,12 +137,10 @@ def test_public_surface_access_loads_only_the_owner_module_for_logs(
     assert stdout == "['service.operations.logs']"
 
 
-def test_public_surface_access_loads_backup_and_its_sibling(tmp_path: Path) -> None:
-    """Accessing BackupService loads backup and its backup_vintage sibling.
-
-    backup.py imports the vintage helpers through a sibling import, so
-    exactly those two member modules may appear; no other member may.
-    """
+def test_public_surface_access_loads_only_backup(tmp_path: Path) -> None:
+    """Accessing BackupService loads only the backup owner module."""
+    # The vintage helpers now live in backup.py itself (Phase 6h), so no
+    # sibling member may appear; no other member may either.
     stdout = _run_probe(
         "import sys\n"
         "import service.operations\n"
@@ -149,9 +152,7 @@ def test_public_surface_access_loads_backup_and_its_sibling(tmp_path: Path) -> N
         "print(loaded)\n",
         tmp_path,
     )
-    assert (
-        stdout == "['service.operations.backup', 'service.operations.backup_vintage']"
-    )
+    assert stdout == "['service.operations.backup']"
 
 
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
@@ -241,6 +242,22 @@ def test_old_flat_operations_modules_are_gone(tmp_path: Path) -> None:
         "print('flat modules gone')\n"
     )
     assert _run_probe(probe, tmp_path) == "flat modules gone"
+
+
+def test_retired_backup_vintage_module_is_gone(tmp_path: Path) -> None:
+    """Phase 6h: ``backup_vintage`` no longer exists as a member module."""
+    probe = (
+        "import importlib\n"
+        f"for _name in {_RETIRED_OPERATIONS_MODULES!r}:\n"
+        "    try:\n"
+        "        importlib.import_module(_name)\n"
+        "    except ModuleNotFoundError as _exc:\n"
+        "        assert _exc.name == _name, (_name, _exc.name)\n"
+        "        continue\n"
+        "    raise AssertionError(_name)\n"
+        "print('retired backup_vintage module gone')\n"
+    )
+    assert _run_probe(probe, tmp_path) == "retired backup_vintage module gone"
 
 
 def test_member_modules_import_cleanly(tmp_path: Path) -> None:

@@ -133,7 +133,6 @@ MEMBERS = {
     ],
     "operations": [
         "operations.backup",
-        "operations.backup_vintage",
         "operations.logs",
     ],
     "infra": [
@@ -741,6 +740,29 @@ def test_former_replay_modules_are_unmapped(former: str) -> None:
     reappears; seam=none (inventory and filesystem only — ``_owner``
     maps any ``analytics.*`` name through the context fallback, so the
     inventory and file presence are the pin).
+    """
+    assert former not in OWNERS
+    assert former not in {
+        f"service.{member}" for members in MEMBERS.values() for member in members
+    }
+    assert not (BACKEND / Path(*former.split(".")).with_suffix(".py")).exists()
+
+
+@pytest.mark.parametrize(
+    "former",
+    [
+        "service.operations.backup_vintage",
+    ],
+)
+def test_former_backup_vintage_module_is_unmapped(former: str) -> None:
+    """Phase 6h consolidated the vintage checks into ``backup``.
+
+    Value: protects=the retired ``backup_vintage`` path from returning as
+    a forwarding or duplicate module; fails_when=any former name
+    rejoins the inventory or its file reappears; seam=none (inventory
+    and filesystem only — ``_owner`` maps any ``operations.*`` name
+    through the context fallback, so the inventory and file
+    presence are the pin).
     """
     assert former not in OWNERS
     assert former not in {
