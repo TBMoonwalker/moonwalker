@@ -63,6 +63,12 @@ All notable changes to Moonwalker are documented in this file.
   names. The archive transaction, post-commit repair and chart results
   are unchanged, queue access still loads neither pandas nor ccxt, and
   the dependency guards now reject the retired module names explicitly.
+- **Backup classification helpers live in the backup module.** The
+  legacy backup checks that used to sit in a separate
+  `backup_vintage` module now live in `service/operations/backup.py`,
+  behind the same public names. Preview findings, restore refusal
+  before writes and safe restore defaults are unchanged, and the
+  dependency guards now reject the retired module name explicitly.
 - **The durable sell fallback lives inside DCA.** It is used only by the
   DCA order lifecycle. Only `__init__.py` and `runtime_services.py`
   remain at the `service/` root. Fallback behavior, durable intent

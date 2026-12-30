@@ -2,91 +2,94 @@
 
 ## Next up
 
-### Backend refactor Phase 6g — analytics replay
+### Backend refactor Phase 6h — backup classification and restore
 
-**Implemented** on `codex/phase-6g-analytics-replay` from `f56bc222`
-(focused run: 314 tests passed — the 308-test baseline plus 6 new
-cases; combined `replay.py` at 76% line and branch coverage, no pinned
-floor; PR and merge record pending the ship step). Follow the
-[target map](docs/designs/backend-target-architecture.md#module-mapping)
-in one behavior-preserving PR. Move `repair_queue.py` and
-`replay_indicators.py` into `backend/service/analytics/replay.py`.
-Keep the archive transaction, post-commit repair and chart results unchanged.
-Leave database backfill ownership, order persistence, the accumulation
-performance reader and backup consolidation outside this slice.
+**Implemented** on `codex/phase-6h-operations-backup` from `02444e05`
+(focused run: 546 tests passed — the 541-test baseline plus 2 new
+guard cases and 3 coverage tests added at ship; `backup.py` at 89%
+line and branch coverage, no pinned floor; dependency matrix
+identical to baseline; PR and merge record pending the ship step). Follow the [target map](docs/designs/backend-target-architecture.md#module-mapping)
+in one behavior-preserving PR. Move the legacy backup checks from
+`backend/service/operations/backup_vintage.py` into its sole production
+consumer, `backup.py`. Preserve the [backup and restore contract](docs/operations.md#backup-and-restore),
+including preview findings, refusal before writes and safe restore defaults.
+Keep the backup format, database migrations, controllers, UI and log viewer
+unchanged. Defer larger class splits to separate slices.
 
-#### Phase 6g execution plan
+#### Phase 6h execution plan
 
-1. [x] **Capture the baseline.** Run the focused suite below and save the
-   dependency matrix. Add fresh-process probes in
-   `test_analytics_package_guards.py` starting with the queue, archive,
-   indicator service, database, ledger and order persistence in turn.
-   Today queue access loads only `repair_queue` among analytics members
-   and loads neither pandas nor ccxt. Preserve that lightweight access.
-2. [x] **Break the import cycle before combining files.** The indicator
-   module imports `Trades`, which imports `run_sqlite_write_with_retry`
-   from infra. Its owner `database.py` imports the public archive function.
-   Keep the type import under `TYPE_CHECKING` and resolve the default
-   `Trades` dependency at construction. Preserve injected collaborators.
-   Defer heavy chart and exchange imports as needed. Run the probes both
-   ways and check that imports start no worker, database or exchange client.
-3. [x] **Consolidate replay ownership.** Keep one `replay_repair_queue`
-   with capacity 128, one worker and the existing app start/stop hooks.
-   Give the three `logging` globals distinct names and verify routing to
-   `replay_candles.log`, `order_persistence.log` and `trades.log`.
-   Preserve both timestamp SQL helpers and remove the two former modules
-   without shims.
-4. [x] **Retarget the lazy exports.** In `analytics/__init__.py`, update
-   `TYPE_CHECKING` and `_LAZY_EXPORTS` for the queue, `ReplayIndicatorCandle`,
-   `ReplayIndicatorData` and `TradeReplayIndicatorService`. Keep all 29
-   public names and verify identity, including the queue shared by app and
-   persistence. Retarget the indicator builder patch in
-   `test_trade_replay_indicators.py` and the helper identity checks in
-   `test_marketdata_package_guards.py` to where the names are resolved.
-5. [x] **Verify boundaries and coverage.** Update analytics owner, member,
-   cold-import and retired-path assertions. Remove only the two retired
-   members from `test_context_dependency_guards.py`. Compare the matrix
-   after combining owners. Preserve live snapshot isolation, lazy package
-   import and zero exceptions. No replay module has a pinned coverage floor.
-   Compare each behavior before and after the move and run the full ratchet.
-6. [ ] **Refresh documentation and ship.** Update the target map, module
-   counts, [current architecture](docs/explanation-backend-architecture.md)
-   and `AGENTS.md`. Check links and stale imports. Run
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main CI and CodeQL before the next slice.
+1. [x] **Pin the existing behavior.** Run the focused suite below and save
+   the dependency matrix. Extend the helper tests in `test_backup_classify.py`
+   to distinguish missing and null `campaign_id` from non-null values such
+   as zero. Compare preview findings and restore outcomes on matching
+   fixtures before and after the move.
+2. [x] **Move the definitions.** Place `SIDESTEP_WAITING_STATE_COLUMNS`,
+   `campaign_residue_rows` and `campaign_residue_symbols` above
+   `BackupService` in `backup.py`. Preserve the seven names, row order,
+   symbol formatting and type hints. Remove the sibling import and old
+   module without a shim. Retarget the direct helper test and its rationale.
+3. [x] **Keep startup independent.** Update the helper reference in
+   `Database._assert_no_open_trade_campaign_residue` in `infra/database.py`.
+   Keep the SQL predicate `campaign_id IS NOT NULL` and the missing-column
+   check local to infra. Verify agreement with the Python predicate in
+   `test_schema_migrations.py` without adding an infra import of operations.
+4. [x] **Update package guards.** In `test_operations_package_guards.py`,
+   remove the retired member and reject its former path. In fresh processes
+   verify that bare package import loads no members and that resolving
+   `BackupService` loads only `backup` within operations. Check the reverse
+   order with `LogViewerService`. Keep both public names and identities
+   unchanged. Remove only `operations.backup_vintage` from the context
+   guard and compare matrices for new edges, cycles or exceptions.
+5. [ ] **Verify and document.** Re-run the suite and compare coverage by
+   behavior. Neither source has a pinned module floor. Keep the full
+   coverage ratchet. Update the target map, module counts,
+   [current architecture](docs/explanation-backend-architecture.md) and
+   `AGENTS.md`. Check obsolete paths and links. Before shipping run
+   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`. Record the PR, merge SHA
+   and green main CI and CodeQL before advancing.
 
 **Acceptance checks**
 
-- [ ] `test_trade_replay_archive.py` and `test_order_persistence.py` prove
-  the initial archive shares the close transaction and repair runs only
-  after commit. Cover rollback, queue submission and inline fallback.
-  Failed exchange repair must preserve the closed trade and sparse archive.
-- [ ] Preserve the two-day pre-roll, four-day post-roll, inclusive bounds,
-  sorted rows and live candle precedence at equal timestamps. Verify
-  startup backfill, read-only sparse reads and cascading deletion.
-- [ ] `test_trade_replay_indicators.py` pins the saved strategy version,
-  missing snapshots, warmup and visible timestamps. Preserve current DCA
-  overlays for open trades and exclude them from closed trades. Recheck
-  accumulation replay and app shutdown against the same fixtures.
+- [x] Classification stays read-only. Count every affected open trade,
+  sort and deduplicate display symbols and use `<unknown>` for missing
+  or empty symbols. Campaign residue blocks full restore before any write.
+  Preserve the [recovery instructions](docs/operations.md#campaign-residue-recovery).
+- [x] Obsolete waiting-state values alone trigger the existing
+  `dropped_trade_columns` warning and are discarded on restore. Check mixed
+  payloads and malformed input without weakening blocking findings.
+- [x] Verify config-only restore leaves trades intact, restored configuration
+  forces `dry_run` and `trading_paused`, and failed writes roll back.
+  Recheck accumulation and CSV signal round trips with isolated SQLite.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `f56bc222`, 308 tests passed. Focused combined line and branch coverage
-was 86% for the archive and 68% for indicators.
+On `02444e05`, 541 tests passed. Focused combined line and branch coverage
+was 89% for `backup.py` and 100% for `backup_vintage.py`.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
-    -p pytest_cov.plugin --cov=backend/service/analytics --cov-branch \
-    --cov-report=term-missing -q -rs backend/tests/test_analytics*.py \
-    backend/tests/test_{trade_replay_archive,trade_replay_indicators,accumulation_replay}.py \
-    backend/tests/test_{order_persistence,app_startup,database_init_regression}.py \
-    backend/tests/test_{marketdata_package_guards,context_dependency_guards}.py
+    -p pytest_cov.plugin --cov=backend/service/operations --cov-branch \
+    --cov-report=term-missing -q -rs backend/tests/test_backup_*.py \
+    backend/tests/test_{accumulation_backup,accumulation_execution,csv_signal_basis}.py \
+    backend/tests/test_{schema_migrations,database_init_regression}.py \
+    backend/tests/test_{operations_package_guards,context_dependency_guards}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
+
+### Backend refactor Phase 6g — analytics replay
+
+**Complete** — [PR #267](https://github.com/TBMoonwalker/moonwalker/pull/267)
+merged at `02444e05`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52710009496)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52710009394)
+passed on `main`.
+
+Replay candle archives, the lifespan-owned repair queue and indicator
+overlays now share `backend/service/analytics/replay.py`. Keep the initial
+archive in the close transaction and repair after commit.
 
 ### Backend refactor Phase 6f — market data enrichment
 
