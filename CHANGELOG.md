@@ -55,6 +55,14 @@ All notable changes to Moonwalker are documented in this file.
   warnings and ATH failures still reach their separate log files, the
   coverage floor follows the merged module, and the dependency guards
   now reject the retired module names explicitly.
+- **Replay archive, repair queue and indicator overlays live in one
+  analytics module.** The closed-trade replay candle archive, the
+  lifespan-owned `replay_repair_queue` and the strategy indicator
+  overlays that used to be spread across three modules now live
+  together in `service/analytics/replay.py`, behind the same public
+  names. The archive transaction, post-commit repair and chart results
+  are unchanged, queue access still loads neither pandas nor ccxt, and
+  the dependency guards now reject the retired module names explicitly.
 - **The durable sell fallback lives inside DCA.** It is used only by the
   DCA order lifecycle. Only `__init__.py` and `runtime_services.py`
   remain at the `service/` root. Fallback behavior, durable intent
