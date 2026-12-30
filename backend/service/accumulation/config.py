@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import model
 from service.accumulation.contracts import AccumulationStateError, canonical_decimal
-from service.config import ConfigUpdateAction
 from service.orders.contracts.lifecycle import has_pending_accumulation_work
 from service.orders.contracts.symbols import normalize_order_symbol
 from service.orders.maintenance import trading_maintenance_barrier
 from service.strategies import load_accumulation_strategy_version
 from tortoise.exceptions import ConfigurationError, OperationalError
+
+if TYPE_CHECKING:
+    from service.config import ConfigUpdateAction
 
 
 async def configuration_mode_guard(current: Mapping[str, Any]) -> dict[str, Any]:
@@ -118,6 +120,44 @@ async def configuration_mode_boundary(
                     "Trading maintenance is active; refresh before changing mode."
                 ) from exc
         yield changed
+
+
+def reject_read_only_config_key(key: str) -> None:
+    """Reject config writes for server-owned read-only keys.
+
+    The key is trimmed before comparison, matching the write paths that
+    call this check before any payload parsing.
+    """
+    if str(key).strip() == "accumulation_available":
+        raise ValueError("accumulation_available is server-owned and read-only.")
+
+
+def validate_strategy_pin_update(key: str, value_type: str, value_data: Any) -> None:
+    """Validate the raw strategy-pin payload before persistence or coercion.
+
+    Only the exact key is checked, and only for non-null values: a null
+    payload clears the pin regardless of its type tag. A non-null pin must
+    carry the ``int`` type tag and an exact Python integer in the range
+    1 through ``2**63 - 1``; booleans, floats, numeric strings, zero,
+    negatives and overflow are rejected.
+    """
+    if key != "accumulation_strategy_version_id" or value_data is None:
+        return
+    if value_type != "int" or type(value_data) is not int or not 0 < value_data < 2**63:
+        raise ValueError(
+            "accumulation_strategy_version_id must be an exact positive integer or null."
+        )
+
+
+def validate_trade_mode_update(key: str, value_type: str, value_data: Any) -> None:
+    """Validate the raw trade-mode payload before persistence or coercion.
+
+    Only the exact key is checked, and only for non-null values: a null
+    payload clears the mode regardless of its type tag. A non-null mode
+    must carry the ``str`` type tag.
+    """
+    if key == "trade_mode" and value_data is not None and value_type != "str":
+        raise ValueError("trade_mode must use config type 'str'.")
 
 
 async def validate_accumulation_configuration(

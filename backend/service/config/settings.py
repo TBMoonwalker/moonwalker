@@ -431,21 +431,18 @@ class Config:
         raw_value: Any,
     ) -> ConfigUpdateAction:
         """Normalize one incoming config mutation into a typed action."""
-        self.__assert_supported_key(key)
+        from service.accumulation import (
+            reject_read_only_config_key,
+            validate_strategy_pin_update,
+            validate_trade_mode_update,
+        )
+
+        reject_read_only_config_key(key)
         update = self.__parse_update_payload(raw_value)
         value_type = str(update["type"]).strip()
         value_data = update["value"]
-        if key == "accumulation_strategy_version_id" and value_data is not None:
-            if (
-                value_type != "int"
-                or type(value_data) is not int
-                or not 0 < value_data < 2**63
-            ):
-                raise ValueError(
-                    "accumulation_strategy_version_id must be an exact positive integer or null."
-                )
-        if key == "trade_mode" and value_data is not None and value_type != "str":
-            raise ValueError("trade_mode must use config type 'str'.")
+        validate_strategy_pin_update(key, value_type, value_data)
+        validate_trade_mode_update(key, value_type, value_data)
         should_persist = should_persist_config_value(value_type, value_data)
         if not should_persist:
             return ConfigUpdateAction(
@@ -472,12 +469,6 @@ class Config:
             serialized_value=serialized_value,
             runtime_value=deserialize_config_value(serialized_value, value_type),
         )
-
-    def __assert_supported_key(self, key: str) -> None:
-        """Reject config writes for server-owned read-only keys."""
-        normalized_key = str(key).strip()
-        if normalized_key == "accumulation_available":
-            raise ValueError("accumulation_available is server-owned and read-only.")
 
     def __get_strategies(self) -> list[str]:
         """Get the public Strategy Builder strategy slugs.
@@ -535,7 +526,7 @@ class Config:
         Returns:
             True if the operation succeeded
         """
-        from service.accumulation.config import configuration_mode_boundary
+        from service.accumulation import configuration_mode_boundary
 
         async with configuration_mode_boundary(
             self.snapshot(), {key: value}
@@ -554,7 +545,7 @@ class Config:
     ) -> bool:
         """Persist one config key. The caller must hold the write lock."""
         action = self.__build_update_action(key, value)
-        from service.accumulation.config import validate_accumulation_configuration
+        from service.accumulation import validate_accumulation_configuration
 
         await validate_accumulation_configuration(
             self.snapshot(), [action], mode_change_admitted=mode_change_admitted
@@ -605,7 +596,7 @@ class Config:
         Returns:
             True if the operation succeeded
         """
-        from service.accumulation.config import configuration_mode_boundary
+        from service.accumulation import configuration_mode_boundary
 
         async with configuration_mode_boundary(self.snapshot(), updates) as admitted:
             lock = await self._acquire_write_lock()
@@ -628,10 +619,9 @@ class Config:
         """Persist several config keys. The caller must hold the write lock."""
         actions: list[ConfigUpdateAction] = []
         for key, raw_value in updates.items():
-            self.__assert_supported_key(key)
             actions.append(self.__build_update_action(key, raw_value))
 
-        from service.accumulation.config import validate_accumulation_configuration
+        from service.accumulation import validate_accumulation_configuration
 
         await validate_accumulation_configuration(
             self.snapshot(), actions, mode_change_admitted=mode_change_admitted

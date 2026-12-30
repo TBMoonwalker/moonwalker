@@ -134,6 +134,24 @@ def test_config_settings_branch_floor_is_72() -> None:
     )
 
 
+# Value: protects=the 72.0% branch floor added for the Phase 6i accumulation
+# config boundary (entry-mode input checks and proposed-state validation)
+# from being lowered or dropped silently; fails_when=
+# backend/service/accumulation/config.py is removed from
+# CRITICAL_MODULE_BRANCH_FLOORS or its floor drops below 72.0; why_new=
+# the generic ratchet tests iterate the dict's first entry / build their
+# payload from the current dict, so a removed or lowered new entry passed
+# green; seam=none (loaded script constants only); no_claim=actual
+# coverage, which the full-suite ratchet measures.
+def test_accumulation_config_branch_floor_is_72() -> None:
+    assert (
+        coverage_module.CRITICAL_MODULE_BRANCH_FLOORS[
+            "backend/service/accumulation/config.py"
+        ]
+        == 72.0
+    )
+
+
 # Value: protects=the Phase 6f enrichment branch floor tracks the merged
 # module; fails_when=backend/service/marketdata/enrichment.py is removed
 # from CRITICAL_MODULE_BRANCH_FLOORS, its floor drops below 76.0, or an

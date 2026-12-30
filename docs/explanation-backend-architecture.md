@@ -179,7 +179,11 @@ This is where the weight is, and it is split fourteen ways:
   masking and restoration), and `migrations` (versioned config migrations),
   with a lazy public surface (`from service.config import ...`). Members
   import siblings directly; production code outside the context uses only the
-  public surface. See the
+  public surface. Phase 6i moved the entry-mode input checks (read-only
+  `accumulation_available`, the strategy-pin and `trade_mode` type tags)
+  into `service/accumulation/config.py`, exposed through a lazy
+  `service.accumulation` surface; `Config` retains generic parsing,
+  storage, revisions, cache and notifications. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/marketdata/`** — the market-data context, packaged by backend
   refactor Phase 5b and consolidated in Phases 6e and 6f: `data` (OHLCV and
@@ -388,7 +392,7 @@ have blast radius:
 | `Database` | `service/infra/database.py` | 46 | 2,113 | Init + schema migration + residue gates |
 | `Trades` | `service/ledger/trades.py` | 41 | 1,029 | Trade queries/pagination |
 | `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
-| `Config` | `service/config/settings.py` | 33 | 845 | DB-persisted config singleton |
+| `Config` | `service/config/settings.py` | 32 | 834 | DB-persisted config singleton |
 | `Statistic` | `service/analytics/performance.py` | 31 | 957 | Analytics/timeline |
 
 Market data flows through the watcher into candles and tickers — see
@@ -501,7 +505,7 @@ whether a seam is safe to move are invisible to it:
 
 A change here is only as safe as the net that catches it. The backend carries
 179 test modules (~84k LOC, more than 1:1 against source), a file-path-pinned
-coverage ratchet (`scripts/check_coverage_thresholds.py`, 25 critical module
+coverage ratchet (`scripts/check_coverage_thresholds.py`, 26 critical module
 paths), structural guard tests (for example
 `backend/tests/test_context_dependency_guards.py` and
 `backend/tests/test_orders_package_guards.py`), and `cd scripts && ./ci.sh` as

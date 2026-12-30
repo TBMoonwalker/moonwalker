@@ -299,7 +299,9 @@ target placement; refactor slices follow the migration plan.
   intents, calculations, and trade-mode configuration errors, with a lazy
   public surface), the packaged `config/` context (Phase 5a: `settings`,
   `contract`, `views`, `persistence`, `redaction`, and `migrations`, with a
-  lazy public surface), the packaged `marketdata/` context (Phase 5b;
+  lazy public surface; Phase 6i moved the entry-mode input checks into
+  `accumulation/config.py`, reached through the lazy
+  `service.accumulation` public surface), the packaged `marketdata/` context (Phase 5b;
   Phase 6e consolidated the history-sync and OHLCV helpers into `data`,
   retaining `data_timeframes` as the standard-library-only leaf, and
   Phase 6f consolidated rank lookup, ATH caching and external-volume
@@ -316,7 +318,8 @@ target placement; refactor slices follow the migration plan.
   the packaged mode engines
   `dca/` (including internal `sell_fallback.py`, the durable limit-to-market
   fallback used only by `dca/order_lifecycle.py`) and
-  `accumulation/`,
+  `accumulation/` (Phase 6i: `config.py` owns the entry-mode input checks
+  and proposed-state validation, exposed through a lazy public surface),
   and the packaged `orders/` context
   (Wave 1: `orders/placement/` durability + `orders/exchange/` transport;
   Phase 3a: `orders/contracts/` order contracts and persistence;

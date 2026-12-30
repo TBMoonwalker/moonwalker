@@ -8,7 +8,12 @@ import model
 import pytest
 import pytest_asyncio
 from service.accumulation import config as accumulation_config
+from service.accumulation import reject_read_only_config_key
 from service.accumulation import runtime as accumulation_runtime
+from service.accumulation import (
+    validate_strategy_pin_update,
+    validate_trade_mode_update,
+)
 from service.accumulation.lifecycle import AccumulationLifecycleService
 from service.accumulation.strategy import build_accumulation_strategy_document
 from service.config import Config
@@ -97,14 +102,211 @@ async def test_dry_run_draft_may_omit_pin_but_live_activation_cannot(selection):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("value", [True, 1.0, "1", -1, 0])
+@pytest.mark.parametrize("value", [True, 1.0, "1", -1, 0, 2**63, 2**63 + 1])
 async def test_pin_requires_exact_positive_integer(selection, value):
     config, *_ = selection
     with pytest.raises(ValueError, match="exact positive integer"):
         await config.set(
             "accumulation_strategy_version_id", {"value": value, "type": "int"}
         )
+    with pytest.raises(ValueError, match="exact positive integer"):
+        await config.batch_set(
+            {
+                "timezone": {"value": "Europe/Vienna", "type": "str"},
+                "accumulation_strategy_version_id": {"value": value, "type": "int"},
+            }
+        )
     assert not await model.AppConfig.all().exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,payload,match",
+    [
+        (
+            "trade_mode",
+            {"value": "accumulation", "type": "int"},
+            "trade_mode must use config type 'str'",
+        ),
+        (
+            "trade_mode",
+            {"value": "dynamic_dca", "type": "bool"},
+            "trade_mode must use config type 'str'",
+        ),
+        (
+            "accumulation_strategy_version_id",
+            {"value": 1, "type": "str"},
+            "exact positive integer",
+        ),
+        (
+            "accumulation_strategy_version_id",
+            {"value": 1, "type": "float"},
+            "exact positive integer",
+        ),
+    ],
+)
+async def test_entry_mode_type_tags_rejected_via_set_and_batch(
+    selection, key, payload, match
+):
+    config, *_ = selection
+    with pytest.raises(ValueError, match=match):
+        await config.set(key, payload)
+    with pytest.raises(ValueError, match=match):
+        await config.batch_set(
+            {**{"timezone": {"value": "UTC", "type": "str"}}, key: payload}
+        )
+    assert not await model.AppConfig.all().exists()
+    assert config.get("timezone") is None
+
+
+@pytest.mark.asyncio
+async def test_clearing_strategy_pin_via_null_is_separate_from_mode_selection(
+    selection,
+):
+    config, updates, version, _ = selection
+    await config.set(
+        "accumulation_strategy_version_id", {"value": version.id, "type": "int"}
+    )
+    assert config.get("accumulation_strategy_version_id") == version.id
+    # Clearing is a null payload: allowed even with a non-int type tag,
+    # and it does not by itself select a mode.
+    await config.set("accumulation_strategy_version_id", {"value": None, "type": "str"})
+    assert config.get("accumulation_strategy_version_id") is None
+    assert config.get("trade_mode") == "dynamic_dca"
+    assert (
+        await model.AppConfig.filter(key="accumulation_strategy_version_id").exists()
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_read_only_key_in_batch_writes_nothing(selection):
+    config, *_ = selection
+    with pytest.raises(ValueError, match="read-only"):
+        await config.batch_set(
+            {
+                "timezone": {"value": "Europe/Vienna", "type": "str"},
+                "accumulation_available": {"value": True, "type": "bool"},
+            }
+        )
+    assert not await model.AppConfig.all().exists()
+    assert config.get("timezone") is None
+
+
+@pytest.mark.parametrize(
+    "key,value_type,value_data",
+    [
+        ("accumulation_available", "bool", True),
+        (" accumulation_available ", "bool", True),
+    ],
+)
+def test_reject_read_only_config_key_trims_before_comparing(
+    key, value_type, value_data
+):
+    del value_type, value_data
+    with pytest.raises(ValueError, match="read-only"):
+        reject_read_only_config_key(key)
+
+
+@pytest.mark.parametrize("key", ["timezone", "accumulation_availablex", "", 123])
+def test_reject_read_only_config_key_allows_other_keys(key):
+    reject_read_only_config_key(key)
+
+
+@pytest.mark.parametrize(
+    "value_type,value_data",
+    [
+        ("int", 1),
+        ("int", 2**63 - 1),
+        ("str", None),
+        ("int", None),
+        ("bool", None),
+    ],
+)
+def test_validate_strategy_pin_update_accepts_valid_and_null(value_type, value_data):
+    validate_strategy_pin_update(
+        "accumulation_strategy_version_id", value_type, value_data
+    )
+    # The exact key is required: other keys are untouched regardless of payload.
+    validate_strategy_pin_update("timezone", "str", "1")
+
+
+@pytest.mark.parametrize(
+    "value_type,value_data",
+    [
+        ("int", True),
+        ("int", 1.0),
+        ("int", "1"),
+        ("int", 0),
+        ("int", -1),
+        ("int", 2**63),
+        ("str", 1),
+        ("float", 1),
+    ],
+)
+def test_validate_strategy_pin_update_rejects_non_exact_pins(value_type, value_data):
+    with pytest.raises(ValueError, match="exact positive integer"):
+        validate_strategy_pin_update(
+            "accumulation_strategy_version_id", value_type, value_data
+        )
+
+
+@pytest.mark.parametrize(
+    "value_type,value_data",
+    [("str", "accumulation"), ("str", "dynamic_dca"), ("int", None)],
+)
+def test_validate_trade_mode_update_accepts_str_and_null(value_type, value_data):
+    validate_trade_mode_update("trade_mode", value_type, value_data)
+    validate_trade_mode_update("timezone", "int", "accumulation")
+
+
+@pytest.mark.parametrize("value_type", ["int", "bool", "float"])
+def test_validate_trade_mode_update_rejects_non_str_tags(value_type):
+    with pytest.raises(ValueError, match="trade_mode must use config type"):
+        validate_trade_mode_update("trade_mode", value_type, "accumulation")
+
+
+# Value: protects=the exact-key contract of validate_strategy_pin_update:
+#     only the literal key is checked, so a padded / case-variant key
+#     must ignore even a payload that would fail for the exact key;
+#     fails_when=the validator trims or case-folds the key before
+#     comparing; why_new=the check moved into accumulation/config.py
+#     in Phase 6i, and existing tests only exercise "timezone" as the
+#     other key; seam=direct function; no_claim=integration through
+#     Config (covered by test_pin_requires_exact_positive_integer).
+@pytest.mark.parametrize(
+    "key",
+    [
+        " accumulation_strategy_version_id ",
+        "Accumulation_strategy_version_id",
+        "ACCUMULATION_STRATEGY_VERSION_ID",
+        "accumulation_strategy_version_idx",
+    ],
+)
+def test_validate_strategy_pin_update_uses_exact_key_only(key):
+    validate_strategy_pin_update(key, "str", "not-an-int")
+    validate_strategy_pin_update(key, "int", 0)
+
+
+# Value: protects=the exact-key and tag-only contracts of
+#     validate_trade_mode_update: only the literal key is checked, and
+#     only its type tag is inspected (a "str" tag with a non-string
+#     value_data passes, as it did in Config before Phase 6i);
+#     fails_when=the validator trims / case-folds the key or starts
+#     inspecting value_data's Python type; why_new=the check moved
+#     into accumulation/config.py in Phase 6i, and existing tests use
+#     only "timezone" as the other key and only string values under a
+#     "str" tag; seam=direct function; no_claim=integration through
+#     Config (covered by test_entry_mode_type_tags_rejected_via_set_and_batch).
+@pytest.mark.parametrize(
+    "key", [" trade_mode ", "Trade_Mode", "TRADE_MODE", "trade_modex"]
+)
+def test_validate_trade_mode_update_uses_exact_key_only(key):
+    validate_trade_mode_update(key, "int", "accumulation")
+
+
+def test_validate_trade_mode_update_checks_tag_not_value_type():
+    validate_trade_mode_update("trade_mode", "str", 123)
 
 
 @pytest.mark.asyncio

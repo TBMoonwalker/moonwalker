@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Entry-mode config checks now live with accumulation.** The read-only
+  key, strategy-pin and trade-mode type checks that used to run inside
+  `Config` now live in `service/accumulation/config.py`, behind the new
+  lazy `service.accumulation` public surface. Decisions, error messages
+  and first-error order are unchanged, and `Config` keeps generic parsing,
+  storage, revisions, cache and notifications.
 - **History sync and OHLCV helpers live in one market-data module.** The
   history-backfill planning, completed-window cache, candle resampling and
   chart-payload helpers that used to be spread across three modules now
