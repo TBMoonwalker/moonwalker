@@ -91,18 +91,18 @@ CURATED_SURFACE = [
 # and by owner module; the identity leg catches a same-module
 # substitution that __module__ alone cannot distinguish.
 EXPECTED_OWNERS = {
-    "AthService": "service.marketdata.ath",
-    "CoinMarketCapRankService": "service.marketdata.coin_market_cap",
+    "AthService": "service.marketdata.enrichment",
+    "CoinMarketCapRankService": "service.marketdata.enrichment",
     "CompletedHistoryWindows": "service.marketdata.data",
     "Data": "service.marketdata.data",
-    "ExternalVolume": "service.marketdata.external_volume",
-    "ExternalVolumeParseResult": "service.marketdata.external_volume",
+    "ExternalVolume": "service.marketdata.enrichment",
+    "ExternalVolumeParseResult": "service.marketdata.enrichment",
     "HistorySyncState": "service.marketdata.data",
     "HistorySyncWindow": "service.marketdata.data",
     "Housekeeper": "service.marketdata.housekeeper",
     "Indicators": "service.marketdata.indicators",
-    "MarketCapRankLookup": "service.marketdata.coin_market_cap",
-    "MarketCapRankSnapshot": "service.marketdata.coin_market_cap",
+    "MarketCapRankLookup": "service.marketdata.enrichment",
+    "MarketCapRankSnapshot": "service.marketdata.enrichment",
     "align_timestamp_to_bucket_ceil": "service.marketdata.data_timeframes",
     "align_timestamp_to_bucket_floor": "service.marketdata.data_timeframes",
     "append_live_candle": "service.marketdata.data",
@@ -116,7 +116,7 @@ EXPECTED_OWNERS = {
     "completed_history_window": "service.marketdata.data",
     "get_live_candle_snapshot": "service.marketdata.live_candles",
     "is_complete_since_first_available_candle": "service.marketdata.data",
-    "parse_external_volume": "service.marketdata.external_volume",
+    "parse_external_volume": "service.marketdata.enrichment",
     "plan_boundary_fetch_starts": "service.marketdata.data",
     "resample_ohlcv_data": "service.marketdata.data",
     "resolve_required_history_window": "service.marketdata.data_timeframes",
@@ -133,17 +133,17 @@ EXPECTED_OWNERS = {
 # alias carry no usable owner __module__, so they resolve by identity
 # alone (the singleton's identity also pins the shared instance).
 EXPECTED_CONSTANT_OWNERS = {
-    "CMC_MAP_URL": "service.marketdata.coin_market_cap",
+    "CMC_MAP_URL": "service.marketdata.enrichment",
     "INDICATOR_CALCULATION_EXCEPTIONS": "service.marketdata.indicators",
     "LiveCandleReader": "service.marketdata.live_candles",
     "NORMALIZED_TICKER_TIMESTAMP_SQL": "service.marketdata.housekeeper",
     "RECOVERABLE_HOUSEKEEPER_EXCEPTIONS": "service.marketdata.housekeeper",
-    "REQUEST_ATTEMPTS": "service.marketdata.coin_market_cap",
-    "REQUEST_TIMEOUT_SECONDS": "service.marketdata.coin_market_cap",
-    "RETRY_DELAY_SECONDS": "service.marketdata.coin_market_cap",
-    "SNAPSHOT_MAX_STALE_SECONDS": "service.marketdata.coin_market_cap",
-    "SNAPSHOT_REFRESH_SECONDS": "service.marketdata.coin_market_cap",
-    "coin_market_cap_rank_service": "service.marketdata.coin_market_cap",
+    "REQUEST_ATTEMPTS": "service.marketdata.enrichment",
+    "REQUEST_TIMEOUT_SECONDS": "service.marketdata.enrichment",
+    "RETRY_DELAY_SECONDS": "service.marketdata.enrichment",
+    "SNAPSHOT_MAX_STALE_SECONDS": "service.marketdata.enrichment",
+    "SNAPSHOT_REFRESH_SECONDS": "service.marketdata.enrichment",
+    "coin_market_cap_rank_service": "service.marketdata.enrichment",
 }
 
 # Member modules of the marketdata package; importing one by name from
@@ -151,11 +151,9 @@ EXPECTED_CONSTANT_OWNERS = {
 # deep import.
 _MARKETDATA_MEMBERS = frozenset(
     {
-        "ath",
-        "coin_market_cap",
         "data",
         "data_timeframes",
-        "external_volume",
+        "enrichment",
         "housekeeper",
         "indicators",
         "live_candles",
@@ -449,6 +447,203 @@ def test_retired_marketdata_helper_modules_do_not_exist(tmp_path: Path) -> None:
         tmp_path,
     )
     assert stdout == "retired-absent"
+
+
+# Phase 6f merged these 14 exports from the retired ``coin_market_cap``
+# (10), ``ath`` (1) and ``external_volume`` (3) modules into ``enrichment``.
+MERGED_ENRICHMENT_NAMES = [
+    "AthService",
+    "CMC_MAP_URL",
+    "CoinMarketCapRankService",
+    "ExternalVolume",
+    "ExternalVolumeParseResult",
+    "MarketCapRankLookup",
+    "MarketCapRankSnapshot",
+    "REQUEST_ATTEMPTS",
+    "REQUEST_TIMEOUT_SECONDS",
+    "RETRY_DELAY_SECONDS",
+    "SNAPSHOT_MAX_STALE_SECONDS",
+    "SNAPSHOT_REFRESH_SECONDS",
+    "coin_market_cap_rank_service",
+    "parse_external_volume",
+]
+
+_RETIRED_ENRICHMENT_MODULES = (
+    "service.marketdata.ath",
+    "service.marketdata.coin_market_cap",
+    "service.marketdata.external_volume",
+)
+
+
+def test_enrichment_first_import_resolves_merged_helpers(tmp_path: Path) -> None:
+    """Phase 6f: importing ``enrichment`` first resolves all 14 merged names.
+
+    Value: protects=``service.marketdata.enrichment`` from keeping the rank,
+    ATH and volume helpers in retired modules (or shims) that an
+    enrichment-first import would resolve to a different owner; fails_when=
+    a merged name resolves to anything but ``service.marketdata.enrichment``
+    or a retired module loads; seam=fresh-process probe; no_claim=runtime
+    wiring beyond module identity and the no-side-effects inventory.
+    """
+    checks = "\n".join(
+        f"assert {name!r} in enrichment.__dict__, {name!r}"
+        for name in MERGED_ENRICHMENT_NAMES
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.marketdata.enrichment as enrichment\n"
+        f"{checks}\n"
+        "assert sorted(\n"
+        "    n for n in sys.modules if n.startswith('service.marketdata.')\n"
+        ") == ['service.marketdata.enrichment']\n"
+        + "".join(
+            f"assert {retired!r} not in sys.modules\n"
+            for retired in _RETIRED_ENRICHMENT_MODULES
+        )
+        + _NO_SIDE_EFFECTS_PROBE
+        + "assert enrichment.coin_market_cap_rank_service._client is None\n"
+        + "print('enrichment-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "enrichment-first-ok"
+
+
+def test_lazy_enrichment_access_loads_only_enrichment(tmp_path: Path) -> None:
+    """Phase 6f: lazy enrichment access loads only the merged module.
+
+    Value: protects=the lazy surface from a merged helper growing an import
+    cascade beyond ``enrichment`` on first access; fails_when=accessing an
+    enrichment export loads any other member module, a retired module
+    loads, or resolving the parser opens a client, database or worker;
+    seam=fresh-process probe; no_claim=runtime behavior beyond the import
+    inventory.
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.marketdata\n"
+        "assert not [n for n in sys.modules "
+        "if n.startswith('service.marketdata.')]\n"
+        "from service.marketdata import AthService, parse_external_volume\n"
+        "from service.marketdata.enrichment import (\n"
+        "    AthService as _EnrichmentAthService,\n"
+        "    parse_external_volume as _enrichment_parse,\n"
+        ")\n"
+        "assert AthService is _EnrichmentAthService\n"
+        "assert parse_external_volume is _enrichment_parse\n"
+        "assert sorted(\n"
+        "    n for n in sys.modules if n.startswith('service.marketdata.')\n"
+        ") == ['service.marketdata.enrichment']\n"
+        + "".join(
+            f"assert {retired!r} not in sys.modules\n"
+            for retired in _RETIRED_ENRICHMENT_MODULES
+        )
+        + _NO_SIDE_EFFECTS_PROBE
+        + "from service.marketdata.enrichment import coin_market_cap_rank_service\n"
+        + "assert coin_market_cap_rank_service._client is None\n"
+        + "print('lazy-enrichment-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "lazy-enrichment-ok"
+
+
+def test_enrichment_consumers_first_import(tmp_path: Path) -> None:
+    """Phase 6f: signal and trading consumers first still share one module.
+
+    Value: protects=``service.signals.filter`` and ``service.dca.engine``
+    from binding rank/ATH helpers from different modules (or stale retired
+    paths) depending on import order; fails_when=a consumer binds a retired
+    module or the full 47-name surface no longer resolves by identity
+    after the consumers load; seam=fresh-process probe; no_claim=rank or
+    ATH behavior (no client or connection is attached).
+    """
+    owners = EXPECTED_OWNERS | EXPECTED_CONSTANT_OWNERS
+    checks = "\n".join(
+        (
+            f"_exported = getattr(service.marketdata, {name!r})\n"
+            f"assert _exported is getattr(import_module({owner!r}), {name!r}), "
+            f"{name!r}"
+        ).rstrip("\n")
+        for name, owner in owners.items()
+    )
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.signals.filter as filter_module\n"
+        "import service.dca.engine as engine_module\n"
+        "import service.marketdata\n"
+        "import service.marketdata.enrichment as enrichment\n"
+        "assert filter_module.CoinMarketCapRankService is "
+        "enrichment.CoinMarketCapRankService\n"
+        "assert filter_module.coin_market_cap_rank_service is "
+        "enrichment.coin_market_cap_rank_service\n"
+        "assert engine_module.AthService is enrichment.AthService\n"
+        + "".join(
+            f"assert {retired!r} not in sys.modules\n"
+            for retired in _RETIRED_ENRICHMENT_MODULES
+        )
+        + f"{checks}\n"
+        + "print('enrichment-consumers-first-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "enrichment-consumers-first-ok"
+
+
+def test_enrichment_loggers_keep_distinct_destinations(tmp_path: Path) -> None:
+    """Phase 6f: rank and ATH loggers keep their separate log files.
+
+    Value: protects=the merged module from collapsing the two former
+    module-global loggers into one destination; fails_when=rank warnings
+    and ATH errors share a logger or a handler; seam=fresh-process probe;
+    no_claim=anything beyond logger identity and handler paths.
+    """
+    stdout = _run_probe(
+        "import logging\n"
+        "import service.marketdata.enrichment as enrichment\n"
+        "assert enrichment.coin_market_cap_logging is not "
+        "enrichment.ath_logging\n"
+        "assert enrichment.coin_market_cap_logging is "
+        "logging.getLogger('coin_market_cap')\n"
+        "assert enrichment.ath_logging is logging.getLogger('ath')\n"
+        "cmc_files = sorted(\n"
+        "    h.baseFilename for h in enrichment.coin_market_cap_logging.handlers\n"
+        "    if isinstance(h, logging.FileHandler)\n"
+        ")\n"
+        "ath_files = sorted(\n"
+        "    h.baseFilename for h in enrichment.ath_logging.handlers\n"
+        "    if isinstance(h, logging.FileHandler)\n"
+        ")\n"
+        "assert len(cmc_files) == 1 and cmc_files[0].endswith('coin_market_cap.log')\n"
+        "assert len(ath_files) == 1 and ath_files[0].endswith('ath.log')\n"
+        "print('enrichment-loggers-ok')\n",
+        tmp_path,
+    )
+    assert stdout == "enrichment-loggers-ok"
+
+
+def test_retired_enrichment_modules_do_not_exist(tmp_path: Path) -> None:
+    """Phase 6f: the retired enrichment modules no longer exist.
+
+    Value: protects=``ath``, ``coin_market_cap`` and ``external_volume``
+    from returning as forwarding shims or duplicate definitions; fails_when
+    =any retired path imports in a fresh process; seam=fresh-process
+    probe; no_claim=anything beyond import existence.
+    """
+    stdout = _run_probe(
+        "for _name in (\n"
+        "    'service.marketdata.ath',\n"
+        "    'service.marketdata.coin_market_cap',\n"
+        "    'service.marketdata.external_volume',\n"
+        "):\n"
+        "    try:\n"
+        "        __import__(_name)\n"
+        "    except ModuleNotFoundError:\n"
+        "        pass\n"
+        "    else:\n"
+        "        raise AssertionError(_name)\n"
+        "print('retired-enrichment-absent')\n",
+        tmp_path,
+    )
+    assert stdout == "retired-enrichment-absent"
 
 
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:

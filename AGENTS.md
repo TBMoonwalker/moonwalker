@@ -301,9 +301,11 @@ target placement; refactor slices follow the migration plan.
   `contract`, `views`, `persistence`, `redaction`, and `migrations`, with a
   lazy public surface), the packaged `marketdata/` context (Phase 5b;
   Phase 6e consolidated the history-sync and OHLCV helpers into `data`,
-  retaining `data_timeframes` as the standard-library-only leaf:
-  `data`, `data_timeframes`, `indicators`, `coin_market_cap`, `ath`,
-  `external_volume`, and `housekeeper`, plus `live_candles.py`, the
+  retaining `data_timeframes` as the standard-library-only leaf, and
+  Phase 6f consolidated rank lookup, ATH caching and external-volume
+  parsing into `enrichment`:
+  `data`, `data_timeframes`, `indicators`, `enrichment`, and
+  `housekeeper`, plus `live_candles.py`, the
   live-candle snapshot seam bound by `app.py`, with a lazy public
   surface), the packaged
   `signals/` context (Phase 5c: `runner`, `admission`, `settings`,

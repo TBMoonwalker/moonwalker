@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf). The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -132,9 +132,9 @@ backend/
     __init__.py  runtime_services.py    composition root (unchanged location)
     trading/                            Shared trading definitions and calculations (7 files + lazy surface, 603 LOC)
     config/                             configuration (6 modules + lazy surface, Phase 5a)
-    marketdata/                         market data (8 modules + lazy surface, Phase 5b; Phase 6e consolidated `data`)
+    marketdata/                         market data (6 modules + lazy surface, Phase 5b; Phase 6e consolidated `data`; Phase 6f consolidated `enrichment`)
       data.py  data_timeframes.py
-      indicators.py  coin_market_cap.py  ath.py  external_volume.py
+      indicators.py  enrichment.py
       housekeeper.py  live_candles.py
     orchestration/                      market-event → trade-action loop (4 modules + lazy surface, Phase 5f; D5)
       engine.py  queue.py  runtime.py  tasks.py
@@ -249,7 +249,9 @@ orchestration is its own context, below).
 1:1 into the modules below (the source column records the pre-move flat
 name; the ★76 branch floor migrated from
 `backend/service/coin_market_cap.py` to
-`backend/service/marketdata/coin_market_cap.py`). The lazy
+`backend/service/marketdata/coin_market_cap.py` (Phase 6f consolidated it
+into `backend/service/marketdata/enrichment.py`, migrating the ★76 branch
+floor there). The lazy
 `service.marketdata` public surface (47 curated names: the `Data` and
 `Indicators` services, the OHLCV/history/timeframe helpers, the
 CoinMarketCap/ATH/external-volume enrichment helpers, `Housekeeper`, and
@@ -259,7 +261,7 @@ the public-surface-only AST check live in
 `backend/tests/test_marketdata_package_guards.py`. Member modules import
 siblings through deep `service.marketdata.<member>` paths. The
 dependency matrix and two-way pairs are unchanged: `marketdata` keeps
-its reads of the exchange (`data`, `ath`) and trades (`housekeeper`),
+its reads of the exchange (`data`, `enrichment`) and trades (`housekeeper`),
 the `marketdata` ↔ `strategies` pair, and neither `marketdata` nor
 `analytics` imports orchestration. Phase 6e consolidated the history-sync
 and OHLCV helpers into `data.py` (1,288 LOC; the seven history-sync and
@@ -268,17 +270,21 @@ registry, and the one `data.log` logger); neither source carried a pinned
 coverage floor, so none migrated. `data_timeframes.py` is retained as a
 standard-library-only leaf — importing `timeframe_to_seconds` loads no
 pandas, models, exchange transport or live-candle bindings, a probe pinned
-in `backend/tests/test_marketdata_package_guards.py`. Enrichment
-consolidation into `enrichment.py` remains a later Phase 6 slice.
+in `backend/tests/test_marketdata_package_guards.py`. Phase 6f consolidated
+the rank, ATH and external-volume enrichment helpers into `enrichment.py`
+(707 tests in the focused suite; `enrichment.py` at 100% branch coverage
+against the migrated ★76 floor): one `coin_market_cap_rank_service`
+singleton with its existing HTTP client lifecycle, per-instance ATH
+caches, and the pure volume parser, with rank warnings and ATH failures
+still reaching `coin_market_cap.log` and `ath.log` separately through
+distinct logger globals.
 
 | Source (LOC) | Target |
 |---|---|
 | `data.py` (788), `data_ohlcv.py` (252), `data_history_sync.py` (253) | `marketdata/data.py` (1,288 LOC; Phase 6e: consolidated into one module retaining OHLCV/chart payloads, resampling, history backfill planning and the completed-window cache) |
 | `data_timeframes.py` (127) | `marketdata/data_timeframes.py` (window math; retained as the standard-library-only leaf in Phase 6e) |
 | `indicators.py` (614) | `marketdata/indicators.py` (shared read: signals, strategies, analytics, modes) |
-| `coin_market_cap.py` (284) ★76 | `marketdata/coin_market_cap.py` (consolidates into `enrichment.py` in Phase 6) |
-| `ath.py` (137) | `marketdata/ath.py` (consolidates into `enrichment.py` in Phase 6) |
-| `external_volume.py` (72) | `marketdata/external_volume.py` (consolidates into `enrichment.py` in Phase 6) |
+| `coin_market_cap.py` (284) ★76, `ath.py` (137), `external_volume.py` (72) | `marketdata/enrichment.py` (Phase 6f: consolidated into one module retaining the rank singleton/HTTP client lifecycle, per-instance ATH caches, and the pure volume parser; the ★76 branch floor migrated here) |
 | `housekeeper.py` (163) | `marketdata/housekeeper.py` (prunes ticker data — data-ownership) |
 | — (new, Phase 5 prerequisite) | `marketdata/live_candles.py` (live-candle snapshot seam; see orchestration below) |
 
@@ -763,7 +769,7 @@ between contexts and need not be a Python import cycle.
   pairs remain, including `strategies/runtime.py` reading accumulation
   contracts and the presets bridge.
 - **Market data.** The two snapshot readers now go through the marketdata
-  live-candle seam. Account for `ath` and `data` importing exchange,
+  live-candle seam. Account for `enrichment` and `data` importing exchange,
   `housekeeper` reading trades, and `indicators` importing strategy
   conditions before enforcing the target rules.
 - **Analytics and infrastructure.** The two `statistic` reads of runtime
@@ -908,8 +914,9 @@ contain multiple slices; the TODO entries schedule them.
   persistence records/write-helpers merge — landed in Phase 6d into
   `orders/contracts/persistence.py`; market-data history/OHLCV merge —
   landed in Phase 6e into `marketdata/data.py` (`data_timeframes.py`
-  retained as the standard-library-only leaf); cycle-safe contracts
-  merges, enrichment/replay/backup merges); god-class
+  retained as the standard-library-only leaf); market-data enrichment
+  merge — landed in Phase 6f into `marketdata/enrichment.py`; cycle-safe
+  contracts merges, replay/backup merges); god-class
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;

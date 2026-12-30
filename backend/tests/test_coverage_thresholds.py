@@ -134,25 +134,28 @@ def test_config_settings_branch_floor_is_72() -> None:
     )
 
 
-# Value: protects=the Phase 5b coin_market_cap branch floor tracks the
-# moved module; fails_when=backend/service/marketdata/coin_market_cap.py
-# is removed from CRITICAL_MODULE_BRANCH_FLOORS, its floor drops below
-# 76.0, or the entry reverts to backend/service/coin_market_cap.py;
+# Value: protects=the Phase 6f enrichment branch floor tracks the merged
+# module; fails_when=backend/service/marketdata/enrichment.py is removed
+# from CRITICAL_MODULE_BRANCH_FLOORS, its floor drops below 76.0, or an
+# obsolete source path (coin_market_cap/ath/external_volume) reappears;
 # why_new=the generic ratchet tests build their payload from the current
 # dict, so a removed or lowered renamed entry passed green; seam=none
 # (loaded script constants only); no_claim=actual coverage, which the
 # full-suite ratchet measures.
-def test_coin_market_cap_branch_floor_is_76() -> None:
+def test_enrichment_branch_floor_is_76() -> None:
     assert (
         coverage_module.CRITICAL_MODULE_BRANCH_FLOORS[
-            "backend/service/marketdata/coin_market_cap.py"
+            "backend/service/marketdata/enrichment.py"
         ]
         == 76.0
     )
-    assert (
-        "backend/service/coin_market_cap.py"
-        not in coverage_module.CRITICAL_MODULE_BRANCH_FLOORS
-    )
+    for obsolete in (
+        "backend/service/marketdata/coin_market_cap.py",
+        "backend/service/marketdata/ath.py",
+        "backend/service/marketdata/external_volume.py",
+        "backend/service/coin_market_cap.py",
+    ):
+        assert obsolete not in coverage_module.CRITICAL_MODULE_BRANCH_FLOORS
 
 
 # Value: protects=the Phase 5c signals/admission branch floor tracks the
