@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Watcher history warmup now lives in its own module.** The BTC-pulse and
+  active-trade strategy history warmup that pre-fills history at startup now
+  live in `service/orchestration/history_warmup.py`, one collaborator per
+  watcher. Scheduling order, data requests, the 25-second startup waits and
+  cancellation behavior are unchanged: the BTC wait still cancels its task on
+  timeout while the strategy wait keeps running in the background.
 - **Watcher heartbeat and stall detection now live in their own module.**
   The heartbeat clocks and stall detection that decide when a silent
   exchange stream is rebuilt now live in `service/orchestration/stream_health.py`,
