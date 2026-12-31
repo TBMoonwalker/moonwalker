@@ -2,98 +2,83 @@
 
 ## Next up
 
-### Backend refactor Phase 6k — strategy and signal plugin discovery
+### Backend refactor Phase 6l — recovery ATR timeframe
 
-**Implemented** on `codex/phase-6k-config-discovery` from `e6548516`
-(focused run: 350 tests passed — the 327-test baseline plus 23 added;
-full backend suite: 4,099 passed, 9 skipped; coverage ratchet passed
-with `config/settings.py` at 85.5% branch, `signals/settings.py` at
-89.5%, `signals/discovery.py` at 100% branch against a new 100% floor,
-and `strategies/capability.py` at 94.4% branch; PR and merge record
-pending the ship step). This continues the
-[Config split](docs/designs/backend-target-architecture.md#migration-phases).
-The two lists built by `Config.__refresh_runtime_metadata` moved to
-their respective owners: `get_supported_public_builtin_strategies` in
-`strategies/capability.py` and `discover_signal_plugins` in the new
-`signals/discovery.py`. Config still refreshes both lists together on
-full and keyed loads, in the original order, before one
-`set_metadata` call. Their order, contents and visibility are
-unchanged.
+**Implemented** on `codex/phase-6l-recovery-timeframe` from `5d2be2e2`
+(focused run: 406 tests passed — the 366-test baseline plus 40 added;
+full backend suite: 4,139 passed, 9 skipped; coverage ratchet passed
+with `trading/recovery_sizing.py` at 14/16 branch coverage and
+`dca/recovery_sizing.py` at 18/26 — the two moved branches are fully
+covered; neither module nor `config/views.py` carries a pinned floor;
+PR and merge record pending the ship step). This PR addresses the
+remaining Config dependency
+in the [migration plan](docs/designs/backend-target-architecture.md#migration-phases).
+Move `resolve_recovery_atr_timeframe` to the shared trading policy module
+so config views can resolve the ATR candle interval without loading DCA.
+Keep live and backtest interval selection identical to the current behavior.
 
-**Scope clarification.** The design mentions strategy serialization.
-`Config` currently filters built-in slugs and uses generic JSON storage
-for string-typed dictionaries and lists. No separate strategy serializer
-was found there. Reconcile this wording in the design during implementation.
-Keep strategy documents, plugin loading, generic storage and the Phase 6i
-and 6j write checks unchanged. Review the `config/views.py` dependency on
-`dca.recovery_sizing.resolve_recovery_atr_timeframe` in a separate slice.
+#### Phase 6l execution plan
 
-#### Phase 6k execution plan
-
-1. [x] **Pin both lists before moving code.** In `test_config_store.py`,
-   use isolated SQLite and a working directory outside the checkout.
-   Check `load_all()` and a nonempty keyed reload through public reads.
-   Capture ordered values, refresh timing, defensive copies and the
-   absence of discovery writes to `AppConfig`. Save the dependency matrix.
-2. [x] **Let strategies select supported built-ins.** Add a zero-argument
-   helper to `backend/service/strategies/capability.py` that calls
-   `filter_supported_strategies(PUBLIC_BUILTIN_SLUGS)` using the sibling
-   catalog. Preserve catalog order, hidden exclusions, capability checks
-   and warnings. Return a fresh list and retain existing public exports.
-3. [x] **Let signals discover plugin files.** Move the scan to a
-   standard-library-only `backend/service/signals/discovery.py`. Anchor
-   the path to `backend/signals/` via `Path(__file__).resolve().parents[2]`
-   and the `signals` directory name. Keep discovery independent of
-   `runner.py`, which imports Config. Do not import plugins, start workers
-   or scan at package import. Keep the existing scan timing and error handling.
-4. [x] **Wire the lazy APIs.** Export one helper from each package via
-   `TYPE_CHECKING`, `__all__` and `_LAZY_EXPORTS`. Have Config call both
-   through the public packages in the current order before one
-   `set_metadata` call. Remove the three private discovery methods and
-   unused path imports and root constant. Replace private-method tests and
-   retarget the `os.walk` patches to the new owner.
-5. [x] **Guard imports and coverage.** Update the config, strategy and
-   signal package guards and register `signals.discovery` in
-   `test_context_dependency_guards.py`. Probe both import orders in fresh
-   processes, helper identity, runner isolation and one `config.log`
-   handler. Account for changed module pairs without adding context cycles
-   or exceptions. Keep all existing floors, including 72% on
-   `config/settings.py`. Extend that protection to the moved scan in
-   `scripts/check_coverage_thresholds.py` and `test_coverage_thresholds.py`.
-   Test both accepted and excluded strategies directly.
-6. [x] **Document and verify.** Refresh the target map, discovery path,
-   [current architecture](docs/explanation-backend-architecture.md) and
-   `AGENTS.md`. Run the full coverage ratchet and
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record
-   the PR, merge SHA and green main CI and CodeQL.
+1. [x] **Pin the existing behavior.** Add table-driven cases to
+   `test_dca_recovery_sizing.py` and `test_config_views.py` before moving
+   the helper. Compare `DcaRuntimeConfigView.from_config` with
+   `build_recovery_sizing_policy` on identical snapshots. Exercise the
+   explicit backtest override separately. Record the dependency matrix.
+2. [x] **Move one pure function.** Move the implementation from
+   `backend/service/dca/recovery_sizing.py` to
+   `backend/service/trading/recovery_sizing.py` alongside
+   `TRADING_ATR_TIMEFRAME` and `RecoverySizingPolicy`. Preserve the signature,
+   keyword-only override, string conversion and fallback order. Keep
+   policy construction, sizing, spacing, trigger and drift calculations
+   in DCA. Leave generic timeframe resolution and stored settings unchanged.
+3. [x] **Wire the lazy public API.** Add the resolver to `TYPE_CHECKING`,
+   `__all__` and `_LAZY_EXPORTS` in `service/trading/__init__.py`. Import it
+   from `service.trading` in `config/views.py` and `dca/recovery_sizing.py`.
+   Keep the DCA module's existing export as the same function object.
+   Update the expected exports and owners in `test_trading_package_guards.py`
+   for 42 names, up from 41.
+4. [x] **Prove the dependency is gone.** Remove only `("config", "dca")`
+   from `BIDIRECTIONAL` in `test_context_dependency_guards.py`. Assert
+   zero config → DCA imports, one config → trading import and preservation
+   of the three DCA → config imports. Keep trading independent and
+   `EXCEPTIONS` empty. In fresh processes verify resolving the config view
+   no longer loads `service.dca` or its members. Test DCA-first and
+   config-first imports for identity and absence of cycles.
+5. [x] **Verify and close the Config review.** Compare coverage for the
+   moved branches and run the full ratchet. Neither recovery module nor
+   `config/views.py` has a pinned floor. Preserve all existing thresholds.
+   Update the [current architecture](docs/explanation-backend-architecture.md),
+   target map, two-way dependency table and `AGENTS.md`. Record the
+   remaining config relationships with signals and accumulation. Run
+   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
+   PR, merge SHA and green main checks before planning the Watcher split.
 
 **Acceptance checks**
 
-- [x] On the unchanged checkout the ordered strategy slugs are
-  `regime_accumulation`, `ema_down`, `ema20_swing`, `ema20_swing_reverse`,
-  `ema_low`, `ema_swing`, `bollinger_buy`. Verify the list is recomputed
-  when a capability becomes unavailable.
-- [x] The plugin list is `asap`, `csv_signal`, `sym_signals`,
-  `websocket_signal`. Use a temporary tree to test recursion, sorted
-  duplicate stems, skipped hidden directories and `__pycache__`, excluded
-  `__init__.py` and non-Python files. Preserve invalid-directory errors,
-  wrapped `OSError` and propagation of unexpected exceptions.
-- [x] A failed scan must not publish half-refreshed metadata. Mutating a
-  returned list must not affect subsequent snapshots. Re-run plugin reload,
-  app startup and strategy capability tests against the new wiring.
+- [x] Missing, null, blank, `trading`, `inherit` and `same_as_trading`
+  values of `dynamic_so_atr_timeframe` inherit the trading interval.
+  Cover mixed case and surrounding whitespace. An explicit `" 4H "`
+  returns `"4H"` even with a backtest override.
+- [x] For inherited values, a `2h` override beats a `30m` config timeframe.
+  An empty override falls through to `30m`. A whitespace-only override
+  wins before trimming and then falls back to `1h`. Missing or blank
+  inherited intervals also default to `1h`.
+- [x] Verify unchanged policy output, DCA snapshot values and backtest
+  results on existing fixtures. Keep the [configuration contract](docs/configuration.md)
+  and all recovery calculations unchanged.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On the implemented tree, 350 tests passed (327 on `e6548516`).
+On the implemented tree, 406 tests passed (366 on `5d2be2e2`).
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
-    -p pytest_cov.plugin --cov=backend/service/config --cov=backend/service/signals \
-    --cov=backend/service/strategies --cov-branch --cov-report="json:$T/coverage.json" \
-    -q -rs backend/tests/test_config*.py backend/tests/test_signal_*.py \
-    backend/tests/test_strategy_*.py backend/tests/test_app_startup.py \
+    -p pytest_cov.plugin --cov=backend/service/config --cov=backend/service/trading \
+    --cov=backend/service/dca --cov-branch --cov-report="json:$T/coverage.json" \
+    -q -rs backend/tests/test_config*.py backend/tests/test_dca_*.py \
+    backend/tests/test_{trading_package_guards,trading_pure_helpers,backtest}.py \
     backend/tests/test_{context_dependency_guards,coverage_thresholds}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
@@ -102,11 +87,9 @@ git diff --check
 
 **Full backend coverage** — Run before and after the extraction with
 localhost access for the shared Redis launcher test. On the implemented
-tree, 4,099 tests passed and 9 skipped (4,076 on `e6548516`). Branch
-coverage was 106/124 (85.5%) for `config/settings.py`, 34/38 (89.5%)
-for `signals/settings.py`, 12/12 (100.0%) for `signals/discovery.py`
-and 17/18 (94.4%) for `strategies/capability.py`. All 28 critical
-module floors passed.
+tree, 4,139 tests passed and 9 skipped (4,099 on `5d2be2e2`). Branch
+coverage was 18/26 for DCA recovery sizing and 14/16 for trading
+recovery sizing. All 28 critical module floors passed.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -117,6 +100,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q backend/tests/ &&
   ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
 ```
+
+### Backend refactor Phase 6k — strategy and signal plugin discovery
+
+**Complete** — [PR #271](https://github.com/TBMoonwalker/moonwalker/pull/271)
+merged at `5d2be2e2`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52955618361)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52955617434)
+passed on `main`.
+
+Supported built-ins now come from `strategies/capability.py` and signal
+plugins from `signals/discovery.py`. Config refreshes both lists together
+on full and keyed loads. Generic JSON storage remains in Config.
 
 ### Backend refactor Phase 6j — signal settings serialization
 
