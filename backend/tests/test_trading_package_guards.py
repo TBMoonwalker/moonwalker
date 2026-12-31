@@ -77,6 +77,7 @@ CURATED_SURFACE = [
     "parse_date_to_ms",
     "parse_lifecycle_mode",
     "resolve_mission_pause_fields",
+    "resolve_recovery_atr_timeframe",
     "trade_datetime_from_ms",
 ]
 
@@ -126,6 +127,7 @@ EXPECTED_OWNERS = {
     "parse_date_to_ms": "service.trading.trade_math",
     "parse_lifecycle_mode": "service.trading.lifecycle_types",
     "resolve_mission_pause_fields": "service.trading.lifecycle_types",
+    "resolve_recovery_atr_timeframe": "service.trading.recovery_sizing",
     "trade_datetime_from_ms": "service.trading.trade_math",
 }
 
@@ -194,7 +196,7 @@ def _resolution_probe(owners: dict[str, str]) -> str:
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
     """Every curated name resolves to its owner module on first access.
 
-    Value: protects=all thirty-five lazy exports against a missing, wrong, or
+    Value: protects=all forty-two lazy exports against a missing, wrong, or
     aliased _LAZY_EXPORTS mapping; fails_when=the surface stops resolving a
     name, resolves it to the wrong module, or resolves it to a different
     object than the owner module exports under that name; why_new=the Phase

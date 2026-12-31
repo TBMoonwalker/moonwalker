@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from service.dca.recovery_sizing import resolve_recovery_atr_timeframe
+from service.trading import resolve_recovery_atr_timeframe
 
 from .settings import resolve_timeframe
 

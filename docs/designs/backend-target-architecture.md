@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`, and Phase 6i moves the entry-mode input checks into `accumulation/config.py` behind a lazy `service.accumulation` public surface, and Phase 6j moves the `signal_settings` write-time type check into `signals/settings.py` behind a lazy `service.signals` public surface, and Phase 6k moves runtime-metadata discovery into `strategies/capability.py` and `signals/discovery.py` behind the lazy `service.strategies` and `service.signals` public surfaces. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`, and Phase 6i moves the entry-mode input checks into `accumulation/config.py` behind a lazy `service.accumulation` public surface, and Phase 6j moves the `signal_settings` write-time type check into `signals/settings.py` behind a lazy `service.signals` public surface, and Phase 6k moves runtime-metadata discovery into `strategies/capability.py` and `signals/discovery.py` behind the lazy `service.strategies` and `service.signals` public surfaces, and Phase 6l moves `resolve_recovery_atr_timeframe` into `trading/recovery_sizing.py` behind the lazy `service.trading` public surface, removing the `config` ↔ `dca` pair. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -196,13 +196,13 @@ Phase 2.
 | `trade_math.py` (81) | `trading/trade_math.py` | 8 import sites across contexts |
 | `trading_contracts.py` (66) | `trading/trading_contracts.py` | service-boundary intent/fill contracts |
 | `trade_lifecycle_config.py` (77) | `trading/trade_lifecycle_config.py` | config↔backup validation vocabulary |
-| `dca/recovery_sizing.py` (pure policy part; Phase 4 #3) | `trading/recovery_sizing.py` | `RecoverySizingPolicy`, `normalize_recovery_sizing_mode` and the sizing-mode constants; `dca/recovery_sizing.py` keeps the config-to-policy building and sizing calculations and re-exports these definitions |
+| `dca/recovery_sizing.py` (pure policy part; Phase 4 #3) | `trading/recovery_sizing.py` | `RecoverySizingPolicy`, `normalize_recovery_sizing_mode` and the sizing-mode constants; `dca/recovery_sizing.py` keeps the config-to-policy building and sizing calculations and re-exports these definitions. Phase 6l also moved `resolve_recovery_atr_timeframe` here (DCA re-exports it) |
 | `accumulation/contracts.py` (identity part; Phase 4 #4) | `trading/accumulation_identity.py` | `AccumulationIdentity`, `AccumulationLifecycle` and `AccumulationStateError` (with the identity parser's `_integer`/`_text` helpers); `accumulation/contracts.py` keeps the custody/observation contracts and re-exports these types, so existing accumulation import sites keep working against one definition |
 | `orders/exchange/evidence_types.py` (validator part; Phase 4 #5) | `trading/bounded_decimal.py` | `canonical_decimal` (bounded input/output, absolute exponent 128, finite nonnegative, strict positivity); `orders/exchange/evidence_types.py` and `accumulation/contracts.py` keep thin wrappers that delegate to the leaf (exchange preserves plain `ValueError`, accumulation translates to `AccumulationStateError` with chaining), and `orders/admission/capital_budget.py` reads the validator and `AccumulationStateError` from `service.trading` |
 
 All seven modules use only the standard library (leaf rule). Their shared
 types and functions are exposed through the lazy `service.trading` public
-surface (35 curated names; Phase 4 #7 added the trade-datetime helpers and
+surface (42 curated names; Phase 4 #7 added the trade-datetime helpers and
 `resolve_mission_pause_fields` to the public surface, so the ledger imports
 them from here instead of `orders` — `orders/admission/trading_controls.py`
 retains its own copy, pinned to agree by
@@ -212,8 +212,10 @@ imports them from here instead of `dca`; Phase 4 #4 added the accumulation
 identity types, so `orders/contracts/lifecycle.py` imports them
 from here instead of `accumulation.contracts`; Phase 4 #5 added the bounded
 decimal validator, so both decimal wrappers and the capital-budget gate
-read it from here instead of `accumulation.contracts`); the fresh-process
-probe lives in `backend/tests/test_trading_package_guards.py`.
+read it from here instead of `accumulation.contracts`; Phase 6l added
+`resolve_recovery_atr_timeframe`, so `config/views.py` resolves the ATR
+interval from here instead of `dca.recovery_sizing`, which re-exports it);
+the fresh-process probe lives in `backend/tests/test_trading_package_guards.py`.
 
 ### `service/config/` (Phase 5a)
 
@@ -229,9 +231,10 @@ import AST checks live in `backend/tests/test_config_package_guards.py`.
 `BACKEND_ROOT` in `settings.py` was re-anchored one level deeper
 (`parent.parent.parent`) so signal-plugin discovery still starts at
 `backend/`; Phase 6k moved the constant and the scan to
-`signals/discovery.py` (`parents[2]`). The two-way pairs with `accumulation`, `dca` (via
-`views` → `dca.recovery_sizing`) and `signals` are preserved; `EXCEPTIONS`
-stays empty.
+`signals/discovery.py` (`parents[2]`). The two-way pairs with `accumulation`
+and `signals` are preserved; Phase 6l removed the `config` ↔ `dca` pair by
+moving the ATR resolver into `trading` (see below). `EXCEPTIONS` stays
+empty.
 Phase 6i moved the entry-mode input checks from `Config` into
 `backend/service/accumulation/config.py` (264 LOC, ★72 branch floor):
 `reject_read_only_config_key` (the read-only `accumulation_available`
@@ -278,7 +281,19 @@ unchanged. The
 and discovery, migrations → settings) and `config` → `strategies`
 is one (settings → capability); the context-level pairs and
 `EXCEPTIONS` are unchanged. `signals/discovery.py` carries a ★100
-branch floor.
+branch floor. Phase 6l moved the pure `resolve_recovery_atr_timeframe`
+helper from `dca/recovery_sizing.py` into
+`trading/recovery_sizing.py`, alongside `TRADING_ATR_TIMEFRAME` and
+`RecoverySizingPolicy`, with its signature, keyword-only
+`trading_timeframe` override, string conversion and fallback order
+unchanged. `config/views.py` now imports it through the lazy
+`service.trading` surface and DCA re-exports the same function object,
+so live and backtest interval selection are unchanged. The
+`config` → `dca` pair is gone (one `config` → `trading` module pair,
+`views` → `recovery_sizing`); the three DCA → `config` reads and the
+`config` ↔ `accumulation` and `config` ↔ `signals` pairs remain, and
+`EXCEPTIONS` stays empty. Neither recovery module nor `config/views.py`
+carries a pinned coverage floor.
 
 | Source (LOC) | Target |
 |---|---|
@@ -795,7 +810,7 @@ context that `model` may import.
 
 ### Observed bidirectional dependencies
 
-The fixture pins these 13 pairs under the D5 mapping (baseline `c739bf73`;
+The fixture pins these 12 pairs under the D5 mapping (baseline `c739bf73`;
 the `ledger → orders` pair was removed 2026-12-20 when Phase 4 #7 made that
 edge one-way, the `accumulation ↔ orders` pair was removed 2026-12-22 when
 Phase 4 #5 made that edge one-way, the `dca ↔ orders` pair was removed
@@ -803,9 +818,10 @@ Phase 4 #5 made that edge one-way, the `dca ↔ orders` pair was removed
 `marketdata ↔ orchestration` pair was removed 2026-12-26 when the
 live-candle snapshot seam removed the marketdata → orchestration edge;
 the analytics → orchestration edge from `replay_candles` left the matrix
-in the same change, and the `analytics ↔ entry` pair was removed in
+in the same change, the `analytics ↔ entry` pair was removed in
 Phase 5h when the accumulation-performance reader seam replaced the two
-runtime lookups). Each row lists
+runtime lookups, and the `config ↔ dca` pair was removed in Phase 6l when
+`resolve_recovery_atr_timeframe` moved to `trading`). Each row lists
 the partners that have not appeared in an earlier row. Review any added or
 removed pair when updating `BIDIRECTIONAL`. A pair describes dependencies
 between contexts and need not be a Python import cycle.
@@ -815,7 +831,7 @@ between contexts and need not be a Python import cycle.
 | accumulation | analytics, config, signals, strategies |
 | analytics | dca, infra, orders |
 | autopilot | orders |
-| config | dca, signals |
+| config | signals |
 | controller | entry |
 | marketdata | strategies |
 | orders | signals |
@@ -846,11 +862,14 @@ between contexts and need not be a Python import cycle.
   Phase 6 database split.
 - **Configuration.** Phase 6i moved the entry-mode input checks to
   `accumulation/config.py`, Phase 6j moved the `signal_settings`
-  write-time type check to `signals/settings.py`, and Phase 6k moved
+  write-time type check to `signals/settings.py`, Phase 6k moved
   runtime-metadata discovery to `strategies/capability.py` and
-  `signals/discovery.py`; no separate strategy serializer was found, so
-  generic JSON storage stays in `Config`. The remaining Config review
-  is `config/views.py` → `dca.recovery_sizing`.
+  `signals/discovery.py`, and Phase 6l moved
+  `resolve_recovery_atr_timeframe` to `trading/recovery_sizing.py`, so
+  `config/views.py` no longer imports DCA; no separate strategy
+  serializer was found, so generic JSON storage stays in `Config`. The
+  remaining Config relationships are the `config` ↔ `accumulation`
+  and `config` ↔ `signals` two-way pairs.
 
 ## Guard tests (per phase)
 
@@ -999,7 +1018,10 @@ contain multiple slices; the TODO entries schedule them.
    checks to `accumulation/config.py` (★72), Phase 6j moved the
    `signal_settings` type check to `signals/settings.py` (★72), and
    Phase 6k moved strategy/signal-plugin discovery to
-   `strategies/capability.py` and `signals/discovery.py` (★100),
+   `strategies/capability.py` and `signals/discovery.py` (★100), and
+   Phase 6l moved `resolve_recovery_atr_timeframe` from
+   `dca/recovery_sizing.py` to `trading/recovery_sizing.py` (DCA
+   re-exports it), so `config/views.py` no longer imports DCA,
    scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package), `Exchange`

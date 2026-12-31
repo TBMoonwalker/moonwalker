@@ -296,7 +296,8 @@ target placement; refactor slices follow the migration plan.
 - `backend/service/` — application services; only two top-level files
   remain (`__init__.py` and `runtime_services.py`),
   plus the packaged `trading/` leaf (Phase 2: shared lifecycle states, order
-  intents, calculations, and trade-mode configuration errors, with a lazy
+  intents, calculations — including recovery ATR-interval resolution since
+  Phase 6l — and trade-mode configuration errors, with a lazy
   public surface), the packaged `config/` context (Phase 5a: `settings`,
   `contract`, `views`, `persistence`, `redaction`, and `migrations`, with a
   lazy public surface; Phase 6i moved the entry-mode input checks into
@@ -307,7 +308,10 @@ target placement; refactor slices follow the migration plan.
   moved runtime-metadata discovery out of `Config` — supported public
   built-in strategies into `strategies/capability.py` and signal-plugin
   file discovery into `signals/discovery.py` — reached through the
-  lazy `service.strategies` and `service.signals` public surfaces), the packaged `marketdata/` context (Phase 5b;
+  lazy `service.strategies` and `service.signals` public surfaces; Phase 6l
+  moved `resolve_recovery_atr_timeframe` into
+  `trading/recovery_sizing.py`, so `config/views.py` reads it through the
+  lazy `service.trading` surface and config no longer imports DCA), the packaged `marketdata/` context (Phase 5b;
   Phase 6e consolidated the history-sync and OHLCV helpers into `data`,
   retaining `data_timeframes` as the standard-library-only leaf, and
   Phase 6f consolidated rank lookup, ATH caching and external-volume

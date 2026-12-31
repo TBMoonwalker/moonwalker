@@ -1,9 +1,11 @@
+import pytest
 from service.config.views import (
     DcaRuntimeConfigView,
     ExchangeConnectionConfigView,
     SignalPluginConfigView,
     WatcherRuntimeConfigView,
 )
+from service.dca.recovery_sizing import build_recovery_sizing_policy
 
 
 def test_exchange_connection_config_view_normalizes_dry_run_and_strings() -> None:
@@ -166,6 +168,27 @@ def test_dca_runtime_config_view_normalizes_dynamic_dca_fields() -> None:
     assert config.recovery_max_percent == 25.0
     assert config.recovery_max_deal_quote == 500.0
     assert config.recovery_min_tp_improvement_percent == 4.0
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        {},
+        {"timeframe": "30m"},
+        {"timeframe": "30m", "dynamic_so_atr_timeframe": "trading"},
+        {"timeframe": "30m", "dynamic_so_atr_timeframe": "  INHERIT "},
+        {"timeframe": "30m", "dynamic_so_atr_timeframe": None},
+        {"timeframe": "30m", "dynamic_so_atr_timeframe": "   "},
+        {"dynamic_so_atr_timeframe": " 4H "},
+        {"timeframe": "  ", "dynamic_so_atr_timeframe": "same_as_trading"},
+    ],
+)
+def test_dca_runtime_config_view_atr_timeframe_matches_recovery_policy(
+    snapshot: dict[str, object],
+) -> None:
+    assert DcaRuntimeConfigView.from_config(snapshot).atr_timeframe == (
+        build_recovery_sizing_policy(snapshot).atr_timeframe
+    )
 
 
 def test_dca_runtime_config_view_preserves_explicit_zero_values() -> None:

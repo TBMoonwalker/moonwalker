@@ -1016,3 +1016,99 @@ def test_deep_strategies_imports_catches_member_by_name() -> None:
     ) == [
         "service/config/_guard_probe.py: from service.strategies.capability import ..."
     ]
+
+
+def test_resolving_dca_config_view_loads_no_dca_module(tmp_path: Path) -> None:
+    """Phase 6l: the ATR resolver now lives in trading, not DCA.
+
+    Value: protects=config views from loading any ``service.dca`` module
+        when ``DcaRuntimeConfigView.from_config`` resolves the ATR
+        timeframe; fails_when=views imports ``dca.recovery_sizing`` again
+        or the resolver moves back into DCA;
+        seam=none (fresh-process probe).
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.config.views import DcaRuntimeConfigView\n"
+        "assert DcaRuntimeConfigView.from_config({'timeframe': '30m'}).atr_timeframe "
+        "== '30m'\n"
+        "assert not [n for n in sys.modules if n == 'service.dca' or n.startswith('service.dca.')]\n"
+        "print('config-view-no-dca')\n",
+        tmp_path,
+    )
+    assert stdout == "config-view-no-dca"
+
+
+def test_recovery_atr_resolver_identity_is_import_order_independent(
+    tmp_path: Path,
+) -> None:
+    """DCA-first and config-first imports resolve one resolver object.
+
+    Value: protects=the Phase 6l re-export against a local DCA copy or a
+        cycle when the DCA or config import order flips; fails_when=any
+        of the three import paths yields a different function object;
+        seam=none (fresh-process probes).
+    """
+    identity_checks = (
+        "from service.trading import resolve_recovery_atr_timeframe as public_resolver\n"
+        "from service.trading.recovery_sizing import (\n"
+        "    resolve_recovery_atr_timeframe as owner_resolver,\n"
+        ")\n"
+        "from service.dca.recovery_sizing import (\n"
+        "    resolve_recovery_atr_timeframe as dca_resolver,\n"
+        ")\n"
+        "assert public_resolver is owner_resolver\n"
+        "assert dca_resolver is owner_resolver\n"
+        "assert owner_resolver.__module__ == 'service.trading.recovery_sizing'\n"
+    )
+    for first, marker in (
+        (
+            "from service.dca.recovery_sizing import build_recovery_sizing_policy\n"
+            "assert build_recovery_sizing_policy({'timeframe': '30m'}).atr_timeframe "
+            "== '30m'\n",
+            "dca-first",
+        ),
+        (
+            "from service.config.views import DcaRuntimeConfigView\n"
+            "assert DcaRuntimeConfigView.from_config({'timeframe': '30m'}).atr_timeframe "
+            "== '30m'\n",
+            "config-first",
+        ),
+    ):
+        stdout = _run_probe(
+            "import sys\n" + first + identity_checks + f"print({marker!r})\n",
+            tmp_path,
+        )
+        assert stdout == marker
+
+
+def test_config_views_imports_resolver_through_trading_surface() -> None:
+    """Phase 6l: ``views.py`` reaches the ATR resolver via the lazy surface.
+
+    Value: protects=the Phase 6l import shape in ``service/config/views.py``;
+        fails_when=views imports ``resolve_recovery_atr_timeframe`` from
+        ``service.trading.recovery_sizing`` (deep) or from
+        ``service.dca...`` instead of ``service.trading``;
+        why_new=the context guard resolves lazy and deep imports to the same
+        edge, so a deep revert would pass it while bypassing the public
+        surface the move claims to use; seam=none (AST only, against the
+        real ``views.py``); no_claim=runtime resolution (the fresh-process
+        probes pin that separately).
+    """
+    path = BACKEND_DIR / "service" / "config" / "views.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    resolver_modules: list[str | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if any(
+                alias.name == "resolve_recovery_atr_timeframe" for alias in node.names
+            ):
+                resolver_modules.append(_resolved_import_module(node, path))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in {
+                    "service.dca.recovery_sizing",
+                    "service.trading.recovery_sizing",
+                }:
+                    resolver_modules.append(alias.name)
+    assert resolver_modules == ["service.trading"]

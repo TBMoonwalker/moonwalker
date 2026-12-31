@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Recovery ATR timeframe resolution now lives in the shared trading module.**
+  The helper that picks the ATR candle interval for recovery safety orders
+  now lives in `service/trading/recovery_sizing.py`, behind the lazy
+  `service.trading` public surface. Config views resolve the interval
+  without loading DCA, and every interval, override and fallback choice is
+  unchanged.
 - **Strategy and signal-plugin discovery now live with their owners.** The
   supported built-in strategy list is selected in
   `service/strategies/capability.py` and signal plugin files are discovered
