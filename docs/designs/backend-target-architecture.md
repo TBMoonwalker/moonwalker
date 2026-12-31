@@ -137,8 +137,8 @@ backend/
       data.py  data_timeframes.py
       indicators.py  enrichment.py
       housekeeper.py  live_candles.py
-    orchestration/                      market-event → trade-action loop (4 modules + lazy surface, Phase 5f; D5)
-      engine.py  queue.py  runtime.py  tasks.py
+    orchestration/                      market-event → trade-action loop (5 modules + lazy surface, Phase 5f; Phase 6m added stream_health; D5)
+      engine.py  queue.py  runtime.py  stream_health.py  tasks.py
     signals/                            signal intake (6 modules + lazy surface, Phase 5c; Phase 6k added discovery.py)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
       discovery.py
@@ -368,6 +368,7 @@ name confirmed at slice time or earlier by the user.
 | `watcher_queue.py` (78) | `orchestration/queue.py` (seam preserved) |
 | `watcher_runtime.py` (150) | `orchestration/runtime.py` |
 | `watcher_tasks.py` (84) | `orchestration/tasks.py` |
+| — (new, Phase 6m) | `orchestration/stream_health.py` (per-instance `StreamHealth` heartbeat state and stall detection; internal, not exported) |
 
 **D5 target.** Only the composition root imports orchestration. The
 orchestrator reads market data and coordinates the trading contexts.
@@ -387,6 +388,26 @@ remains the single incoming edge, orchestration keeps its reads of
 `strategies` and `infra`, and no other context imports orchestration,
 directly or through the public package. No coverage floor was migrated:
 no watcher file carried one.
+
+**Phase 6m — Watcher stream health (first Watcher-split slice).** The
+heartbeat clocks moved out of `engine.py` into the internal
+`orchestration/stream_health.py`: one `StreamHealth` instance per
+`Watcher` owns the per-symbol read stamps and the collective stream-event
+stamp, plus activity stamping, reconciliation against the live symbol
+set, and the per-symbol stale timeout (`max` of the silence timeout and
+one candle interval via `marketdata.timeframe_to_seconds`). Thresholds,
+timeframe and task liveness are passed at evaluation time; detection
+returns `StalledSymbol` evidence and never mutates the task map.
+`Watcher` keeps the watchdog coroutine, the `_reclaim_stream_requested`
+flag, logging and `notify_symbol_update()`, and remains the only writer
+of `symbol_tasks`: the main loop alone rebuilds the exchange client and
+restarts symbol tasks after a stall. `StreamHealth` stays internal —
+`Watcher` remains the sole public orchestration export — and imports no
+watcher code. The package guards pin the new member, both import orders
+and import-time side effects; no coverage floor was added (the engine
+had none). Remaining Watcher work stays in `engine.py` for separate
+slices: history warmup, target selection, queue workers, live-candle
+snapshots and trading decisions.
 
 **Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
 `analytics/replay.py` no longer import `watcher_runtime`. Both read through
@@ -1024,7 +1045,10 @@ contain multiple slices; the TODO entries schedule them.
    re-exports it), so `config/views.py` no longer imports DCA,
    scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
-  its home; split inside the package), `Exchange`
+  its home; split inside the package; Phase 6m extracted the heartbeat
+  state into `orchestration/stream_health.py`, leaving the watchdog,
+  recovery and task supervision in `engine.py` for later slices),
+  `Exchange`
   (`orders/exchange/`), `Database` (`infra/`), `Trades` (`ledger/`),
   `DcaOrderLifecycle` (`dca/`, 57 methods / 4,092 LOC, ★73).
   Production-composition bar per principle 7. Two hard

@@ -329,7 +329,7 @@ target placement; refactor slices follow the migration plan.
   (Phase 5d: `catalog`, `capability`, `ir`, `conditions`, `runtime`,
   `persistence`, `charts`, and `presets`, with a lazy public surface;
   Phase 6k added the supported public built-in strategy selection to
-  `capability`), the packaged `ledger/` context (Phase 5e: `trades` and `realized`, with a lazy public surface), the packaged `orchestration/` context (Phase 5f: `engine`, `queue`, `runtime`, and `tasks`, with a lazy public surface exposing only `Watcher`; only `app.py` imports it),
+  `capability`), the packaged `ledger/` context (Phase 5e: `trades` and `realized`, with a lazy public surface), the packaged `orchestration/` context (Phase 5f: `engine`, `queue`, `runtime`, and `tasks`, with a lazy public surface exposing only `Watcher`; only `app.py` imports it; Phase 6m added the internal `stream_health` heartbeat/stall-detection module — one `StreamHealth` per `Watcher`, while the watchdog and main-loop recovery stay in `engine`),
   the packaged mode engines
   `dca/` (including internal `sell_fallback.py`, the durable limit-to-market
   fallback used only by `dca/order_lifecycle.py`) and
