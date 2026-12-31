@@ -33,6 +33,9 @@ if TYPE_CHECKING:
     from service.strategies.capability import (
         get_strategy_support_error as get_strategy_support_error,
     )
+    from service.strategies.capability import (
+        get_supported_public_builtin_strategies as get_supported_public_builtin_strategies,
+    )
     from service.strategies.catalog import BUILTIN_STRATEGIES as BUILTIN_STRATEGIES
     from service.strategies.catalog import (
         BUILTIN_STRATEGY_BY_SLUG as BUILTIN_STRATEGY_BY_SLUG,
@@ -127,6 +130,7 @@ __all__ = [
     "get_strategy_detail",
     "get_strategy_min_history_candles",
     "get_strategy_support_error",
+    "get_supported_public_builtin_strategies",
     "graph_history",
     "indicator_history",
     "indicator_series",
@@ -168,6 +172,7 @@ _LAZY_EXPORTS = {
     "get_strategy_detail": "service.strategies.persistence",
     "get_strategy_min_history_candles": "service.strategies.capability",
     "get_strategy_support_error": "service.strategies.capability",
+    "get_supported_public_builtin_strategies": "service.strategies.capability",
     "graph_history": "service.strategies.conditions",
     "indicator_history": "service.strategies.conditions",
     "indicator_series": "service.strategies.conditions",

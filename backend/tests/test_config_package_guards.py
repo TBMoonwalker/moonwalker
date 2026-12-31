@@ -313,7 +313,7 @@ _CONFIG_MEMBERS = frozenset(
 # Member modules of the signals package; importing one by name from the
 # package itself (``from service.signals import settings``) is a deep import.
 _SIGNALS_MEMBERS = frozenset(
-    {"admission", "csv_import", "filter", "runner", "settings"}
+    {"admission", "csv_import", "discovery", "filter", "runner", "settings"}
 )
 
 
@@ -756,10 +756,11 @@ def test_import_order_config_then_signals_keeps_single_config_handler(
         "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
         "from service.config import Config\n"
         "assert 'service.config.settings' in sys.modules\n"
-        # settings.py resolves the lazy signals export at import time, so
-        # exactly the settings owner may be loaded; no other member may be.
+        # settings.py resolves the lazy signals exports at import time, so
+        # exactly the settings and discovery owners may be loaded; no other
+        # member (in particular not runner) may be.
         "assert sorted(n for n in sys.modules if n.startswith('service.signals.')) "
-        "== ['service.signals.settings']\n"
+        "== ['service.signals.discovery', 'service.signals.settings']\n"
         + _signal_settings_write_identity_checks()
         + _CONFIG_HANDLER_ASSERTION
         + "print('config-first-signals')\n",
@@ -828,3 +829,190 @@ def test_deep_signals_imports_catches_member_by_name() -> None:
         )
         == []
     )
+
+
+# Phase 6k: runtime-metadata discovery lives in the owners, not Config.
+# strategies/capability.py selects the supported public built-ins and
+# signals/discovery.py scans backend/signals/; Config reaches both only
+# through the lazy public surfaces.
+_DISCOVERY_EXPORTS = (
+    ("service.signals", "discover_signal_plugins", "service.signals.discovery"),
+    (
+        "service.strategies",
+        "get_supported_public_builtin_strategies",
+        "service.strategies.capability",
+    ),
+)
+
+_STRATEGIES_MEMBERS = frozenset(
+    {
+        "catalog",
+        "capability",
+        "charts",
+        "conditions",
+        "ir",
+        "persistence",
+        "presets",
+        "runtime",
+    }
+)
+
+
+def _discovery_identity_checks() -> str:
+    checks = "\n".join(
+        (
+            f"_exported = getattr({package}, {name!r})\n"
+            f"assert _exported is getattr(import_module({owner!r}), {name!r}), {name!r}\n"
+            f"assert _exported.__module__ == {owner!r}, {name!r}"
+        ).rstrip("\n")
+        for package, name, owner in _DISCOVERY_EXPORTS
+    )
+    return "import service.signals\nimport service.strategies\n" + checks + "\n"
+
+
+def _deep_strategies_imports(path: Path, tree: ast.Module) -> list[str]:
+    """List ``service.strategies.<member>`` imports in one production file."""
+    offenders: list[str] = []
+    relative = path.relative_to(BACKEND_DIR).as_posix()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = _resolved_import_module(node, path)
+            if module and module.startswith("service.strategies."):
+                offenders.append(f"{relative}: from {module} import ...")
+            elif module == "service.strategies":
+                for alias in node.names:
+                    if alias.name in _STRATEGIES_MEMBERS:
+                        offenders.append(
+                            f"{relative}: from service.strategies import {alias.name} ..."
+                        )
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("service.strategies."):
+                    offenders.append(f"{relative}: import {alias.name}")
+    return offenders
+
+
+def test_discovery_helpers_resolve_lazily(tmp_path: Path) -> None:
+    """Each Phase 6k export resolves to its owner module on access."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.signals\n"
+        "import service.strategies\n"
+        "assert not [n for n in sys.modules if n.startswith('service.signals.')]\n"
+        "assert not [n for n in sys.modules if n.startswith('service.strategies.')]\n"
+        + _discovery_identity_checks()
+        + "print('discovery-resolved')\n",
+        tmp_path,
+    )
+    assert stdout == "discovery-resolved"
+
+
+def test_import_order_discovery_then_config_keeps_single_config_handler(
+    tmp_path: Path,
+) -> None:
+    """Resolving both discovery helpers first must not break Config's handler."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        + _discovery_identity_checks()
+        + "assert 'service.signals.discovery' in sys.modules\n"
+        + "assert 'service.strategies.capability' in sys.modules\n"
+        + "assert 'service.signals.runner' not in sys.modules\n"
+        + "from service.config import Config\n"
+        + "from service.config.settings import Config as SettingsConfig\n"
+        + "assert Config is SettingsConfig\n"
+        + _CONFIG_HANDLER_ASSERTION
+        + "print('discovery-first')\n",
+        tmp_path,
+    )
+    assert stdout == "discovery-first"
+
+
+def test_import_order_config_then_discovery_keeps_single_config_handler(
+    tmp_path: Path,
+) -> None:
+    """Config first loads both discovery owners; the helpers still resolve."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.config\n"
+        "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
+        "from service.config import Config\n"
+        "assert 'service.config.settings' in sys.modules\n"
+        "assert sorted(n for n in sys.modules if n.startswith('service.signals.')) "
+        "== ['service.signals.discovery', 'service.signals.settings']\n"
+        "assert sorted(n for n in sys.modules if n.startswith('service.strategies.')) "
+        "== ['service.strategies.capability', 'service.strategies.catalog']\n"
+        + _discovery_identity_checks()
+        + _CONFIG_HANDLER_ASSERTION
+        + "print('config-first-discovery')\n",
+        tmp_path,
+    )
+    assert stdout == "config-first-discovery"
+
+
+def test_discovery_import_loads_no_runner_or_config(tmp_path: Path) -> None:
+    """signals/discovery is independent of runner (Config) by construction."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from service.signals.discovery import discover_signal_plugins\n"
+        "assert discover_signal_plugins()\n"
+        "assert 'service.signals.runner' not in sys.modules\n"
+        "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
+        "print('discovery-isolated')\n",
+        tmp_path,
+    )
+    assert stdout == "discovery-isolated"
+
+
+def test_config_members_import_discovery_only_through_public_surface() -> None:
+    """Phase 6k: no service/config module may import discovery deep.
+
+    Value: protects=the Phase 6k public-surface boundary against reverting
+        the settings.py discovery imports to deep
+        ``service.signals.discovery`` or ``service.strategies.capability``
+        paths; fails_when=any config member imports a signals or
+        strategies member (absolute or relative); why_new=the discovery
+        helpers moved in Phase 6k, so the deep paths are new revert
+        surface; seam=none (AST only); no_claim=runtime behavior (the
+        fresh-process probes pin that separately).
+    """
+    offenders: list[str] = []
+    for path in sorted((BACKEND_DIR / "service" / "config").glob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        offenders.extend(_deep_signals_imports(path, tree))
+        offenders.extend(_deep_strategies_imports(path, tree))
+    assert not offenders, (
+        "config members must use the service.signals and service.strategies "
+        "public surfaces: " + "; ".join(offenders)
+    )
+
+
+def test_deep_strategies_imports_catches_member_by_name() -> None:
+    """``from service.strategies import capability`` is a deep import too."""
+    fake = BACKEND_DIR / "service" / "config" / "_guard_probe.py"
+    assert _deep_strategies_imports(
+        fake, ast.parse("from service.strategies import capability\n")
+    ) == [
+        "service/config/_guard_probe.py: from service.strategies import capability ..."
+    ]
+    assert (
+        _deep_strategies_imports(
+            fake,
+            ast.parse(
+                "from service.strategies import get_supported_public_builtin_strategies\n"
+            ),
+        )
+        == []
+    )
+    assert _deep_strategies_imports(
+        fake,
+        ast.parse(
+            "from ..strategies.capability import get_supported_public_builtin_strategies\n"
+        ),
+    ) == [
+        "service/config/_guard_probe.py: from service.strategies.capability import ..."
+    ]

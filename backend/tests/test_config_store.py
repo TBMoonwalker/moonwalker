@@ -415,45 +415,121 @@ async def test_config_load_all_replaces_snapshot_from_db(tmp_path, monkeypatch) 
     await Tortoise.close_connections()
 
 
-def test_config_discovers_runtime_metadata_relative_to_backend_root(
+@pytest.mark.asyncio
+async def test_config_load_all_discovers_runtime_metadata_from_outside_checkout(
     tmp_path, monkeypatch
 ) -> None:
+    """Phase 6k: both discovery lists refresh through public reads on load.
+
+    The scan is anchored to backend/, not the working directory, and
+    discovery writes nothing to AppConfig.
+    """
     monkeypatch.chdir(tmp_path)
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
 
     config = Config()
+    await config.load_all()
 
-    strategies = config._Config__get_strategies()
-    signal_plugins = config._Config__get_filenames_in_directory("signals")
+    assert config.snapshot()["strategies"] == [
+        "regime_accumulation",
+        "ema_down",
+        "ema20_swing",
+        "ema20_swing_reverse",
+        "ema_low",
+        "ema_swing",
+        "bollinger_buy",
+    ]
+    assert config.snapshot()["signal_plugins"] == [
+        "asap",
+        "csv_signal",
+        "sym_signals",
+        "websocket_signal",
+    ]
+    assert config.get("strategies") == config.snapshot()["strategies"]
+    assert config.get("signal_plugins") == config.snapshot()["signal_plugins"]
+    # Public reads are defensive copies: mutating one must not leak back.
+    config.get("signal_plugins").append("mutated")
+    config.snapshot()["strategies"].append("mutated")
+    assert "mutated" not in config.get("signal_plugins")
+    assert "mutated" not in config.get("strategies")
+    assert (
+        await model.AppConfig.filter(key__in=("strategies", "signal_plugins")).exists()
+        is False
+    )
 
-    assert "ema20_swing" in strategies
-    assert "ema20_swing_reverse" in strategies
-    assert "ema_swing" in strategies
-    assert "ema_swing_reverse" not in strategies
-    assert "asap" in signal_plugins
+    await Tortoise.close_connections()
 
 
-def test_config_directory_scan_wraps_oserror(monkeypatch) -> None:
+@pytest.mark.asyncio
+async def test_config_keyed_reload_refreshes_discovery_metadata(
+    tmp_path, monkeypatch
+) -> None:
+    """A nonempty keyed reload refreshes both lists through the new owners."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    await model.AppConfig.create(key="timezone", value="UTC", value_type="str")
     config = Config()
+    await config.load_all()
+    assert config.get("signal_plugins")
 
-    def fail_walk(*_args, **_kwargs):
-        raise OSError("disk failure")
+    monkeypatch.setattr(
+        config_module, "get_supported_public_builtin_strategies", lambda: ["patched"]
+    )
+    monkeypatch.setattr(
+        config_module, "discover_signal_plugins", lambda: ["patched_plugin"]
+    )
+    await config.reload(["timezone"])
 
-    monkeypatch.setattr(config_module.os, "walk", fail_walk)
+    assert config.get("timezone") == "UTC"
+    assert config.get("strategies") == ["patched"]
+    assert config.get("signal_plugins") == ["patched_plugin"]
 
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_failed_discovery_does_not_publish_half_refreshed_metadata(
+    tmp_path, monkeypatch
+) -> None:
+    """A failed scan leaves the previous metadata pair in place."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    await model.AppConfig.create(key="timezone", value="UTC", value_type="str")
+    config = Config()
+    await config.load_all()
+    strategies_before = config.get("strategies")
+    plugins_before = config.get("signal_plugins")
+
+    monkeypatch.setattr(
+        config_module, "get_supported_public_builtin_strategies", lambda: ["patched"]
+    )
+
+    def fail_discovery() -> list[str]:
+        raise IOError("disk failure")
+
+    monkeypatch.setattr(config_module, "discover_signal_plugins", fail_discovery)
     with pytest.raises(IOError, match="disk failure"):
-        config._Config__get_filenames_in_directory("signals")
+        await config.reload(["timezone"])
 
+    assert config.get("strategies") == strategies_before
+    assert config.get("signal_plugins") == plugins_before
 
-def test_config_directory_scan_propagates_unexpected_errors(monkeypatch) -> None:
-    config = Config()
-
-    def fail_walk(*_args, **_kwargs):
-        raise TypeError("unexpected walker bug")
-
-    monkeypatch.setattr(config_module.os, "walk", fail_walk)
-
-    with pytest.raises(TypeError, match="unexpected walker bug"):
-        config._Config__get_filenames_in_directory("signals")
+    await Tortoise.close_connections()
 
 
 def test_should_persist_config_value_matches_existing_semantics() -> None:

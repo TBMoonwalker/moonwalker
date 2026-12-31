@@ -61,6 +61,7 @@ MEMBERS = {
         "signals.settings",
         "signals.csv_import",
         "signals.filter",
+        "signals.discovery",
     ],
     "strategies": [
         "strategies.catalog",
@@ -573,6 +574,25 @@ def test_exception_replacement() -> None:
                 )
             }
         )
+
+
+def test_signals_discovery_is_stdlib_only_and_config_uses_owners() -> None:
+    """Phase 6k: discovery imports nothing first-party; Config uses the owners.
+
+    Value: protects=``signals/discovery.py`` from growing a first-party
+        dependency (in particular on runner/Config, which would make the
+        Config metadata refresh circular), and pins the changed module
+        pairs: config now reaches strategies only via capability, not
+        via the catalog it used to import directly;
+        fails_when=discovery gains a first-party edge or config reverts
+        to importing PUBLIC_BUILTIN_SLUGS/filter_supported_strategies;
+        seam=none (AST only, against the real inventory).
+    """
+    edges = _graph(BACKEND)
+    assert not [edge for edge in edges if edge[0] == "service.signals.discovery"]
+    assert ("service.config.settings", "service.signals.discovery") in edges
+    assert ("service.config.settings", "service.strategies.capability") in edges
+    assert ("service.config.settings", "service.strategies.catalog") not in edges
 
 
 def test_missing_member() -> None:

@@ -148,8 +148,8 @@ trigger trade validation.
 
 The plugins in `backend/signals/` are loaded dynamically by name
 (`signals.<signal_name>`) through the plugin runner in
-[signals/runner.py](../backend/service/signals/runner.py). Shared
-admission, entry sizing, settings validation, CSV import, and market
-filtering live in the `service.signals` package and are reached through
+[signals/runner.py](../backend/service/signals/runner.py). Shared admission, entry sizing, settings validation, CSV import,
+plugin-file discovery, and market filtering live in the `service.signals`
+package and are reached through
 its lazy public surface; see
 [signal admission](explanation-signal-admission.md).

@@ -1,9 +1,12 @@
+import pytest
+from service.marketdata import Indicators
 from service.strategies.capability import (
     filter_supported_strategies,
     get_configured_strategy_history_lookback_days,
     get_configured_strategy_min_history_candles,
     get_strategy_min_history_candles,
     get_strategy_support_error,
+    get_supported_public_builtin_strategies,
 )
 
 
@@ -19,6 +22,36 @@ def test_unsupported_strategy_reports_missing_indicator_methods() -> None:
     error = get_strategy_support_error("unknown_strategy")
     assert error is not None
     assert "not registered" in error
+
+
+def test_get_supported_public_builtin_strategies_returns_catalog_order() -> None:
+    """Phase 6k: the Config metadata list is the supported public built-ins."""
+    assert get_supported_public_builtin_strategies() == [
+        "regime_accumulation",
+        "ema_down",
+        "ema20_swing",
+        "ema20_swing_reverse",
+        "ema_low",
+        "ema_swing",
+        "bollinger_buy",
+    ]
+
+
+def test_get_supported_public_builtin_strategies_returns_a_fresh_list() -> None:
+    """Mutating one result must not affect the next call."""
+    first = get_supported_public_builtin_strategies()
+    first.append("mutated")
+    second = get_supported_public_builtin_strategies()
+    assert "mutated" not in second
+    assert first is not second
+
+
+def test_get_supported_public_builtin_strategies_recomputes_when_capability_is_lost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Losing calculate_ema drops every EMA-dependent built-in, recomputed live."""
+    monkeypatch.setattr(Indicators, "calculate_ema", None)
+    assert get_supported_public_builtin_strategies() == ["regime_accumulation"]
 
 
 def test_filter_supported_strategies_removes_unsupported_entries() -> None:
