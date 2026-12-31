@@ -39,6 +39,13 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Strategy and signal-plugin discovery now live with their owners.** The
+  supported built-in strategy list is selected in
+  `service/strategies/capability.py` and signal plugin files are discovered
+  in the new `service/signals/discovery.py`, both behind their packages'
+  lazy public surfaces. `Config` still refreshes both lists together
+  before one metadata write, so their order, contents and visibility are
+  unchanged, and a failed scan still publishes no half-refreshed metadata.
 - **The signal-settings type check now lives with the signals package.** The
   write-time check that rejected a non-`str` type tag for `signal_settings`
   inside `Config` now lives in `service/signals/settings.py`, behind the
