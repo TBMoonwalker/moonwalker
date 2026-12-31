@@ -137,8 +137,8 @@ backend/
       data.py  data_timeframes.py
       indicators.py  enrichment.py
       housekeeper.py  live_candles.py
-    orchestration/                      market-event → trade-action loop (5 modules + lazy surface, Phase 5f; Phase 6m added stream_health; D5)
-      engine.py  queue.py  runtime.py  stream_health.py  tasks.py
+    orchestration/                      market-event → trade-action loop (6 modules + lazy surface, Phase 5f; Phase 6m added stream_health, Phase 6n added history_warmup; D5)
+      engine.py  history_warmup.py  queue.py  runtime.py  stream_health.py  tasks.py
     signals/                            signal intake (6 modules + lazy surface, Phase 5c; Phase 6k added discovery.py)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
       discovery.py
@@ -369,6 +369,7 @@ name confirmed at slice time or earlier by the user.
 | `watcher_runtime.py` (150) | `orchestration/runtime.py` |
 | `watcher_tasks.py` (84) | `orchestration/tasks.py` |
 | — (new, Phase 6m) | `orchestration/stream_health.py` (per-instance `StreamHealth` heartbeat state and stall detection; internal, not exported) |
+| — (new, Phase 6n) | `orchestration/history_warmup.py` (per-instance `HistoryWarmup` BTC pulse and active-trade strategy history warmup; internal, not exported) |
 
 **D5 target.** Only the composition root imports orchestration. The
 orchestrator reads market data and coordinates the trading contexts.
@@ -406,8 +407,26 @@ restarts symbol tasks after a stall. `StreamHealth` stays internal —
 watcher code. The package guards pin the new member, both import orders
 and import-time side effects; no coverage floor was added (the engine
 had none). Remaining Watcher work stays in `engine.py` for separate
-slices: history warmup, target selection, queue workers, live-candle
-snapshots and trading decisions.
+slices: target selection, queue workers, live-candle snapshots and
+trading decisions.
+
+**Phase 6n — Watcher history warmup (second Watcher-split slice).** BTC
+pulse and active-trade strategy history warmup moved out of `engine.py`
+into the internal `orchestration/history_warmup.py`: one
+`HistoryWarmup` per `Watcher` owns the BTC deduplication key and both
+warmup task references, plus scheduling, backfill, startup waits and
+the strategy health check. The trade reader, current-config access,
+current-timeframe access and watcher logger are supplied explicitly;
+it imports no watcher code and creates no runtime state. Startup
+order, data requests, reload behavior and cancellation are unchanged:
+each startup wait has its own 25-second timeout, the BTC wait cancels
+its task on timeout while the strategy wait is shielded so warmup
+keeps running in the background, and shutdown clears, cancels and
+awaits both tasks in their existing order. `HistoryWarmup` stays
+internal — `Watcher` remains the sole public orchestration export —
+and the package guards pin the new member, both import orders and
+import-time side effects; no coverage floor was added (the engine
+had none).
 
 **Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
 `analytics/replay.py` no longer import `watcher_runtime`. Both read through
@@ -1046,8 +1065,10 @@ contain multiple slices; the TODO entries schedule them.
    scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package; Phase 6m extracted the heartbeat
-  state into `orchestration/stream_health.py`, leaving the watchdog,
-  recovery and task supervision in `engine.py` for later slices),
+  state into `orchestration/stream_health.py` and Phase 6n extracted
+  history warmup into `orchestration/history_warmup.py`, leaving the
+  watchdog, recovery and task supervision in `engine.py` for later
+  slices),
   `Exchange`
   (`orders/exchange/`), `Database` (`infra/`), `Trades` (`ledger/`),
   `DcaOrderLifecycle` (`dca/`, 57 methods / 4,092 LOC, ★73).

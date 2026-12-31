@@ -378,7 +378,7 @@ def test_merged_helpers_consumers_first_import(tmp_path: Path) -> None:
     """Phase 6e: consumers importing first still share one ``data`` module.
 
     Value: protects=accumulation exchange, analytics backtest, replay
-    indicators and the orchestration engine from binding merged helpers
+    indicators and the orchestration history warmup from binding merged helpers
     from different modules (or stale retired paths) depending on import
     order; replay resolves ``rows_to_dataframe`` and
     ``resample_ohlcv_data`` lazily through the public surface, so the
@@ -407,6 +407,7 @@ def test_merged_helpers_consumers_first_import(tmp_path: Path) -> None:
         "import service.accumulation.exchange as accumulation_exchange\n"
         "import service.analytics.backtest as backtest\n"
         "import service.orchestration.engine as engine\n"
+        "import service.orchestration.history_warmup as warmup_module\n"
         "import service.marketdata\n"
         "import service.marketdata.data as data_module\n"
         "assert accumulation_exchange.HistorySyncWindow is "
@@ -418,7 +419,7 @@ def test_merged_helpers_consumers_first_import(tmp_path: Path) -> None:
         "data_module.rows_to_dataframe\n"
         "assert service.marketdata.resample_ohlcv_data is "
         "data_module.resample_ohlcv_data\n"
-        "assert engine.Data is data_module.Data\n"
+        "assert warmup_module.Data is data_module.Data\n"
         + "".join(
             f"assert {retired!r} not in sys.modules\n"
             for retired in _RETIRED_MARKETDATA_MODULES

@@ -860,9 +860,11 @@ async def test_watch_tickers_drains_reclaim_after_watchdog_fires(monkeypatch) ->
         events.append("reload")
         watcher.exchange = None
 
-    watcher._await_btc_warmup_if_needed = types.MethodType(fake_await_warmup, watcher)
-    watcher._await_strategy_history_warmup_if_needed = types.MethodType(
-        fake_await_warmup, watcher
+    watcher._history_warmup.await_btc_warmup_if_needed = types.MethodType(
+        fake_await_warmup, watcher._history_warmup
+    )
+    watcher._history_warmup.await_strategy_history_warmup_if_needed = types.MethodType(
+        fake_await_warmup, watcher._history_warmup
     )
     watcher._refresh_symbol_targets_from_trades = types.MethodType(
         fake_refresh, watcher

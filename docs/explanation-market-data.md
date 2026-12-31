@@ -13,6 +13,7 @@ For troubleshooting missing history see
 [diagnose market data](howto-diagnose-market-data.md); for the exchange fetch
 layer see [exchange reference](reference-exchange.md). Implementation:
 [orchestration/engine.py](../backend/service/orchestration/engine.py),
+[orchestration/history_warmup.py](../backend/service/orchestration/history_warmup.py),
 [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py),
 [orchestration/runtime.py](../backend/service/orchestration/runtime.py),
 [orchestration/queue.py](../backend/service/orchestration/queue.py),
@@ -136,9 +137,14 @@ stamps and returns stall evidence, while the watchdog loop and reclaim in
 
 Rapid config changes are coalesced through `_drain_exchange_reloads`, so a
 burst of saves produces one client rebuild. At startup two warmups run as
-background tasks, awaited up to 25 s: BTC-pulse history (skipped when ≥120
-rows exist) and active-trade strategy history. A warmup task cancelled by a
-reload does not cancel watcher startup (shielded).
+background tasks, awaited up to 25 s each: BTC-pulse history (skipped when
+≥120 rows exist) and active-trade strategy history. Both warmups live in
+`orchestration/history_warmup.py` (Phase 6n): one internal `HistoryWarmup`
+per `Watcher` owns the BTC deduplication key and both tasks, driven by
+`engine` in the original order. Only the strategy wait uses
+`asyncio.shield`: on timeout the BTC wait cancels its task, while strategy
+warmup keeps running in the background. A warmup task cancelled by a
+reload does not cancel watcher startup.
 
 ## Data sync: completing the history
 
@@ -213,6 +219,7 @@ siblings directly and tests use deep paths.
 | Boundary | Main implementation |
 | --- | --- |
 | Streams, watchdog, reclaim | [orchestration/engine.py](../backend/service/orchestration/engine.py) |
+| History warmup (BTC pulse, active-trade strategy) | [orchestration/history_warmup.py](../backend/service/orchestration/history_warmup.py) |
 | Heartbeat state, stall detection | [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py) |
 | Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
 | Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
