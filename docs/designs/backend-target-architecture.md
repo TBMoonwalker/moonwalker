@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`, and Phase 6i moves the entry-mode input checks into `accumulation/config.py` behind a lazy `service.accumulation` public surface. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`, and Phase 6i moves the entry-mode input checks into `accumulation/config.py` behind a lazy `service.accumulation` public surface, and Phase 6j moves the `signal_settings` write-time type check into `signals/settings.py` behind a lazy `service.signals` public surface. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -242,11 +242,23 @@ generic parsing, storage, revisions, cache and notifications; the
 `accumulation` ↔ `config` two-way pair is preserved and `EXCEPTIONS`
 stays empty. The guards live in `backend/tests/test_config_package_guards.py`
 (fresh-process import-order probes and a no-deep-import AST check for
-`service/config/`).
+`service/config/`). Phase 6j moved the write-time type check for
+`signal_settings` from `Config.__build_update_action` into
+`backend/service/signals/settings.py` (158 LOC, ★72 branch floor):
+`serialize_typed_signal_settings` rejects a non-`str` type tag with the
+historical `signal_settings must use config type 'str'.` message and
+otherwise delegates once to the one-argument `serialize_signal_settings`
+(migration rows keep using that serializer directly). `Config` still
+dispatches on the exact key after `should_persist_config_value`, so
+clearing values (null, empty string, empty dict) bypass the tag check
+regardless of type; stored bytes, error distinction, revisions and
+post-commit publication are unchanged. The `config` ↔ `signals` two-way
+pair is preserved (two config → signals module pairs and three in
+reverse) and `EXCEPTIONS` stays empty.
 
 | Source (LOC) | Target |
 |---|---|
-| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 834 LOC after Phase 6i) |
+| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 832 LOC after Phase 6j) |
 | `config_contract.py` (178) | `config/contract.py` |
 | `config_views.py` (363) | `config/views.py` |
 | `config_persistence.py` (17) + `config_runtime_store.py` (90) | `config/persistence.py` (consolidated) |
@@ -364,12 +376,15 @@ the modules below (four 1:1; `admission` gains the
 name; the ★77 branch floor migrated from
 `backend/service/signal_runtime.py` to
 `backend/service/signals/admission.py`). The lazy `service.signals`
-public surface (36 curated names: the plugin `runner`, admission and
+public surface (37 curated names: the plugin `runner`, admission and
 entry-sizing helpers, the signal-settings contract, the CSV importer,
 and `Filter`) is the only import path production code outside the
 context may use — the fresh-process resolution probes and the
 public-surface-only AST check live in
-`backend/tests/test_signal_package_guards.py`. The four plugins stay
+`backend/tests/test_signal_package_guards.py`. Phase 6j added
+`serialize_typed_signal_settings` to `signals/settings.py` (158 LOC,
+★72 branch floor), the write-time `str`-tag check `Config` calls for
+persisted `signal_settings` updates. The four plugins stay
 under `backend/signals/` and keep dynamic loading via
 `signals.<signal_name>`. Accumulation entry shares the one admission
 lock and reservation set through the `pending_admission_boundary()`
@@ -383,7 +398,7 @@ recheck through activation staging); the lock and set stay private to
 |---|---|
 | `signal.py` (302) | `signals/runner.py` |
 | `signal_runtime.py` (736) ★77 | `signals/admission.py` |
-| `signal_settings.py` (143) | `signals/settings.py` |
+| `signal_settings.py` (143) | `signals/settings.py` (158 LOC; Phase 6j typed write helper, ★72) |
 | `csv_signal_import.py` (400) | `signals/csv_import.py` |
 | `filter.py` (88) | `signals/filter.py` |
 
@@ -797,8 +812,10 @@ between contexts and need not be a Python import cycle.
   no longer imports entry. Review `database` → `analytics/replay` in the
   Phase 6 database split.
 - **Configuration.** Phase 6i moved the entry-mode input checks to
-  `accumulation/config.py`; strategy/signal serialization remains Phase 6
-  work. Include `config/views.py` → `dca.recovery_sizing` in that review.
+  `accumulation/config.py` and Phase 6j moved the `signal_settings`
+  write-time type check to `signals/settings.py`; strategy serialization
+  and plugin/strategy discovery remain Phase 6 work. Include
+  `config/views.py` → `dca.recovery_sizing` in that review.
 
 ## Guard tests (per phase)
 
@@ -942,8 +959,10 @@ contain multiple slices; the TODO entries schedule them.
   splits inside the packages: `Config` (`config/` —
   mode-aware validation moves to the mode contexts, signal/strategy
   serialization to theirs, `Config` remains the pure settings provider;
-  32 methods / 834 LOC / ★72 after Phase 6i moved the entry-mode input
-   checks to `accumulation/config.py` (★72), scheduled 2026-12-19), `Watcher`
+  32 methods / 832 LOC / ★72 after Phase 6i moved the entry-mode input
+   checks to `accumulation/config.py` (★72) and Phase 6j moved the
+   `signal_settings` type check to `signals/settings.py` (★72),
+   scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package), `Exchange`
   (`orders/exchange/`), `Database` (`infra/`), `Trades` (`ledger/`),
