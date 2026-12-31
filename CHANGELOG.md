@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Watcher heartbeat and stall detection now live in their own module.**
+  The heartbeat clocks and stall detection that decide when a silent
+  exchange stream is rebuilt now live in `service/orchestration/stream_health.py`,
+  one tracker per watcher. The timing, warnings and recovery order are
+  unchanged, and the watcher remains the only place that rebuilds the
+  exchange client and restarts symbol tasks.
 - **Recovery ATR timeframe resolution now lives in the shared trading module.**
   The helper that picks the ATR candle interval for recovery safety orders
   now lives in `service/trading/recovery_sizing.py`, behind the lazy

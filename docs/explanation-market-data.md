@@ -13,6 +13,7 @@ For troubleshooting missing history see
 [diagnose market data](howto-diagnose-market-data.md); for the exchange fetch
 layer see [exchange reference](reference-exchange.md). Implementation:
 [orchestration/engine.py](../backend/service/orchestration/engine.py),
+[orchestration/stream_health.py](../backend/service/orchestration/stream_health.py),
 [orchestration/runtime.py](../backend/service/orchestration/runtime.py),
 [orchestration/queue.py](../backend/service/orchestration/queue.py),
 [orchestration/tasks.py](../backend/service/orchestration/tasks.py),
@@ -125,7 +126,11 @@ watchdog answers that with two thresholds:
 Reclaim rebuilds the ccxt-pro client, cancels the symbol's tasks, and respawns
 them — running **only in the main loop**, the single writer of `symbol_tasks`.
 Per-symbol reconnects back off from 5 s, doubling to a 60 s cap. Heartbeats are
-stamped on every stream read (both modes) and reconciled on task sync.
+stamped on every stream read (both modes) and reconciled on task sync. The
+heartbeat clocks live in `orchestration/stream_health.py` (Phase 6m): one
+internal `StreamHealth` per `Watcher` owns the per-symbol and collective
+stamps and returns stall evidence, while the watchdog loop and reclaim in
+`engine.py` act on it.
 
 ## Config reloads and warmups
 
@@ -208,6 +213,7 @@ siblings directly and tests use deep paths.
 | Boundary | Main implementation |
 | --- | --- |
 | Streams, watchdog, reclaim | [orchestration/engine.py](../backend/service/orchestration/engine.py) |
+| Heartbeat state, stall detection | [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py) |
 | Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
 | Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
 | Worker/symbol task sync | [orchestration/tasks.py](../backend/service/orchestration/tasks.py) |

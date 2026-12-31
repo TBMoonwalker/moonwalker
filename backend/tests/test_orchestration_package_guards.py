@@ -14,7 +14,8 @@ fails_when=service/orchestration/__init__.py regrows an eager first-party
     context, another production module starts importing orchestration,
     or a probe passes green under PYTHONOPTIMIZE;
 why_new=Phase 5f moved the four flat watcher modules into
-    service/orchestration/; the context guard pins the static import
+    service/orchestration/ (Phase 6m added the internal
+    stream_health member); the context guard pins the static import
     graph, but no test pinned the package surface or the
     public-surface-only boundary for cross-context callers, mirroring
     the dedicated guards for config, marketdata, signals, strategies,
@@ -51,7 +52,9 @@ EXPECTED_OWNERS = {
 # Member modules of the orchestration package; importing one by name
 # from the package itself (``from service.orchestration import engine``)
 # is a deep import.
-_ORCHESTRATION_MEMBERS = frozenset({"engine", "queue", "runtime", "tasks"})
+_ORCHESTRATION_MEMBERS = frozenset(
+    {"engine", "queue", "runtime", "stream_health", "tasks"}
+)
 
 _OLD_FLAT_MODULES = (
     "service.watcher",
@@ -129,12 +132,12 @@ def test_public_surface_access_loads_only_the_engine_and_its_siblings(
     """Accessing ``Watcher`` loads the engine and its sibling modules.
 
     Value: protects=the lazy surface against an eager cascade beyond
-        the engine's own imports; ``engine`` imports its three
-        siblings (queue, runtime, tasks), so exactly those four member
-        modules may appear; fails_when=accessing ``Watcher`` loads
-        additional member modules or the value stops resolving;
-        seam=none (fresh-process probe); no_claim=runtime behavior
-        beyond the import inventory.
+        the engine's own imports; ``engine`` imports its four
+        siblings (queue, runtime, stream_health, tasks), so exactly
+        those five member modules may appear; fails_when=accessing
+        ``Watcher`` loads additional member modules or the value stops
+        resolving; seam=none (fresh-process probe); no_claim=runtime
+        behavior beyond the import inventory.
     """
     stdout = _run_probe(
         "import sys\n"
@@ -149,7 +152,8 @@ def test_public_surface_access_loads_only_the_engine_and_its_siblings(
     )
     assert stdout == (
         "['service.orchestration.engine', 'service.orchestration.queue', "
-        "'service.orchestration.runtime', 'service.orchestration.tasks']"
+        "'service.orchestration.runtime', 'service.orchestration.stream_health', "
+        "'service.orchestration.tasks']"
     )
 
 
@@ -333,6 +337,86 @@ def test_member_modules_import_cleanly(tmp_path: Path) -> None:
         "print('members resolved')\n"
     )
     assert _run_probe(probe, tmp_path) == "members resolved"
+
+
+def test_stream_health_imports_without_loading_engine(tmp_path: Path) -> None:
+    """The heartbeat module must not pull the Watcher engine in.
+
+    Value: protects=Phase 6m's extraction from re-coupling heartbeat
+        state to the engine: ``stream_health`` imports only the
+        marketdata timeframe conversion, so a fresh import loads
+        neither ``engine`` nor any other orchestration member;
+        fails_when=stream_health imports the engine (or a member
+        that does); seam=none (fresh-process probe);
+        no_claim=heartbeat behavior (test_watcher_stream_watchdog.py).
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.orchestration.stream_health\n"
+        "from service.orchestration.stream_health import StreamHealth\n"
+        "assert StreamHealth is not None\n"
+        "assert 'service.orchestration.engine' not in sys.modules\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.orchestration.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.orchestration.stream_health']"
+
+
+def test_stream_health_and_engine_import_in_either_order(tmp_path: Path) -> None:
+    """Importing heartbeat first or engine first must resolve identically.
+
+    Value: protects=the internal stream_health -> engine arrow from
+        forming a module-level cycle when the heartbeat module is
+        imported directly (as tests do) before the engine; both
+        orders expose the same ``StreamHealth`` object;
+        fails_when=one order raises or yields a different class;
+        seam=none (fresh-process probes); no_claim=runtime behavior.
+    """
+    for first, second in (
+        ("service.orchestration.stream_health", "service.orchestration.engine"),
+        ("service.orchestration.engine", "service.orchestration.stream_health"),
+    ):
+        stdout = _run_probe(
+            "import importlib\n"
+            f"_first = importlib.import_module({first!r})\n"
+            f"_second = importlib.import_module({second!r})\n"
+            "assert _first is importlib.import_module(_first.__name__)\n"
+            "assert _second is importlib.import_module(_second.__name__)\n"
+            "print('import order ok')\n",
+            tmp_path,
+        )
+        assert stdout == "import order ok"
+
+
+def test_member_imports_create_one_watcher_handler_and_no_tasks(
+    tmp_path: Path,
+) -> None:
+    """Importing the members must not double-register logs or spawn tasks.
+
+    Value: protects=the ``watcher.log`` handler registration (the
+        engine creates its logger at import) from duplicating when
+        heartbeat state is imported alongside it, and import time
+        from starting any asyncio work; fails_when=the watcher
+        logger gains a second handler or an import leaves a task
+        running; seam=none (fresh-process probe inside asyncio.run);
+        no_claim=watcher behavior.
+    """
+    stdout = _run_probe(
+        "import asyncio\n"
+        "import logging\n"
+        "import service.orchestration.engine\n"
+        "import service.orchestration.stream_health\n"
+        "assert len(logging.getLogger('watcher').handlers) == 1\n"
+        "async def _check():\n"
+        "    assert len(asyncio.all_tasks()) == 1\n"
+        "asyncio.run(_check())\n"
+        "print('import side effects ok')\n",
+        tmp_path,
+    )
+    assert stdout == "import side effects ok"
 
 
 def test_production_paths_excludes_only_the_orchestration_context(
@@ -623,14 +707,15 @@ def test_orchestration_members_import_siblings_through_deep_absolute_paths() -> 
     """Internal members use deep absolute sibling paths, never the surface.
 
     Value: protects=the ``engine`` sibling imports (queue, runtime,
-        tasks) from drifting to the lazy public surface or to a
-        relative form, both of which still import cleanly and pass
-        the context and production-surface guards; fails_when=a
-        member imports ``service.orchestration`` itself, a sibling
-        relatively, or through ``service``, or the engine drops one
-        of its three sibling imports; seam=none (AST only over the
-        real member files); no_claim=runtime behavior (the behavior
-        tests exercise the moved modules directly).
+        stream_health, tasks) from drifting to the lazy public
+        surface or to a relative form, both of which still import
+        cleanly and pass the context and production-surface guards;
+        fails_when=a member imports ``service.orchestration``
+        itself, a sibling relatively, or through ``service``, or
+        the engine drops one of its four sibling imports;
+        seam=none (AST only over the real member files);
+        no_claim=runtime behavior (the behavior tests exercise the
+        moved modules directly).
     """
     offenders: list[str] = []
     for path in sorted((BACKEND_DIR / "service" / "orchestration").glob("*.py")):
@@ -658,6 +743,7 @@ def test_orchestration_members_import_siblings_through_deep_absolute_paths() -> 
     assert {
         "service.orchestration.queue",
         "service.orchestration.runtime",
+        "service.orchestration.stream_health",
         "service.orchestration.tasks",
     } <= deep_modules
 
