@@ -2,84 +2,95 @@
 
 ## Next up
 
-### Backend refactor Phase 6l — recovery ATR timeframe
+### Backend refactor Phase 6m — Watcher stream health
 
-**Implemented** on `codex/phase-6l-recovery-timeframe` from `5d2be2e2`
-(focused run: 406 tests passed — the 366-test baseline plus 40 added;
-full backend suite: 4,139 passed, 9 skipped; coverage ratchet passed
-with `trading/recovery_sizing.py` at 14/16 branch coverage and
-`dca/recovery_sizing.py` at 18/26 — the two moved branches are fully
-covered; neither module nor `config/views.py` carries a pinned floor;
-PR and merge record pending the ship step). This PR addresses the
-remaining Config dependency
-in the [migration plan](docs/designs/backend-target-architecture.md#migration-phases).
-Move `resolve_recovery_atr_timeframe` to the shared trading policy module
-so config views can resolve the ATR candle interval without loading DCA.
-Keep live and backtest interval selection identical to the current behavior.
+**Implemented** on `codex/phase-6m-watcher-stream-health` from
+`a43808de` (focused run: 231 tests passed — the 205-test baseline plus
+26 added; full backend suite: 4,165 passed, 9 skipped; coverage
+ratchet passed with `orchestration/stream_health.py` at 10/10 branches
+and `orchestration/engine.py` at 86/158 branches, versus 89/166
+before; PR and merge record pending the ship step). This first PR of
+the [Watcher split](docs/designs/backend-target-architecture.md#migration-phases)
+extracts heartbeat tracking and stall detection from
+`backend/service/orchestration/engine.py`. The exact timing, warnings
+and wake-ups that request recovery are preserved, and only the main
+Watcher loop rebuilds the exchange client and restarts symbol tasks
+after a stall.
 
-#### Phase 6l execution plan
+The watchdog coroutine, task supervision, exchange reload, reconnect
+backoff and shutdown stay in Watcher. History warmup, target selection,
+queue workers, live candle snapshots and trading decisions are left
+for separate work. `Watcher` remains the sole public orchestration
+export.
 
-1. [x] **Pin the existing behavior.** Add table-driven cases to
-   `test_dca_recovery_sizing.py` and `test_config_views.py` before moving
-   the helper. Compare `DcaRuntimeConfigView.from_config` with
-   `build_recovery_sizing_policy` on identical snapshots. Exercise the
-   explicit backtest override separately. Record the dependency matrix.
-2. [x] **Move one pure function.** Move the implementation from
-   `backend/service/dca/recovery_sizing.py` to
-   `backend/service/trading/recovery_sizing.py` alongside
-   `TRADING_ATR_TIMEFRAME` and `RecoverySizingPolicy`. Preserve the signature,
-   keyword-only override, string conversion and fallback order. Keep
-   policy construction, sizing, spacing, trigger and drift calculations
-   in DCA. Leave generic timeframe resolution and stored settings unchanged.
-3. [x] **Wire the lazy public API.** Add the resolver to `TYPE_CHECKING`,
-   `__all__` and `_LAZY_EXPORTS` in `service/trading/__init__.py`. Import it
-   from `service.trading` in `config/views.py` and `dca/recovery_sizing.py`.
-   Keep the DCA module's existing export as the same function object.
-   Update the expected exports and owners in `test_trading_package_guards.py`
-   for 42 names, up from 41.
-4. [x] **Prove the dependency is gone.** Remove only `("config", "dca")`
-   from `BIDIRECTIONAL` in `test_context_dependency_guards.py`. Assert
-   zero config → DCA imports, one config → trading import and preservation
-   of the three DCA → config imports. Keep trading independent and
-   `EXCEPTIONS` empty. In fresh processes verify resolving the config view
-   no longer loads `service.dca` or its members. Test DCA-first and
-   config-first imports for identity and absence of cycles.
-5. [x] **Verify and close the Config review.** Compare coverage for the
-   moved branches and run the full ratchet. Neither recovery module nor
-   `config/views.py` has a pinned floor. Preserve all existing thresholds.
-   Update the [current architecture](docs/explanation-backend-architecture.md),
-   target map, two-way dependency table and `AGENTS.md`. Record the
-   remaining config relationships with signals and accumulation. Run
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping. Record the
-   PR, merge SHA and green main checks before planning the Watcher split.
+#### Phase 6m execution plan
+
+1. [x] **Characterize the existing watchdog.** Extend
+   `test_watcher_stream_watchdog.py` before extraction. Use a controlled
+   monotonic clock and deterministic wake-ups. Record threshold equality,
+   first stale symbol, both silence checks firing in one tick, a pending
+   request, no tasks and cancellation during sleep. Assert warning order
+   and notification counts as well as the request flag.
+2. [x] **Extract heartbeat state.** Add an internal `StreamHealth` in
+   `orchestration/stream_health.py` with one instance per Watcher. Move
+   `_last_symbol_data_at`, `_last_stream_event_at`, activity stamps,
+   reconciliation and timeout calculations there. Pass current thresholds,
+   timeframe and task status at evaluation time. Keep the existing
+   `timeframe_to_seconds` conversion. Return stall evidence to the engine
+   without importing Watcher or owning exchange clients or tasks.
+3. [x] **Wire the existing loop.** Record symbol activity after successful
+   OHLCV and trade reads, including empty trade batches. Stamp collective
+   activity on event dequeue. Reconcile after symbol sync. Keep the
+   60-second polling default, `_reclaim_stream_requested`, logging and
+   `notify_symbol_update()` in the engine. Preserve both checks in a tick
+   even when the first requests recovery. Retarget private-state tests
+   without keeping two mutable copies of heartbeat data.
+4. [x] **Prove recovery through Watcher.** Exercise the real watchdog and
+   main-loop drain with a fake exchange and controlled tasks. Verify the
+   order of reload, symbol cancellation, heartbeat clearing, resync and
+   collective clock reset. Test normal and timeout loop paths, failed
+   reload, cancellation and shutdown. Keep the existing failure handling
+   and avoid live exchange calls.
+5. [x] **Guard the package.** Add `orchestration.stream_health` to
+   `test_context_dependency_guards.py` and update member and fresh-process
+   expectations in `test_orchestration_package_guards.py`. Check lazy
+   package import, both import orders, one `watcher.log` handler and no
+   tasks on import. Preserve D5 with `app.py` as the only external caller,
+   no new context cycles and zero exceptions. Compare the dependency matrix.
+6. [x] **Verify and document.** Compare coverage of the moved branches
+   and run the full ratchet. The engine has no pinned module floor.
+   Update the target map, [current architecture](docs/explanation-backend-architecture.md)
+   and `AGENTS.md`. Record remaining Watcher work. Before shipping run
+   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` and record the PR, merge
+   SHA and green main checks before the next slice.
 
 **Acceptance checks**
 
-- [x] Missing, null, blank, `trading`, `inherit` and `same_as_trading`
-  values of `dynamic_so_atr_timeframe` inherit the trading interval.
-  Cover mixed case and surrounding whitespace. An explicit `" 4H "`
-  returns `"4H"` even with a backtest override.
-- [x] For inherited values, a `2h` override beats a `30m` config timeframe.
-  An empty override falls through to `30m`. A whitespace-only override
-  wins before trimming and then falls back to `1h`. Missing or blank
-  inherited intervals also default to `1h`.
-- [x] Verify unchanged policy output, DCA snapshot values and backtest
-  results on existing fixtures. Keep the [configuration contract](docs/configuration.md)
-  and all recovery calculations unchanged.
+- [x] A live symbol is stale only when its age exceeds the larger of one
+  configured candle interval and the silence timeout (default 1,800 seconds).
+  Skip completed tasks and missing stamps. Test short, daily and weekly
+  candles, including a full seven days for `1w`. Preserve runtime changes.
+- [x] Collective silence triggers at equality. A pending request or empty
+  task map skips the tick. A single stalled feed can request recovery
+  while other feeds remain active. Detection never mutates the task map.
+- [x] Preserve retained timestamps, seed new symbols and prune dropped
+  ones. Verify fresh heartbeats after recovery, isolation across Watcher
+  instances and no change to queue processing or live OHLCV snapshots.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On the implemented tree, 406 tests passed (366 on `5d2be2e2`).
+On the implemented tree, 231 tests passed (205 on `a43808de`); the
+focused run covered 83/158 engine branches plus 10/10 in the new
+`stream_health.py`.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
-    -p pytest_cov.plugin --cov=backend/service/config --cov=backend/service/trading \
-    --cov=backend/service/dca --cov-branch --cov-report="json:$T/coverage.json" \
-    -q -rs backend/tests/test_config*.py backend/tests/test_dca_*.py \
-    backend/tests/test_{trading_package_guards,trading_pure_helpers,backtest}.py \
-    backend/tests/test_{context_dependency_guards,coverage_thresholds}.py
+    -p pytest_cov.plugin --cov=backend/service/orchestration --cov-branch \
+    --cov-report="json:$T/coverage.json" -q -rs backend/tests/test_watcher_*.py \
+    backend/tests/test_{app_startup,orchestration_package_guards,context_dependency_guards}.py \
+    backend/tests/test_{config_views,marketdata_package_guards,coverage_thresholds}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
@@ -87,9 +98,10 @@ git diff --check
 
 **Full backend coverage** — Run before and after the extraction with
 localhost access for the shared Redis launcher test. On the implemented
-tree, 4,139 tests passed and 9 skipped (4,099 on `5d2be2e2`). Branch
-coverage was 18/26 for DCA recovery sizing and 14/16 for trading
-recovery sizing. All 28 critical module floors passed.
+tree, 4,165 tests passed and 9 skipped (4,139 on `a43808de`). The
+suite covered 86/158 engine branches and 10/10 in
+`orchestration/stream_health.py` (89/166 before). All 28 critical
+module floors passed.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -100,6 +112,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q backend/tests/ &&
   ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
 ```
+
+### Backend refactor Phase 6l — recovery ATR timeframe
+
+**Complete** — [PR #272](https://github.com/TBMoonwalker/moonwalker/pull/272)
+merged at `a43808de`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/53014163836)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/53014163153)
+passed on `main`.
+
+The Config review is complete. `resolve_recovery_atr_timeframe` lives in
+`trading/recovery_sizing.py`. Config now reads it through `service.trading`
+and no longer imports DCA. The three DCA → config imports remain.
 
 ### Backend refactor Phase 6k — strategy and signal plugin discovery
 
