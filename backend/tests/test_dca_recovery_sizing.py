@@ -12,6 +12,7 @@ from service.dca.recovery_sizing import (
     calculate_recovery_spacing_percent,
     calculate_recovery_trigger_price,
 )
+from service.trading import resolve_recovery_atr_timeframe
 
 
 def _policy(**overrides: float | str) -> RecoverySizingPolicy:
@@ -192,14 +193,14 @@ def test_policy_round_trip_normalizes_invalid_values() -> None:
 
 
 def test_shared_policy_definitions_are_one_object() -> None:
-    # Value: protects=all eleven trading recovery-sizing definitions re-exported
-    # by service.dca.recovery_sizing (policy class, normalizer and every
-    # sizing-mode/default constant) against a silent redefinition or dropped
-    # re-export; fails_when=any dca name is a different object, its value
-    # drifts from the trading literal, it disappears from dca.__all__, or a
-    # shared name is bound locally instead of imported from service.trading
-    # (an `is` check alone cannot catch a locally redefined interned string
-    # constant such as LEGACY_SIZING_MODE);
+    # Value: protects=all twelve trading recovery-sizing definitions re-exported
+    # by service.dca.recovery_sizing (policy class, normalizer, ATR resolver
+    # and every sizing-mode/default constant) against a silent redefinition
+    # or dropped re-export; fails_when=any dca name is a different object,
+    # its value drifts from the trading literal, it disappears from
+    # dca.__all__, or a shared name is bound locally instead of imported from
+    # service.trading (an `is` check alone cannot catch a locally redefined
+    # interned string constant such as LEGACY_SIZING_MODE);
     # why_new=the previous check covered only three of the eleven names, so
     # forking e.g. RECOVERY_SIZING_MODES or a drift default passed green;
     # seam=none; no_claim=runtime wiring beyond identity and literal values.
@@ -218,6 +219,7 @@ def test_shared_policy_definitions_are_one_object() -> None:
         "TRADING_ATR_TIMEFRAME",
         "RecoverySizingPolicy",
         "normalize_recovery_sizing_mode",
+        "resolve_recovery_atr_timeframe",
     ]
     for name in shared_names:
         assert getattr(dca_recovery_sizing, name) is getattr(service.trading, name), (
@@ -368,3 +370,94 @@ def test_policy_inherits_trading_timeframe_and_recovery_step_default() -> None:
     assert inherited.maximum_deal_quote == DEFAULT_RECOVERY_MAX_DEAL_QUOTE
     assert backtest_override.atr_timeframe == "4h"
     assert explicit.atr_timeframe == "1d"
+
+
+@pytest.mark.parametrize(
+    ("config", "trading_timeframe", "expected"),
+    [
+        # Missing, null, blank, and inherit spellings use the trading interval.
+        ({}, None, "1h"),
+        ({"timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": None, "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": "", "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": "   ", "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": "trading", "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": " Trading ", "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": "TRADING", "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": "inherit", "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": " INHERIT ", "timeframe": "30m"}, None, "30m"),
+        (
+            {"dynamic_so_atr_timeframe": "same_as_trading", "timeframe": "30m"},
+            None,
+            "30m",
+        ),
+        (
+            {"dynamic_so_atr_timeframe": " Same_As_Trading ", "timeframe": "30m"},
+            None,
+            "30m",
+        ),
+        # Missing or blank inherited intervals default to 1h.
+        ({"dynamic_so_atr_timeframe": "inherit"}, None, "1h"),
+        ({"dynamic_so_atr_timeframe": "inherit", "timeframe": "   "}, None, "1h"),
+        ({"dynamic_so_atr_timeframe": "inherit", "timeframe": ""}, None, "1h"),
+        ({"dynamic_so_atr_timeframe": "inherit", "timeframe": None}, None, "1h"),
+        # An explicit value is returned trimmed, even with a backtest override.
+        ({"dynamic_so_atr_timeframe": " 4H ", "timeframe": "30m"}, "2h", "4H"),
+        ({"dynamic_so_atr_timeframe": "1d", "timeframe": "30m"}, "2h", "1d"),
+        # For inherited values the override beats the stored timeframe.
+        ({"dynamic_so_atr_timeframe": "trading", "timeframe": "30m"}, "2h", "2h"),
+        ({"dynamic_so_atr_timeframe": "inherit"}, " 2h ", "2h"),
+        # An empty override falls through to the stored timeframe.
+        ({"dynamic_so_atr_timeframe": "trading", "timeframe": "30m"}, "", "30m"),
+        # A whitespace-only override wins before trimming, then defaults to 1h.
+        ({"dynamic_so_atr_timeframe": "trading", "timeframe": "30m"}, "   ", "1h"),
+        # Values are string-converted before the inherit check.
+        ({"dynamic_so_atr_timeframe": 0, "timeframe": "30m"}, None, "30m"),
+        ({"dynamic_so_atr_timeframe": 123}, None, "123"),
+        # The inherited stored timeframe is string-converted and falls back
+        # on falsy values too, exactly like the configured key above.
+        # Value: protects=the inherited branch's str()/`or` handling
+        #     against dropping the conversion or the falsy fallback;
+        #     fails_when=a truthy non-string stored timeframe errors or a
+        #     falsy one leaks through instead of defaulting to "1h";
+        #     why_new=the table covered non-string values only on the
+        #     configured key, not on the inherited source; seam=none;
+        #     no_claim=non-string trading_timeframe (typed str | None).
+        ({"dynamic_so_atr_timeframe": "inherit", "timeframe": 123}, None, "123"),
+        ({"dynamic_so_atr_timeframe": "inherit", "timeframe": 0}, None, "1h"),
+    ],
+)
+def test_resolve_recovery_atr_timeframe_table(
+    config: dict[str, object],
+    trading_timeframe: str | None,
+    expected: str,
+) -> None:
+    assert (
+        resolve_recovery_atr_timeframe(config, trading_timeframe=trading_timeframe)
+        == expected
+    )
+
+
+def test_resolve_recovery_atr_timeframe_override_is_keyword_only() -> None:
+    with pytest.raises(TypeError):
+        resolve_recovery_atr_timeframe(
+            {}, "2h"
+        )  # diff-guard-ok: positional call intentionally proves trading_timeframe is keyword-only  # type: ignore[call-arg]
+
+
+def test_policy_backtest_override_is_separate_from_view_snapshot() -> None:
+    # The explicit backtest override only affects policy construction; a
+    # snapshot without it still inherits the stored timeframe.
+    snapshot = {"timeframe": "30m", "dynamic_so_atr_timeframe": "trading"}
+
+    assert build_recovery_sizing_policy(snapshot).atr_timeframe == "30m"
+    assert (
+        build_recovery_sizing_policy(snapshot, trading_timeframe="2h").atr_timeframe
+        == "2h"
+    )
+    assert (
+        build_recovery_sizing_policy(
+            {"dynamic_so_atr_timeframe": " 4H "}, trading_timeframe="2h"
+        ).atr_timeframe
+        == "4H"
+    )

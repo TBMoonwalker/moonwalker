@@ -74,6 +74,9 @@ if TYPE_CHECKING:
     from service.trading.recovery_sizing import (
         normalize_recovery_sizing_mode as normalize_recovery_sizing_mode,
     )
+    from service.trading.recovery_sizing import (
+        resolve_recovery_atr_timeframe as resolve_recovery_atr_timeframe,
+    )
     from service.trading.trade_lifecycle_config import (
         TradeModeConfigError as TradeModeConfigError,
     )
@@ -148,6 +151,7 @@ __all__ = [
     "parse_date_to_ms",
     "parse_lifecycle_mode",
     "resolve_mission_pause_fields",
+    "resolve_recovery_atr_timeframe",
     "trade_datetime_from_ms",
 ]
 
@@ -192,6 +196,7 @@ _LAZY_EXPORTS = {
     "parse_date_to_ms": "service.trading.trade_math",
     "parse_lifecycle_mode": "service.trading.lifecycle_types",
     "resolve_mission_pause_fields": "service.trading.lifecycle_types",
+    "resolve_recovery_atr_timeframe": "service.trading.recovery_sizing",
     "trade_datetime_from_ms": "service.trading.trade_math",
 }
 

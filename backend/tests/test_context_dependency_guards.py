@@ -180,7 +180,6 @@ BIDIRECTIONAL = {
     ("analytics", "infra"),
     ("analytics", "orders"),
     ("autopilot", "orders"),
-    ("config", "dca"),
     ("config", "signals"),
     ("controller", "entry"),
     ("marketdata", "strategies"),
@@ -593,6 +592,29 @@ def test_signals_discovery_is_stdlib_only_and_config_uses_owners() -> None:
     assert ("service.config.settings", "service.signals.discovery") in edges
     assert ("service.config.settings", "service.strategies.capability") in edges
     assert ("service.config.settings", "service.strategies.catalog") not in edges
+
+
+def test_recovery_atr_resolver_lives_in_trading_not_dca() -> None:
+    """Phase 6l: config views resolve the ATR interval through trading.
+
+    Value: protects=the ``config`` → ``dca`` pair from returning: config
+        reaches the resolver only via the lazy ``service.trading`` surface,
+        while DCA keeps its three config reads; fails_when=config imports
+        ``service.dca.recovery_sizing`` again, the trading edge disappears,
+        or a DCA → config read is dropped;
+        seam=none (AST only, against the real inventory).
+    """
+    edges = _graph(BACKEND)
+    assert not [edge for edge in edges if _contexts(edge) == ("config", "dca")]
+    assert [edge for edge in edges if _contexts(edge) == ("config", "trading")] == [
+        ("service.config.views", "service.trading.recovery_sizing")
+    ]
+    assert sorted(edge for edge in edges if _contexts(edge) == ("dca", "config")) == [
+        ("service.dca.engine", "service.config.settings"),
+        ("service.dca.engine", "service.config.views"),
+        ("service.dca.finalization", "service.config.views"),
+    ]
+    assert EXCEPTIONS == set()
 
 
 def test_missing_member() -> None:

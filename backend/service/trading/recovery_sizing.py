@@ -161,3 +161,24 @@ def normalize_recovery_sizing_mode(value: Any) -> str:
     if normalized in RECOVERY_SIZING_MODES:
         return normalized
     return LEGACY_SIZING_MODE
+
+
+def resolve_recovery_atr_timeframe(
+    config: dict[str, Any],
+    *,
+    trading_timeframe: str | None = None,
+) -> str:
+    """Resolve the ATR candle interval, inheriting the trading interval by default."""
+    configured = str(
+        config.get("dynamic_so_atr_timeframe", TRADING_ATR_TIMEFRAME) or ""
+    ).strip()
+    if configured.lower() not in {
+        "",
+        TRADING_ATR_TIMEFRAME,
+        "inherit",
+        "same_as_trading",
+    }:
+        return configured
+
+    inherited = str(trading_timeframe or config.get("timeframe") or "1h").strip()
+    return inherited or "1h"

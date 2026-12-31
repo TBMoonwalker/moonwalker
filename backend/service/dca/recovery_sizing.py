@@ -1,11 +1,12 @@
 """Recovery-target safety-order sizing and spacing calculations.
 
 The shared policy definitions (``RecoverySizingPolicy``,
-``normalize_recovery_sizing_mode`` and the sizing-mode constants) live in
-``service.trading.recovery_sizing`` and are re-exported here so existing
-DCA, backtest and configuration import sites keep working against one
-definition. This module keeps the DCA orchestration: config-to-policy
-building and the spacing, trigger, drift and sizing calculations.
+``normalize_recovery_sizing_mode``, ``resolve_recovery_atr_timeframe`` and
+the sizing-mode constants) live in ``service.trading.recovery_sizing`` and
+are re-exported here so existing DCA, backtest and configuration import
+sites keep working against one definition. This module keeps the DCA
+orchestration: config-to-policy building and the spacing, trigger, drift
+and sizing calculations.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from service.trading import (
     TRADING_ATR_TIMEFRAME,
     RecoverySizingPolicy,
     normalize_recovery_sizing_mode,
+    resolve_recovery_atr_timeframe,
 )
 
 __all__ = [
@@ -73,27 +75,6 @@ class RecoverySizingResult:
     def to_dict(self) -> dict[str, float | bool | str]:
         """Return a JSON-compatible diagnostic payload."""
         return asdict(self)
-
-
-def resolve_recovery_atr_timeframe(
-    config: dict[str, Any],
-    *,
-    trading_timeframe: str | None = None,
-) -> str:
-    """Resolve the ATR candle interval, inheriting the trading interval by default."""
-    configured = str(
-        config.get("dynamic_so_atr_timeframe", TRADING_ATR_TIMEFRAME) or ""
-    ).strip()
-    if configured.lower() not in {
-        "",
-        TRADING_ATR_TIMEFRAME,
-        "inherit",
-        "same_as_trading",
-    }:
-        return configured
-
-    inherited = str(trading_timeframe or config.get("timeframe") or "1h").strip()
-    return inherited or "1h"
 
 
 def build_recovery_sizing_policy(
