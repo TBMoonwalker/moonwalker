@@ -125,8 +125,7 @@ ship step by the plan-completion gate).
 pending the ship step"; the record is what closes that item.
 
 **Context:** Deferred from plan: `TODOS.md` (Phase 6j execution plan,
-item 6). Ship run 1141-1798692968-2e0fdbe4, branch
-`codex/phase-6j-signal-settings`.
+item 6), branch `codex/phase-6j-signal-settings`.
 
 **Effort:** S
 **Priority:** P1
