@@ -166,8 +166,9 @@ This is where the weight is, and it is split fourteen ways:
   are guard-tested. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/trading/`** — the shared trading vocabulary, packaged by backend
-  refactor Phase 2 (2026-12-20): lifecycle states, order intents, calculations,
-  and trade-mode configuration errors in a stdlib-only leaf with a lazy public
+  refactor Phase 2 (2026-12-20): lifecycle states, order intents, calculations
+  (including recovery-sizing policy and ATR-interval resolution), and
+  trade-mode configuration errors in a stdlib-only leaf with a lazy public
   surface (`from service.trading import ...`). It imports no other
   first-party context, and it is the only service context `model/` may import.
   See the [backend target architecture](designs/backend-target-architecture.md).
@@ -195,7 +196,12 @@ This is where the weight is, and it is split fourteen ways:
   `service.signals.discover_signal_plugins`, both called through their
   lazy public surfaces before one metadata write on full and keyed
   loads (no separate strategy serializer was found — string-typed
-  dictionaries and lists keep using generic JSON storage). See the
+  dictionaries and lists keep using generic JSON storage). Phase 6l moved
+  the pure `resolve_recovery_atr_timeframe` helper into
+  `service/trading/recovery_sizing.py`, so `config/views.py` resolves the
+  ATR interval through the lazy `service.trading` surface and no longer
+  imports DCA (DCA re-exports the same function object; the three
+  DCA → `config` reads remain). See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/marketdata/`** — the market-data context, packaged by backend
   refactor Phase 5b and consolidated in Phases 6e and 6f: `data` (OHLCV and
