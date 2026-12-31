@@ -69,16 +69,12 @@ async def test_signal_settings_migration_rewrites_non_str_stored_type(
     await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
     await Tortoise.generate_schemas()
     legacy = '{"api_version":"v1","api_url":"https://signals.example"}'
-    await AppConfig.create(
-        "signal_settings",
-        value=legacy,
-        value_type="int",
-    )
+    await AppConfig.create(key="signal_settings", value=legacy, value_type="int")
 
     await run_config_migrations()
     await run_config_migrations()
 
-    row = await AppConfig.get("signal_settings")
+    row = await AppConfig.get(key="signal_settings")
     assert row.value == (
         '{"api_url":"https://signals.example","api_version":"v1","schema_version":1}'
     )
