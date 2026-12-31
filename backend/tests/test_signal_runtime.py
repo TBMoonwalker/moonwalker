@@ -27,6 +27,53 @@ def test_parse_signal_settings_accepts_json_and_dict() -> None:
     assert parse_signal_settings('{"api_key":"x"}') == expected
 
 
+def test_serialize_typed_signal_settings_delegates_for_str_tag() -> None:
+    """The typed write helper serializes str-tagged payloads canonically."""
+    from service.signals.settings import serialize_typed_signal_settings
+
+    assert serialize_typed_signal_settings("str", {"api_key": "x"}) == (
+        '{"api_key":"x","schema_version":1}'
+    )
+    assert serialize_typed_signal_settings("str", '{"api_key":"x"}') == (
+        '{"api_key":"x","schema_version":1}'
+    )
+    assert serialize_typed_signal_settings("str", "   ") == '{"schema_version":1}'
+    assert serialize_typed_signal_settings("str", "{}") == '{"schema_version":1}'
+    assert (
+        serialize_typed_signal_settings(
+            "str", {"api_key": "x", "feedback_enabled": True}
+        )
+        == '{"api_key":"x","schema_version":1}'
+    )
+
+
+@pytest.mark.parametrize("value_type", ["int", "float", "bool", ""])
+def test_serialize_typed_signal_settings_rejects_non_str_tag(value_type: str) -> None:
+    """A wrong storage type fails before any JSON validation runs."""
+    from service.signals import SignalSettingsError, serialize_typed_signal_settings
+
+    with pytest.raises(ValueError) as caught:
+        serialize_typed_signal_settings(value_type, "{not json")
+    assert str(caught.value) == "signal_settings must use config type 'str'."
+    # The plain type error stays distinguishable from JSON/contract errors.
+    assert not isinstance(caught.value, SignalSettingsError)
+
+
+def test_serialize_typed_signal_settings_propagates_contract_errors() -> None:
+    """Str-tagged invalid payloads keep their SignalSettingsError contract."""
+    from service.signals.settings import (
+        SignalSettingsError,
+        serialize_typed_signal_settings,
+    )
+
+    with pytest.raises(SignalSettingsError, match="valid JSON"):
+        serialize_typed_signal_settings("str", "{not json")
+    with pytest.raises(SignalSettingsError, match="unknown fields"):
+        serialize_typed_signal_settings("str", {"unknown": "field"})
+    with pytest.raises(SignalSettingsError, match="schema_version"):
+        serialize_typed_signal_settings("str", {"schema_version": 2})
+
+
 @pytest.mark.parametrize(
     "raw_value",
     [

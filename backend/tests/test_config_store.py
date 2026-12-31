@@ -961,3 +961,309 @@ async def test_config_batch_preserves_per_item_error_order(
     assert await model.AppConfig.all().exists() is False
 
     await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_set_and_batch_reject_signal_settings_wrong_type_tag(
+    tmp_path, monkeypatch
+) -> None:
+    """A persisted signal_settings value requires the str type tag."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    with pytest.raises(ValueError, match="signal_settings must use config type 'str'"):
+        await config.set("signal_settings", {"value": {"api_key": "x"}, "type": "int"})
+    with pytest.raises(ValueError, match="signal_settings must use config type 'str'"):
+        await config.batch_set(
+            {"signal_settings": {"value": '{"api_key":"x"}', "type": "float"}}
+        )
+    assert await model.AppConfig.filter(key="signal_settings").exists() is False
+    assert config.get("signal_settings") is None
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_rejected_signal_settings_batch_writes_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    """A wrong-type signal_settings entry rejects the whole batch atomically."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    redis = DummyRedis()
+    monkeypatch.setattr(config_module, "redis_client", redis)
+
+    import model
+
+    config = Config()
+    notified: list[dict[str, Any]] = []
+    config.subscribe(lambda snapshot: notified.append(snapshot))
+    _, revision_before = await config.snapshot_with_revision()
+    with pytest.raises(ValueError, match="signal_settings must use config type 'str'"):
+        await config.batch_set(
+            {
+                "timezone": {"value": "Europe/Vienna", "type": "str"},
+                "signal_settings": {"value": {"api_key": "x"}, "type": "int"},
+            }
+        )
+    assert config.get("timezone") is None
+    assert config.get("signal_settings") is None
+    _, revision_after = await config.snapshot_with_revision()
+    assert revision_after == revision_before
+    assert notified == []
+    assert redis.messages == []
+    assert await model.AppConfig.all().exists() is False
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_signal_settings_persistable_wrong_type_values_are_rejected(
+    tmp_path, monkeypatch
+) -> None:
+    """Persistable zero/false values with a wrong tag reject, not clear.
+
+    Value: protects=the should-persist decision running before the
+        typed signal_settings check, so numeric zero and a bool-tagged
+        False are persisted attempts and must fail the ``str`` tag check
+        instead of being silently deleted; fails_when=dispatch moves
+        before ``should_persist_config_value`` or the helper accepts
+        these tags; why_new=existing wrong-type tests use truthy
+        dict/JSON payloads, which never exercise the persistable-zero
+        branch; seam=none (public ``Config.set``);
+        no_claim=batch ordering (covered by the batch atomicity test).
+    """
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    await config.set("signal_settings", {"value": {"api_key": "x"}, "type": "str"})
+    seeded = '{"api_key":"x","schema_version":1}'
+    assert (await model.AppConfig.get(key="signal_settings")).value == seeded
+    for persistable_payload in [
+        {"value": 0, "type": "int"},
+        {"value": 0.0, "type": "float"},
+        {"value": False, "type": "bool"},
+    ]:
+        with pytest.raises(
+            ValueError, match="signal_settings must use config type 'str'"
+        ):
+            await config.set("signal_settings", persistable_payload)
+        row = await model.AppConfig.get(key="signal_settings")
+        assert row.value == seeded
+        assert row.value_type == "str"
+        assert config.get("signal_settings") == seeded
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_set_clears_signal_settings_bypassing_type_tag(
+    tmp_path, monkeypatch
+) -> None:
+    """``Config.set`` clearing values bypass the type tag, as ``batch_set`` does.
+
+    Value: protects=the single-key delete path in ``_set_locked`` from
+        re-checking the storage type for clearing values; fails_when=
+        ``__build_update_action`` type-checks before
+        ``should_persist_config_value``; why_new=the batch clearing test
+        exercises only ``batch_set``; seam=none (public ``Config.set``);
+        no_claim=notification/Redis counts on clear.
+    """
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    for clearing_value, clearing_type in [
+        (None, "int"),
+        ("", "int"),
+        ({}, "float"),
+        (False, "str"),
+    ]:
+        await config.set("signal_settings", {"value": {"api_key": "x"}, "type": "str"})
+        await config.set(
+            "signal_settings", {"value": clearing_value, "type": clearing_type}
+        )
+        assert config.get("signal_settings") is None
+        assert await model.AppConfig.filter(key="signal_settings").exists() is False
+        await config.load_all()
+        assert config.get("signal_settings") is None
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_signal_settings_clearing_values_bypass_type_tag(
+    tmp_path, monkeypatch
+) -> None:
+    """Null, empty string, empty dict and false clear without a type check."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    for clearing_value, clearing_type in [
+        (None, "int"),
+        ("", "int"),
+        ({}, "float"),
+        (False, "str"),
+    ]:
+        await config.set("signal_settings", {"value": {"api_key": "x"}, "type": "str"})
+        await config.batch_set(
+            {"signal_settings": {"value": clearing_value, "type": clearing_type}}
+        )
+        assert config.get("signal_settings") is None
+        assert await model.AppConfig.filter(key="signal_settings").exists() is False
+        await config.load_all()
+        assert config.get("signal_settings") is None
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_signal_settings_whitespace_and_empty_json_persist_v1(
+    tmp_path, monkeypatch
+) -> None:
+    """Whitespace-only text and '{}' persist canonical schema version 1."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    for raw_value in ["   ", "{}", {"feedback_enabled": True}]:
+        await config.set("signal_settings", {"value": raw_value, "type": "str"})
+        row = await model.AppConfig.get(key="signal_settings")
+        assert row.value == '{"schema_version":1}'
+        assert row.value_type == "str"
+        assert config.get("signal_settings") == '{"schema_version":1}'
+
+    await config.load_all()
+    assert config.get("signal_settings") == '{"schema_version":1}'
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_signal_settings_equivalent_dict_and_json_bytes_match(
+    tmp_path, monkeypatch
+) -> None:
+    """Equivalent dict and JSON-string payloads produce identical bytes."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    await config.set(
+        "signal_settings",
+        {
+            "value": {
+                "api_url": "https://signals.example",
+                "allowed_signals": ["LONG"],
+            },
+            "type": "str",
+        },
+    )
+    dict_bytes = (await model.AppConfig.get(key="signal_settings")).value
+    await config.set(
+        "signal_settings",
+        {
+            "value": '{"allowed_signals":["LONG"],"api_url":"https://signals.example"}',
+            "type": "str",
+        },
+    )
+    assert (await model.AppConfig.get(key="signal_settings")).value == dict_bytes
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload,match",
+    [
+        ({"value": "{not json", "type": "str"}, "valid JSON"),
+        ({"value": {"unknown": "field"}, "type": "str"}, "unknown fields"),
+        ({"value": {"schema_version": 2}, "type": "str"}, "schema_version"),
+        ({"value": {"api_key": 42}, "type": "str"}, "api_key must be a string"),
+    ],
+)
+async def test_config_signal_settings_invalid_payloads_keep_distinct_errors(
+    tmp_path, monkeypatch, payload, match
+) -> None:
+    """Str-tagged invalid payloads surface the contract error, not the tag error."""
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import model
+
+    config = Config()
+    with pytest.raises(ValueError, match=match):
+        await config.set("signal_settings", payload)
+    assert await model.AppConfig.filter(key="signal_settings").exists() is False
+    assert config.get("signal_settings") is None
+
+    await Tortoise.close_connections()
+
+
+@pytest.mark.asyncio
+async def test_config_signal_settings_reload_masks_secret_and_keeps_plugin(
+    tmp_path, monkeypatch
+) -> None:
+    """A successful write reloads masked publicly and keeps the plugin choice."""
+    from service.config import REDACTED_SECRET_VALUE
+
+    db_path = tmp_path / "test.sqlite"
+    await Tortoise.init(db_url=f"sqlite://{db_path}", modules={"models": ["model"]})
+    await Tortoise.generate_schemas()
+    monkeypatch.setattr(config_module, "redis_client", DummyRedis())
+
+    import json
+
+    import model
+
+    config = Config()
+    await config.batch_set(
+        {
+            "signal": {"value": "asap", "type": "str"},
+            "signal_settings": {
+                "value": {
+                    "api_url": "https://signals.example",
+                    "api_key": "synthetic-secret",
+                },
+                "type": "str",
+            },
+        }
+    )
+    await config.load_all()
+    assert config.get("signal") == "asap"
+    row = await model.AppConfig.get(key="signal_settings")
+    assert json.loads(row.value)["api_key"] == "synthetic-secret"
+    public = json.loads(config.public_snapshot()["signal_settings"])
+    assert public["api_key"] == REDACTED_SECRET_VALUE
+    assert public["api_url"] == "https://signals.example"
+
+    await Tortoise.close_connections()

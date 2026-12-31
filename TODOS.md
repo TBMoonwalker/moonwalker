@@ -2,102 +2,108 @@
 
 ## Next up
 
-### Backend refactor Phase 6i — trade mode validation
+### Backend refactor Phase 6j — signal settings serialization
 
-**Implemented** on `codex/phase-6i-config-validation` from `51ecb06a`
-(focused run: 216 tests passed — the 169-test baseline plus 47 added;
-full backend suite: 4,040 passed, 9 skipped; coverage ratchet passed with
-`config/settings.py` at 84.1% branch and `accumulation/config.py` at 87.5%
-branch against the 72% floors; PR and merge record pending the ship step).
-This is the proposed first PR of the
-[Config split](docs/designs/backend-target-architecture.md#migration-phases).
-Move the remaining entry-mode input checks from `Config` into
-`backend/service/accumulation/config.py`, which already owns mode changes
-and validation of the proposed selection. Keep the same decisions, error
-messages, write ordering and externally visible state for each request.
+**Implemented** on `codex/phase-6j-signal-settings` from `aad42b28`
+(focused run: 315 tests passed — the 294-test baseline plus 21 added;
+full backend suite: 4,072 passed, 9 skipped; coverage ratchet passed
+with `config/settings.py` at 84.6% branch, `signals/settings.py` at
+89.5% branch against a new 72% floor, and `accumulation/config.py` at
+87.5% branch against its 72% floor; PR and merge record pending the
+ship step). This is the proposed second PR of the
+[Config split](docs/designs/backend-target-architecture.md#migration-phases)
+and moves the write-time type check for `signal_settings` out of
+`Config.__build_update_action` into
+`serialize_typed_signal_settings` in `signals/settings.py`. The signals
+package already owns JSON validation and serialization. Stored bytes,
+clear semantics, errors and the
+[configuration contract](docs/configuration.md) are unchanged. The
+remaining Config work is strategy serialization and plugin/strategy
+discovery, plus the `config/views.py` dependency on
+`dca.recovery_sizing`, tracked as separate slices.
 
-**Scope.** Keep generic parsing, storage, revisions, cache and notifications
-in `service.config`. Leave controller policy and the public
-[configuration contract](docs/configuration.md) unchanged. Track signal
-serialization, strategy and plugin discovery, and the `config/views.py`
-dependency on `dca.recovery_sizing.resolve_recovery_atr_timeframe` as
-separate follow-ups. This slice does not complete the Config split.
+Keep generic persistence decisions, transactions, redaction and migration
+history in config. Defer strategy and plugin discovery and the
+`config/views.py` dependency on `dca.recovery_sizing` to separate slices.
 
-#### Phase 6i execution plan
+#### Phase 6j execution plan
 
-1. [x] **Characterize the write paths.** Run the commands below. Save the
-   context matrix and full branch reports. In `test_config_store.py` and
-   `test_accumulation_configuration.py`, exercise the same cases through
-   `Config.set` and `batch_set` with real validation and isolated SQLite.
-   Record exception types, messages and the first error in a mixed batch.
-2. [x] **Move the checks in their current order.** Extract pure checks
-   alongside `validate_accumulation_configuration`. Reject the read-only
-   `accumulation_available` key before payload parsing. Check the raw
-   strategy pin and `trade_mode` type after parsing and before persistence
-   or coercion. Preserve key trimming and null handling at each call site.
-   Keep the existing action builder and full proposed-state validation.
-3. [x] **Use the accumulation public API.** Expose only the required checks,
-   `configuration_mode_boundary` and `validate_accumulation_configuration`
-   lazily from `service.accumulation`. Replace the four deep imports in
-   `settings.py` without eagerly importing the mode engine. Keep
-   `ConfigUpdateAction` available for typing without introducing a runtime
-   import cycle. Preserve the existing `Config` singleton and public names.
-4. [x] **Prove lock and transaction ordering.** Drain orders through the
-   maintenance barrier before acquiring the config write lock. Under that
-   lock validate the latest snapshot and the entire proposed batch before
-   opening the transaction. Preserve revision checks and runtime-status
-   exceptions. Update the cache and notify subscribers and Redis only after
-   commit, respecting suppressed notifications.
-5. [x] **Guard wiring and coverage.** Extend `test_config_package_guards.py`
-   with fresh processes importing config and accumulation in both orders.
-   Check lazy loading, callable identity, one `config.log` handler and no
-   new context pairs or exceptions. Keep the 72% branch floor on
-   `config/settings.py`. Add a floor of at least 72% on
-   `accumulation/config.py` in `scripts/check_coverage_thresholds.py` and
-   pin both paths in `test_coverage_thresholds.py`. Cover every moved
-   branch directly and compare both files with their full-suite baselines.
-6. [ ] **Document and verify.** Update the target map,
+1. [x] **Characterize writes first.** Extend `test_config_store.py` using
+   real `Config.set` and `batch_set` with isolated SQLite. Record persisted
+   type and value, runtime value after reload, revision, notifications and
+   the first error for a mixed batch. Run the focused suite below.
+2. [x] **Give signals the type check.** Add a typed write helper in
+   `backend/service/signals/settings.py` that accepts the normalized type
+   tag and raw value. For a tag other than `str`, raise a
+   `ValueError` with the existing message
+   `signal_settings must use config type 'str'.` Otherwise delegate once
+   to `serialize_signal_settings`.
+   Keep the one-argument serializer and `SignalSettingsError` unchanged.
+3. [x] **Wire the public API.** Export the helper lazily via
+   `service.signals` and update its type-checking imports and owner map.
+   In `config/settings.py` retain the exact key dispatch after
+   `should_persist_config_value` and the early return for deletes. Pass
+   persisted signal updates to the helper. Preserve Phase 6i checks,
+   generic serialization for all other keys and post-commit publication.
+4. [x] **Protect other consumers.** Keep `config/migrations.py` on the
+   original serializer. In `test_config_migrations.py` verify original-row
+   backup, canonical rewrites, malformed rows left intact and no second
+   migration. Recheck secret restoration and public masking in
+   `test_config_secret_redaction_regression_1.py`, controller validation
+   and plugin reload. Use synthetic secrets only.
+5. [x] **Guard dependencies and coverage.** Update
+   `test_signal_package_guards.py` and `test_config_package_guards.py`
+   to verify export identity, lazy loading, both import orders and single
+   config logger ownership. Compare the dependency matrix with the
+   baseline (two config → signals edges and three in reverse). Add no
+   cycles or exceptions. Keep both 72% floors on `config/settings.py`
+   and `accumulation/config.py`. Protect the moved branch with a floor
+   of at least 72% on `signals/settings.py` in
+   `scripts/check_coverage_thresholds.py` and `test_coverage_thresholds.py`.
+   Test both outcomes directly and compare full-suite branch coverage.
+6. [ ] **Document and verify.** Refresh the target map,
    [current architecture](docs/explanation-backend-architecture.md) and
-   `AGENTS.md` for the resulting ownership and remaining two-way imports.
-   Run the full ratchet and `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
-   before shipping. Record the PR, merge SHA, CI and CodeQL results.
+   `AGENTS.md`. Record the remaining Config work. Run the full coverage
+   ratchet and `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before shipping.
+   Record the PR, merge SHA and green main CI and CodeQL.
 
 **Acceptance checks**
 
-- [ ] For non-null strategy pins require type tag `int` and an exact Python
-  integer from 1 through `2**63 - 1`. Reject booleans, floats, numeric
-  strings, zero, negatives and overflow. Test clearing a pin separately
-  from whether the resulting mode selection is allowed.
-- [ ] Require type tag `str` for a non-null mode. Preserve the Dynamic DCA
-  fallback, unknown-mode errors, release gate, strategy and timeframe
-  compatibility, and live pause and exposure checks. Re-run the existing
-  drain test and verify pending orders still block switching.
-- [ ] Exercise stale revisions, a rejected second update and a forced write
-  failure. Verify unchanged SQLite rows, revision, runtime snapshot and
-  notification counts. Confirm a valid selection survives reload and
-  unrelated settings and denylist writes still work.
+- [ ] With type tag `str`, null, an empty string and an empty dictionary
+  clear an existing value. Whitespace-only text and the JSON string
+  `"{}"` persist canonical schema version 1. Equivalent nonempty objects
+  and JSON strings produce identical bytes. Retired feedback keys disappear.
+- [ ] Preserve the distinction between an invalid storage type and invalid
+  JSON, unknown fields, unsupported versions or invalid plugin values.
+  Test a persisted wrong-type value and a deletion that bypasses type
+  validation. Rejected batches leave rows, revision and cache unchanged
+  and emit no subscriber callback or Redis publication.
+- [ ] Re-run the accumulation configuration, CSV, SymSignals and WebSocket
+  tests. Check that successful writes reload without exposing credentials
+  or changing the selected plugin.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `51ecb06a`, 169 focused tests passed. Use full-suite branch coverage
-for the ratchet. The full baseline covers 120/146 branches (82.2%) in
-`config/settings.py` and 48/56 (85.7%) in `accumulation/config.py`.
+On `aad42b28`, 294 tests passed. Use the full backend run for the ratchet.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
   env MOONWALKER_DB_URL="sqlite://$T/test.sqlite" COVERAGE_FILE="$T/.coverage" \
     PYTEST_ASYNCIO_MODE=auto PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
     ./.venvs/dev/bin/python scripts/run_pytest.py -p pytest_asyncio.plugin \
-    -p pytest_cov.plugin --cov=backend/service/config --cov=backend/service/accumulation \
-    --cov-branch --cov-report=term-missing --cov-report="json:$T/coverage.json" \
-    -q -rs backend/tests/test_config*.py backend/tests/test_accumulation_configuration.py \
-    backend/tests/test_{orders_package_guards,context_dependency_guards,coverage_thresholds}.py
+    -p pytest_cov.plugin --cov=backend/service/config --cov=backend/service/signals \
+    --cov-branch --cov-report="json:$T/coverage.json" -q -rs \
+    backend/tests/test_config*.py backend/tests/test_signal_*.py \
+    backend/tests/test_{accumulation_configuration,context_dependency_guards,coverage_thresholds}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
 
-**Full backend coverage** — Run before and after the extraction in an
-environment that allows the shared Redis launcher test to bind to localhost.
+**Full backend coverage** — Run before and after the extraction with
+localhost access for the shared Redis launcher test. On `aad42b28`, 4,051
+tests passed and 9 skipped. Branch coverage was 116/138 (84.1%) for
+`config/settings.py`, 30/36 (83.3%) for `signals/settings.py` and 56/64
+(87.5%) for `accumulation/config.py`. All 26 critical module floors passed.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -108,6 +114,34 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q backend/tests/ &&
   ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
 ```
+
+### Record the Phase 6j PR, merge SHA and green main CI
+
+**What:** After the Phase 6j PR merges, record the PR number, merge SHA,
+and green main CI/CodeQL here (execution-plan item 6, deferred from the
+ship step by the plan-completion gate).
+
+**Why:** The Phase 6j section above still states "PR and merge record
+pending the ship step"; the record is what closes that item.
+
+**Context:** Deferred from plan: `TODOS.md` (Phase 6j execution plan,
+item 6), branch `codex/phase-6j-signal-settings`.
+
+**Effort:** S
+**Priority:** P1
+**Depends on:** Phase 6j PR merged
+
+### Backend refactor Phase 6i — trade mode validation
+
+**Complete** — [PR #269](https://github.com/TBMoonwalker/moonwalker/pull/269)
+merged at `aad42b28`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/52811661010)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/52811660534)
+passed on `main`.
+
+Entry-mode input checks now live alongside proposed-state validation in
+`backend/service/accumulation/config.py`. Config reaches them through the
+lazy `service.accumulation` API. Both settings and accumulation configuration
+retain 72% branch coverage floors.
 
 ### Backend refactor Phase 6h — backup classification and restore
 

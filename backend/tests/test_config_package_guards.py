@@ -310,6 +310,12 @@ _CONFIG_MEMBERS = frozenset(
     {"contract", "migrations", "persistence", "redaction", "settings", "views"}
 )
 
+# Member modules of the signals package; importing one by name from the
+# package itself (``from service.signals import settings``) is a deep import.
+_SIGNALS_MEMBERS = frozenset(
+    {"admission", "csv_import", "filter", "runner", "settings"}
+)
+
 
 def _resolved_import_module(node: ast.ImportFrom, path: Path) -> str | None:
     """Resolve an ``ImportFrom`` to its absolute dotted module name.
@@ -669,4 +675,156 @@ def test_config_members_import_accumulation_only_through_public_surface() -> Non
     assert not offenders, (
         "config members must use the service.accumulation public surface: "
         + "; ".join(offenders)
+    )
+
+
+# Phase 6j: the signal_settings write-time type check lives in
+# signals/settings.py and reaches Config only through the lazy
+# service.signals surface.
+_SIGNAL_SETTINGS_WRITE_EXPORT = "serialize_typed_signal_settings"
+
+
+def _deep_signals_imports(path: Path, tree: ast.Module) -> list[str]:
+    """List ``service.signals.<member>`` imports in one parsed production file.
+
+    The public surface itself (``service.signals``) is allowed; only member
+    modules count, including one imported by name from the package
+    (``from service.signals import settings``). Relative imports are
+    resolved, so a ``from ..signals.settings import ...`` from a sibling
+    package is caught the same way as the absolute form.
+    """
+    offenders: list[str] = []
+    relative = path.relative_to(BACKEND_DIR).as_posix()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = _resolved_import_module(node, path)
+            if module and module.startswith("service.signals."):
+                offenders.append(f"{relative}: from {module} import ...")
+            elif module == "service.signals":
+                # `from service.signals import settings` imports a member
+                # module by name; the public names themselves are allowed.
+                for alias in node.names:
+                    if alias.name in _SIGNALS_MEMBERS:
+                        offenders.append(
+                            f"{relative}: from service.signals import {alias.name} ..."
+                        )
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("service.signals."):
+                    offenders.append(f"{relative}: import {alias.name}")
+    return offenders
+
+
+def _signal_settings_write_identity_checks() -> str:
+    return (
+        "import service.signals\n"
+        f"_exported = getattr(service.signals, {_SIGNAL_SETTINGS_WRITE_EXPORT!r})\n"
+        f"assert _exported is getattr(import_module('service.signals.settings'), "
+        f"{_SIGNAL_SETTINGS_WRITE_EXPORT!r}), {_SIGNAL_SETTINGS_WRITE_EXPORT!r}\n"
+        f"assert _exported.__module__ == 'service.signals.settings', "
+        f"{_SIGNAL_SETTINGS_WRITE_EXPORT!r}\n"
+    )
+
+
+def test_import_order_signals_then_config_keeps_single_config_handler(
+    tmp_path: Path,
+) -> None:
+    """Resolving the typed write helper first must not break Config's handler."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        + _signal_settings_write_identity_checks()
+        + "assert 'service.signals.settings' in sys.modules\n"
+        + "from service.config import Config\n"
+        + "from service.config.settings import Config as SettingsConfig\n"
+        + "assert Config is SettingsConfig\n"
+        + _CONFIG_HANDLER_ASSERTION
+        + "print('signals-first')\n",
+        tmp_path,
+    )
+    assert stdout == "signals-first"
+
+
+def test_import_order_config_then_signals_keeps_single_config_handler(
+    tmp_path: Path,
+) -> None:
+    """Config first loads only the settings owner; the helper still resolves."""
+    stdout = _run_probe(
+        "import sys\n"
+        "from importlib import import_module\n"
+        "import service.config\n"
+        "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
+        "from service.config import Config\n"
+        "assert 'service.config.settings' in sys.modules\n"
+        # settings.py resolves the lazy signals export at import time, so
+        # exactly the settings owner may be loaded; no other member may be.
+        "assert sorted(n for n in sys.modules if n.startswith('service.signals.')) "
+        "== ['service.signals.settings']\n"
+        + _signal_settings_write_identity_checks()
+        + _CONFIG_HANDLER_ASSERTION
+        + "print('config-first-signals')\n",
+        tmp_path,
+    )
+    assert stdout == "config-first-signals"
+
+
+def test_config_members_import_signals_only_through_public_surface() -> None:
+    """Phase 6j: no service/config module may import signals/settings deep.
+
+    Value: protects=the Phase 6j public-surface boundary against reverting
+        the settings.py typed-write import to a deep
+        ``service.signals.settings`` path, which would bypass the lazy
+        surface the write path now shares with migrations; fails_when=any
+        config member imports ``service.signals.<member>`` (absolute or
+        relative) or a member by name (``from service.signals import
+        settings``); why_new=the type check moved in Phase 6j, so the deep
+        path is new revert surface; seam=none (AST only); no_claim=runtime
+        behavior (the fresh-process probes pin that separately).
+    """
+    offenders: list[str] = []
+    for path in sorted((BACKEND_DIR / "service" / "config").glob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        offenders.extend(_deep_signals_imports(path, tree))
+    assert not offenders, (
+        "config members must use the service.signals public surface: "
+        + "; ".join(offenders)
+    )
+
+
+def test_deep_signals_imports_catches_member_by_name() -> None:
+    """``from service.signals import settings`` is a deep import too.
+
+    Value: protects=the Phase 6j public-surface boundary against a
+        member-by-name import, which binds the submodule directly and
+        bypasses the lazy surface; fails_when=_deep_signals_imports only
+        checks ``service.signals.`` prefixes; why_new=the first Phase 6j
+        guard missed this shape (prior ship review finding); seam=none
+        (AST only); no_claim=runtime behavior.
+    """
+    fake = BACKEND_DIR / "service" / "config" / "_guard_probe.py"
+    deep = ast.parse("from service.signals import settings\n")
+    assert _deep_signals_imports(fake, deep) == [
+        "service/config/_guard_probe.py: from service.signals import settings ..."
+    ]
+    public = ast.parse("from service.signals import serialize_typed_signal_settings\n")
+    assert _deep_signals_imports(fake, public) == []
+    deep_path = ast.parse("import service.signals.settings\n")
+    assert _deep_signals_imports(fake, deep_path) != []
+    # Relative forms resolve against service/config, so they must be
+    # caught the same way as the absolute forms above.
+    assert _deep_signals_imports(
+        fake,
+        ast.parse("from ..signals.settings import serialize_typed_signal_settings\n"),
+    ) == ["service/config/_guard_probe.py: from service.signals.settings import ..."]
+    assert _deep_signals_imports(
+        fake, ast.parse("from ..signals import settings\n")
+    ) == ["service/config/_guard_probe.py: from service.signals import settings ..."]
+    assert (
+        _deep_signals_imports(
+            fake,
+            ast.parse("from ..signals import serialize_typed_signal_settings\n"),
+        )
+        == []
     )
