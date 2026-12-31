@@ -14,7 +14,7 @@ from redis.exceptions import AuthenticationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from service.infra import CONFIG_CHANNEL, redis_client
-from service.signals import serialize_signal_settings
+from service.signals import serialize_typed_signal_settings
 from service.strategies import PUBLIC_BUILTIN_SLUGS, filter_supported_strategies
 from tortoise.expressions import F
 from tortoise.transactions import in_transaction
@@ -454,9 +454,7 @@ class Config:
             )
 
         if key == "signal_settings":
-            if value_type != "str":
-                raise ValueError("signal_settings must use config type 'str'.")
-            serialized_value = serialize_signal_settings(value_data)
+            serialized_value = serialize_typed_signal_settings(value_type, value_data)
         else:
             serialized_value = self.__serialize_value_for_storage(
                 value_data,

@@ -90,6 +90,9 @@ if TYPE_CHECKING:
     from service.signals.settings import (
         serialize_signal_settings as serialize_signal_settings,
     )
+    from service.signals.settings import (
+        serialize_typed_signal_settings as serialize_typed_signal_settings,
+    )
 
 __all__ = [
     "CSVSignalImportService",
@@ -127,6 +130,7 @@ __all__ = [
     "resolve_signal_admission_batch",
     "resolve_signal_entry_orders",
     "serialize_signal_settings",
+    "serialize_typed_signal_settings",
     "update_waiting_log_state",
 ]
 
@@ -166,6 +170,7 @@ _LAZY_EXPORTS = {
     "resolve_signal_admission_batch": "service.signals.admission",
     "resolve_signal_entry_orders": "service.signals.admission",
     "serialize_signal_settings": "service.signals.settings",
+    "serialize_typed_signal_settings": "service.signals.settings",
     "update_waiting_log_state": "service.signals.admission",
 }
 

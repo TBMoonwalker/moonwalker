@@ -73,6 +73,7 @@ CURATED_SURFACE = [
     "resolve_signal_admission_batch",
     "resolve_signal_entry_orders",
     "serialize_signal_settings",
+    "serialize_typed_signal_settings",
     "update_waiting_log_state",
 ]
 
@@ -109,6 +110,7 @@ EXPECTED_OWNERS = {
     "resolve_signal_admission_batch": "service.signals.admission",
     "resolve_signal_entry_orders": "service.signals.admission",
     "serialize_signal_settings": "service.signals.settings",
+    "serialize_typed_signal_settings": "service.signals.settings",
     "update_waiting_log_state": "service.signals.admission",
 }
 
@@ -213,6 +215,31 @@ def test_public_surface_access_loads_only_the_owner_module(tmp_path: Path) -> No
         "import service.signals\n"
         "assert not [n for n in sys.modules if n.startswith('service.signals.')]\n"
         "assert service.signals.SIGNAL_SETTINGS_SCHEMA_VERSION == 1\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.signals.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.signals.settings']"
+
+
+def test_typed_write_helper_loads_only_the_settings_owner(tmp_path: Path) -> None:
+    """Accessing the Phase 6j typed write helper loads only settings.
+
+    Value: protects=the signals surface against the typed write helper
+        pulling admission or other member modules when Config resolves it;
+        fails_when=resolving serialize_typed_signal_settings loads any
+        service.signals member other than settings, or the helper stops
+        resolving; seam=none (fresh-process probe); no_claim=helper
+        behavior (covered by test_signal_runtime.py).
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.signals\n"
+        "assert not [n for n in sys.modules if n.startswith('service.signals.')]\n"
+        "assert service.signals.serialize_typed_signal_settings('str', {}) "
+        ".startswith('{\"schema_version\"')\n"
         "loaded = sorted(\n"
         "    name for name in sys.modules if name.startswith('service.signals.')\n"
         ")\n"

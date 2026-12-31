@@ -141,3 +141,18 @@ def canonicalize_signal_settings(raw_value: Any) -> dict[str, Any]:
 def serialize_signal_settings(raw_value: Any) -> str:
     """Return stable canonical JSON for database persistence."""
     return canonical_json(canonicalize_signal_settings(raw_value))
+
+
+def serialize_typed_signal_settings(value_type: str, raw_value: Any) -> str:
+    """Serialize a persisted ``signal_settings`` update, checking its type tag.
+
+    Config callers pass the normalized ``type`` tag from the update payload
+    together with the raw ``value``. Only the ``str`` tag may persist;
+    anything else is rejected with the historical message before any JSON
+    validation runs, so an invalid storage type stays distinguishable from
+    invalid JSON. Valid payloads delegate once to
+    :func:`serialize_signal_settings`.
+    """
+    if value_type != "str":
+        raise ValueError("signal_settings must use config type 'str'.")
+    return serialize_signal_settings(raw_value)
