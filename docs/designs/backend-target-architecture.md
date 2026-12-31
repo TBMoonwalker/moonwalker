@@ -21,7 +21,7 @@ landed on `codex/phase-4-orders-decoupling-r2` (PR #236, merged into
 `5f2f3dd8`); Phase 4 #4 (shared accumulation identity) landed in PR #240
 at `8c3499cf`; Phase 4 #5 (shared bounded decimal validation) landed in
 PR #242 at `9d6c91d4`; Phase 4 #6 (injected lifecycle controls) landed
-in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`, and Phase 6i moves the entry-mode input checks into `accumulation/config.py` behind a lazy `service.accumulation` public surface, and Phase 6j moves the `signal_settings` write-time type check into `signals/settings.py` behind a lazy `service.signals` public surface. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
+in PR #243 at `35924cc9`; Phase 5 (5a–5j and the DCA sell-fallback closeout) has landed, and Phase 6 is in progress — Phase 6a consolidates the four exchange order managers into `orders/exchange/orders.py`, Phase 6b consolidates the three lifecycle contract modules into `orders/contracts/lifecycle.py`, Phase 6c consolidates the order flow helpers into `orders/contracts/flow.py` with the dependency-free symbol normalizer in `orders/contracts/symbols.py`, and Phase 6d consolidates the persistence records and transactional write helpers into `orders/contracts/persistence.py`, and Phase 6e consolidates the history-sync and OHLCV helpers into `marketdata/data.py` (retaining `data_timeframes.py` as the standard-library-only leaf), and Phase 6f consolidates the CoinMarketCap rank, ATH and external-volume enrichment helpers into `marketdata/enrichment.py`, and Phase 6g consolidates the replay candle archive, repair queue and indicator overlays into `analytics/replay.py`, and Phase 6h consolidates the legacy backup classification helpers into `operations/backup.py`, and Phase 6i moves the entry-mode input checks into `accumulation/config.py` behind a lazy `service.accumulation` public surface, and Phase 6j moves the `signal_settings` write-time type check into `signals/settings.py` behind a lazy `service.signals` public surface, and Phase 6k moves runtime-metadata discovery into `strategies/capability.py` and `signals/discovery.py` behind the lazy `service.strategies` and `service.signals` public surfaces. The packaging migration is closed out: only `__init__.py` and `runtime_services.py` remain at the `service/` root. This document is the approved target and the migration plan toward it. Shipped behavior is described by the
 current-state map
 ([explanation-backend-architecture.md](../explanation-backend-architecture.md));
 this doc labels every target structure explicitly.
@@ -88,7 +88,8 @@ They are persisted in condensed form in [AGENTS.md](../../AGENTS.md).
    that derives runtime paths from its own module depth (`Path(__file__)`)
    changes its anchors. Both such files have been re-anchored — `config.py:61`
    (`BACKEND_ROOT`, used for signal-plugin discovery) was re-anchored to
-   `config/settings.py:62` (`parent.parent.parent`) in Phase 5a, and
+   `config/settings.py` (`parent.parent.parent`) in Phase 5a, moved to
+   `signals/discovery.py` (`parents[2]`) in Phase 6k, and
    `log_viewer.py`'s repo-root `run.log` anchor was re-anchored to
    `helper/logger.py`'s `REPO_ROOT` (via `operations/logs.py`) in Phase 5i.
    Every move
@@ -138,8 +139,9 @@ backend/
       housekeeper.py  live_candles.py
     orchestration/                      market-event → trade-action loop (4 modules + lazy surface, Phase 5f; D5)
       engine.py  queue.py  runtime.py  tasks.py
-    signals/                            signal intake (5 modules + lazy surface, Phase 5c)
+    signals/                            signal intake (6 modules + lazy surface, Phase 5c; Phase 6k added discovery.py)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
+      discovery.py
     strategies/                         strategy computation (8 modules + lazy surface, Phase 5d)
       catalog.py  capability.py  ir.py  conditions.py  runtime.py
       persistence.py  charts.py  presets.py
@@ -226,9 +228,10 @@ may use — the fresh-process probe and the public-surface-only / sibling-
 import AST checks live in `backend/tests/test_config_package_guards.py`.
 `BACKEND_ROOT` in `settings.py` was re-anchored one level deeper
 (`parent.parent.parent`) so signal-plugin discovery still starts at
-`backend/`. The two-way pairs with `accumulation`, `dca` (via
+`backend/`; Phase 6k moved the constant and the scan to
+`signals/discovery.py` (`parents[2]`). The two-way pairs with `accumulation`, `dca` (via
 `views` → `dca.recovery_sizing`) and `signals` are preserved; `EXCEPTIONS`
-stays empty. The signal/strategy-serialization split remains Phase 6.
+stays empty.
 Phase 6i moved the entry-mode input checks from `Config` into
 `backend/service/accumulation/config.py` (264 LOC, ★72 branch floor):
 `reject_read_only_config_key` (the read-only `accumulation_available`
@@ -254,11 +257,32 @@ clearing values (null, empty string, empty dict) bypass the tag check
 regardless of type; stored bytes, error distinction, revisions and
 post-commit publication are unchanged. The `config` ↔ `signals` two-way
 pair is preserved (two config → signals module pairs and three in
-reverse) and `EXCEPTIONS` stays empty.
+reverse) and `EXCEPTIONS` stays empty. Phase 6k moved runtime-metadata
+discovery out of `Config.__refresh_runtime_metadata`: the supported
+public built-in strategy list now comes from
+`get_supported_public_builtin_strategies` in
+`strategies/capability.py` (filtering `PUBLIC_BUILTIN_SLUGS` through the
+current capability checks, in catalog order), and the signal-plugin
+list from `discover_signal_plugins` in the new standard-library-only
+`signals/discovery.py` (anchored to `backend/signals/` via
+`Path(__file__).resolve().parents[2]`, independent of `runner.py`).
+`Config` still calls both through the lazy public surfaces, in the
+original order, before one `set_metadata` call on full and keyed loads;
+the three private discovery methods, `BACKEND_ROOT`, and the
+`os`/`Path` imports are gone. No separate strategy serializer was
+found: built-in-slug filtering now lives in
+`get_supported_public_builtin_strategies`, and `Config` uses generic
+JSON storage for string-typed dictionaries and lists, which stays
+unchanged. The
+`config` → `signals` module pairs are now three (settings → settings
+and discovery, migrations → settings) and `config` → `strategies`
+is one (settings → capability); the context-level pairs and
+`EXCEPTIONS` are unchanged. `signals/discovery.py` carries a ★100
+branch floor.
 
 | Source (LOC) | Target |
 |---|---|
-| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 832 LOC after Phase 6j) |
+| `config.py` (844) ★72 | `config/settings.py` (`Config` class; 770 LOC after Phase 6k) |
 | `config_contract.py` (178) | `config/contract.py` |
 | `config_views.py` (363) | `config/views.py` |
 | `config_persistence.py` (17) + `config_runtime_store.py` (90) | `config/persistence.py` (consolidated) |
@@ -376,21 +400,25 @@ the modules below (four 1:1; `admission` gains the
 name; the ★77 branch floor migrated from
 `backend/service/signal_runtime.py` to
 `backend/service/signals/admission.py`). The lazy `service.signals`
-public surface (37 curated names: the plugin `runner`, admission and
+public surface (38 curated names: the plugin `runner`, admission and
 entry-sizing helpers, the signal-settings contract, the CSV importer,
-and `Filter`) is the only import path production code outside the
+the plugin-file discovery scan, and `Filter`) is the only import path production code outside the
 context may use — the fresh-process resolution probes and the
 public-surface-only AST check live in
 `backend/tests/test_signal_package_guards.py`. Phase 6j added
 `serialize_typed_signal_settings` to `signals/settings.py` (158 LOC,
 ★72 branch floor), the write-time `str`-tag check `Config` calls for
-persisted `signal_settings` updates. The four plugins stay
+persisted `signal_settings` updates. Phase 6k added
+`signals/discovery.py` (69 LOC, ★100 branch floor) with
+`discover_signal_plugins`, the recursive `backend/signals/` file scan
+`Config` previously owned, standard-library only and independent of
+`runner.py`. The four plugins stay
 under `backend/signals/` and keep dynamic loading via
 `signals.<signal_name>`. Accumulation entry shares the one admission
 lock and reservation set through the `pending_admission_boundary()`
 context manager (read-only pending view, lock held from the config
 recheck through activation staging); the lock and set stay private to
-`admission.py`. The dependency matrix and two-way pairs are unchanged:
+`admission.py`. The two-way context pairs are unchanged:
 `accumulation`, `config`, and `orders` keep their two-way links with
 `signals`, while `controller` and the plugins import it one-way.
 
@@ -401,6 +429,7 @@ recheck through activation staging); the lock and set stay private to
 | `signal_settings.py` (143) | `signals/settings.py` (158 LOC; Phase 6j typed write helper, ★72) |
 | `csv_signal_import.py` (400) | `signals/csv_import.py` |
 | `filter.py` (88) | `signals/filter.py` |
+| — (new, Phase 6k) | `signals/discovery.py` (69 LOC; plugin-file scan, ★100) |
 
 ### `service/strategies/` (Phase 5d)
 
@@ -411,15 +440,19 @@ the ★76 and ★67 branch floors migrated from `backend/service/strategy_ir.py`
 and `backend/service/strategy_persistence.py` to
 `backend/service/strategies/ir.py` and
 `backend/service/strategies/persistence.py`). The lazy `service.strategies`
-public surface (38 curated names: the former 18 facade exports plus the
+public surface (39 curated names: the former 18 facade exports plus the
 capability, condition, IR, runtime, chart, and preset names external
 callers use) is the only import path production code outside the context
 may use — the fresh-process resolution probes and the public-surface-only
-AST check live in `backend/tests/test_strategy_package_guards.py`. Runtime
+AST check live in `backend/tests/test_strategy_package_guards.py`.
+Phase 6k added `get_supported_public_builtin_strategies` to
+`strategies/capability.py` (208 LOC), the zero-argument selection of
+supported public built-in slugs `Config` reads for runtime metadata.
+Runtime
 now calls the persistence owner directly instead of through the former
 `strategy_builder` alias, while persistence keeps its runtime cache
 invalidation imports function-local to avoid a startup cycle. The
-dependency matrix and two-way pairs are unchanged: `accumulation` and
+two-way context pairs are unchanged: `accumulation` and
 `marketdata` keep their two-way links with `strategies`, and the
 `presets` bridge still imports `accumulation.strategy`.
 
@@ -427,7 +460,7 @@ dependency matrix and two-way pairs are unchanged: `accumulation` and
 |---|---|
 | `strategy_builder.py` (45) | folds into `strategies/__init__.py` (the facade IS the lazy surface) |
 | `strategy_catalog.py` (207) | `strategies/catalog.py` |
-| `strategy_capability.py` (196) | `strategies/capability.py` |
+| `strategy_capability.py` (196) | `strategies/capability.py` (208 LOC; Phase 6k supported public built-ins) |
 | `strategy_ir.py` (347) ★76 | `strategies/ir.py` |
 | `strategy_conditions.py` (414) | `strategies/conditions.py` |
 | `strategy_runtime.py` (1,199) | `strategies/runtime.py` |
@@ -812,10 +845,12 @@ between contexts and need not be a Python import cycle.
   no longer imports entry. Review `database` → `analytics/replay` in the
   Phase 6 database split.
 - **Configuration.** Phase 6i moved the entry-mode input checks to
-  `accumulation/config.py` and Phase 6j moved the `signal_settings`
-  write-time type check to `signals/settings.py`; strategy serialization
-  and plugin/strategy discovery remain Phase 6 work. Include
-  `config/views.py` → `dca.recovery_sizing` in that review.
+  `accumulation/config.py`, Phase 6j moved the `signal_settings`
+  write-time type check to `signals/settings.py`, and Phase 6k moved
+  runtime-metadata discovery to `strategies/capability.py` and
+  `signals/discovery.py`; no separate strategy serializer was found, so
+  generic JSON storage stays in `Config`. The remaining Config review
+  is `config/views.py` → `dca.recovery_sizing`.
 
 ## Guard tests (per phase)
 
@@ -957,11 +992,14 @@ contain multiple slices; the TODO entries schedule them.
   merge — landed in Phase 6h into `operations/backup.py`);
   god-class
   splits inside the packages: `Config` (`config/` —
-  mode-aware validation moves to the mode contexts, signal/strategy
-  serialization to theirs, `Config` remains the pure settings provider;
-  32 methods / 832 LOC / ★72 after Phase 6i moved the entry-mode input
-   checks to `accumulation/config.py` (★72) and Phase 6j moved the
-   `signal_settings` type check to `signals/settings.py` (★72),
+  mode-aware validation moves to the mode contexts, signal
+  serialization and runtime-metadata discovery to theirs, `Config`
+  remains the pure settings provider;
+  770 LOC / ★72 after Phase 6i moved the entry-mode input
+   checks to `accumulation/config.py` (★72), Phase 6j moved the
+   `signal_settings` type check to `signals/settings.py` (★72), and
+   Phase 6k moved strategy/signal-plugin discovery to
+   `strategies/capability.py` and `signals/discovery.py` (★100),
    scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package), `Exchange`

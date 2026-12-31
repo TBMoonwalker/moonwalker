@@ -62,6 +62,7 @@ CURATED_SURFACE = [
     "build_common_runtime_settings",
     "build_signal_buy_intent",
     "canonicalize_signal_settings",
+    "discover_signal_plugins",
     "execute_signal_entry_batch",
     "get_active_open_symbols",
     "is_max_bots_reached",
@@ -99,6 +100,7 @@ EXPECTED_OWNERS = {
     "build_common_runtime_settings": "service.signals.admission",
     "build_signal_buy_intent": "service.signals.admission",
     "canonicalize_signal_settings": "service.signals.settings",
+    "discover_signal_plugins": "service.signals.discovery",
     "execute_signal_entry_batch": "service.signals.admission",
     "get_active_open_symbols": "service.signals.admission",
     "is_max_bots_reached": "service.signals.admission",
@@ -129,7 +131,7 @@ EXPECTED_CONSTANT_OWNERS = {
 # the package itself (``from service.signals import admission``) is a
 # deep import.
 _SIGNALS_MEMBERS = frozenset(
-    {"admission", "csv_import", "filter", "runner", "settings"}
+    {"admission", "csv_import", "discovery", "filter", "runner", "settings"}
 )
 
 
@@ -247,6 +249,35 @@ def test_typed_write_helper_loads_only_the_settings_owner(tmp_path: Path) -> Non
         tmp_path,
     )
     assert stdout == "['service.signals.settings']"
+
+
+def test_discovery_helper_loads_only_the_discovery_module(tmp_path: Path) -> None:
+    """Phase 6k: plugin discovery stays independent of the runner and Config.
+
+    Value: protects=``discover_signal_plugins`` from importing plugins,
+        starting workers, or pulling ``runner`` (which imports Config)
+        when Config resolves it during metadata refresh;
+        fails_when=resolving the helper loads any service.signals member
+        other than discovery, or any service.config module;
+        seam=none (fresh-process probe);
+        no_claim=scan behavior (covered by test_signal_discovery.py).
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.signals\n"
+        "assert not [n for n in sys.modules if n.startswith('service.signals.')]\n"
+        "assert service.signals.discover_signal_plugins() == [\n"
+        "    'asap', 'csv_signal', 'sym_signals', 'websocket_signal',\n"
+        "]\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.signals.')\n"
+        ")\n"
+        "assert not [n for n in sys.modules if n.startswith('service.config.')]\n"
+        "assert 'service.signals.runner' not in sys.modules\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.signals.discovery']"
 
 
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:

@@ -73,6 +73,9 @@ if TYPE_CHECKING:
     from service.signals.csv_import import (
         CSVSignalImportService as CSVSignalImportService,
     )
+    from service.signals.discovery import (
+        discover_signal_plugins as discover_signal_plugins,
+    )
     from service.signals.filter import Filter as Filter
     from service.signals.runner import Signal as Signal
     from service.signals.runner import (
@@ -119,6 +122,7 @@ __all__ = [
     "build_common_runtime_settings",
     "build_signal_buy_intent",
     "canonicalize_signal_settings",
+    "discover_signal_plugins",
     "execute_signal_entry_batch",
     "get_active_open_symbols",
     "is_max_bots_reached",
@@ -159,6 +163,7 @@ _LAZY_EXPORTS = {
     "build_common_runtime_settings": "service.signals.admission",
     "build_signal_buy_intent": "service.signals.admission",
     "canonicalize_signal_settings": "service.signals.settings",
+    "discover_signal_plugins": "service.signals.discovery",
     "execute_signal_entry_batch": "service.signals.admission",
     "get_active_open_symbols": "service.signals.admission",
     "is_max_bots_reached": "service.signals.admission",

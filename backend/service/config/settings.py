@@ -2,10 +2,8 @@
 
 import asyncio
 import json
-import os
 import re
 import uuid
-from pathlib import Path
 from typing import Any, Callable
 
 import helper
@@ -14,8 +12,8 @@ from redis.exceptions import AuthenticationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from service.infra import CONFIG_CHANNEL, redis_client
-from service.signals import serialize_typed_signal_settings
-from service.strategies import PUBLIC_BUILTIN_SLUGS, filter_supported_strategies
+from service.signals import discover_signal_plugins, serialize_typed_signal_settings
+from service.strategies import get_supported_public_builtin_strategies
 from tortoise.expressions import F
 from tortoise.transactions import in_transaction
 
@@ -58,7 +56,6 @@ async def bump_config_revision(conn: Any, expected: int | None = None) -> int:
     return int(row.revision)
 
 
-BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
 # The pre-4.9 trade-mode bridge keys are rejected with the canonical
 # trade_mode replacement: the 4.8.x-and-earlier trade-mode era is no longer a
 # supported restore source, so pre-4.9 backups naming them are refused on
@@ -341,11 +338,17 @@ class Config:
         self.__refresh_runtime_metadata()
 
     def __refresh_runtime_metadata(self) -> None:
-        """Refresh derived config metadata that is not stored in AppConfig."""
+        """Refresh derived config metadata that is not stored in AppConfig.
+
+        Both discovery lists are computed before the single metadata
+        write, so a failed scan cannot publish half-refreshed metadata.
+        """
+        strategies = get_supported_public_builtin_strategies()
+        signal_plugins = discover_signal_plugins()
         self._store.set_metadata(
             {
-                "strategies": self.__get_strategies(),
-                "signal_plugins": self.__get_signal_plugins(),
+                "strategies": strategies,
+                "signal_plugins": signal_plugins,
             }
         )
 
@@ -467,23 +470,6 @@ class Config:
             serialized_value=serialized_value,
             runtime_value=deserialize_config_value(serialized_value, value_type),
         )
-
-    def __get_strategies(self) -> list[str]:
-        """Get the public Strategy Builder strategy slugs.
-
-        Returns:
-            Supported public built-in strategy slugs.
-        """
-        return filter_supported_strategies(PUBLIC_BUILTIN_SLUGS)
-
-    def __get_signal_plugins(self) -> list[str]:
-        """Get a list of available signal plugin filenames from the signals directory.
-
-        Returns:
-            List of signal plugin names (without .py extension) sorted alphabetically
-        """
-        signal_plugins = self.__get_filenames_in_directory("signals")
-        return signal_plugins
 
     def get(self, key: str, default: Any | None = None) -> Any | None:
         """Get a configuration value by key.
@@ -782,51 +768,3 @@ class Config:
                 caller = asyncio.current_task()
                 if caller is not None and caller.cancelling():
                     raise
-
-    def __get_filenames_in_directory(
-        self, directory: str, sort: bool = True
-    ) -> list[str]:
-        """Get a list of filenames in the specified directory.
-
-        Args:
-            directory: The path to the directory relative to the backend root.
-            sort: Whether to sort the filenames alphabetically. Default is True.
-
-        Returns:
-            List of filenames (without extensions) found in the directory
-
-        Raises:
-            ValueError: If the specified path is not a valid directory
-            IOError: If an error occurs while reading the directory
-        """
-        directory_path = BACKEND_ROOT / directory
-        if not directory_path.is_dir():
-            raise ValueError(
-                f"The specified path '{directory_path}' is not a valid directory."
-            )
-
-        # Get all file paths matching the pattern
-        try:
-            all_files = []
-            for root, dirs, files in os.walk(directory_path):
-                # Exclude certain directories
-                dirs[:] = [
-                    d for d in dirs if not d.startswith(".") and d != "__pycache__"
-                ]
-                for file in files:
-                    if not file.endswith(".py") or file == "__init__.py":
-                        continue
-                    full_path = os.path.join(root, file)
-                    if os.path.isfile(full_path):
-                        all_files.append(full_path)
-        except OSError as e:
-            raise IOError(f"An error occurred while reading the directory: {str(e)}")
-
-        # Extract just the filenames
-        filenames = [os.path.splitext(os.path.basename(file))[0] for file in all_files]
-
-        # Sort if requested
-        if sort:
-            filenames.sort()
-
-        return filenames

@@ -8,7 +8,7 @@ from typing import Any, Iterable
 
 import helper
 
-from .catalog import BUILTIN_STRATEGY_BY_SLUG
+from .catalog import BUILTIN_STRATEGY_BY_SLUG, PUBLIC_BUILTIN_SLUGS
 
 logging = helper.LoggerFactory.get_logger("logs/config.log", "config")
 
@@ -184,6 +184,17 @@ def filter_supported_strategies(strategy_names: Iterable[str]) -> list[str]:
             continue
         supported.append(name)
     return supported
+
+
+def get_supported_public_builtin_strategies() -> list[str]:
+    """Return the supported public built-in strategy slugs in catalog order.
+
+    ``PUBLIC_BUILTIN_SLUGS`` already excludes hidden built-ins; the
+    capability filter then drops any slug whose indicator methods are
+    currently unavailable, so the result is recomputed on every call.
+    Returns a fresh list on every call.
+    """
+    return filter_supported_strategies(PUBLIC_BUILTIN_SLUGS)
 
 
 def get_accumulation_strategy_support_error(document: dict[str, Any]) -> str | None:

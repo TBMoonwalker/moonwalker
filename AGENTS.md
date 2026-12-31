@@ -303,7 +303,11 @@ target placement; refactor slices follow the migration plan.
   `accumulation/config.py`, reached through the lazy
   `service.accumulation` public surface; Phase 6j moved the
   `signal_settings` write-time type check into `signals/settings.py`,
-  reached through the lazy `service.signals` public surface), the packaged `marketdata/` context (Phase 5b;
+  reached through the lazy `service.signals` public surface; Phase 6k
+  moved runtime-metadata discovery out of `Config` — supported public
+  built-in strategies into `strategies/capability.py` and signal-plugin
+  file discovery into `signals/discovery.py` — reached through the
+  lazy `service.strategies` and `service.signals` public surfaces), the packaged `marketdata/` context (Phase 5b;
   Phase 6e consolidated the history-sync and OHLCV helpers into `data`,
   retaining `data_timeframes` as the standard-library-only leaf, and
   Phase 6f consolidated rank lookup, ATH caching and external-volume
@@ -314,10 +318,14 @@ target placement; refactor slices follow the migration plan.
   surface), the packaged
   `signals/` context (Phase 5c: `runner`, `admission`, `settings`,
   `csv_import`, and `filter`, with a lazy public surface; Phase 6j
-  added the typed `signal_settings` write helper to `settings`; the plugins
+  added the typed `signal_settings` write helper to `settings`; Phase 6k
+  added the stdlib-only plugin-directory scan `discovery` (anchored to
+  `backend/signals/`, independent of `runner`); the plugins
   stay in `backend/signals/`), the packaged `strategies/` context
   (Phase 5d: `catalog`, `capability`, `ir`, `conditions`, `runtime`,
-  `persistence`, `charts`, and `presets`, with a lazy public surface), the packaged `ledger/` context (Phase 5e: `trades` and `realized`, with a lazy public surface), the packaged `orchestration/` context (Phase 5f: `engine`, `queue`, `runtime`, and `tasks`, with a lazy public surface exposing only `Watcher`; only `app.py` imports it),
+  `persistence`, `charts`, and `presets`, with a lazy public surface;
+  Phase 6k added the supported public built-in strategy selection to
+  `capability`), the packaged `ledger/` context (Phase 5e: `trades` and `realized`, with a lazy public surface), the packaged `orchestration/` context (Phase 5f: `engine`, `queue`, `runtime`, and `tasks`, with a lazy public surface exposing only `Watcher`; only `app.py` imports it),
   the packaged mode engines
   `dca/` (including internal `sell_fallback.py`, the durable limit-to-market
   fallback used only by `dca/order_lifecycle.py`) and

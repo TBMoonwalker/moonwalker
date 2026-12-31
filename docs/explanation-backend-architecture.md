@@ -172,8 +172,7 @@ This is where the weight is, and it is split fourteen ways:
   first-party context, and it is the only service context `model/` may import.
   See the [backend target architecture](designs/backend-target-architecture.md).
 - **`service/config/`** — the DB-persisted configuration context, packaged by
-  backend refactor Phase 5a: `settings` (`Config` singleton, helpers, and
-  `BACKEND_ROOT` directory discovery), `contract` (high-risk field contract),
+  backend refactor Phase 5a: `settings` (`Config` singleton, helpers), `contract` (high-risk field contract),
   `views` (typed runtime views), `persistence` (persist decisions and the
   runtime store, consolidated from two flat modules), `redaction` (secret
   masking and restoration), and `migrations` (versioned config migrations),
@@ -189,7 +188,14 @@ This is where the weight is, and it is split fourteen ways:
   exposed through the lazy `service.signals` surface), keeping the
   exact-key dispatch after the persistence decision so clearing values
   bypass the tag check; `Config` keeps generic serialization for all
-  other keys. See the
+  other keys. Phase 6k moved runtime-metadata discovery out of `Config`:
+  the supported public built-in strategy list now comes from
+  `service.strategies.get_supported_public_builtin_strategies` and the
+  signal-plugin file list from
+  `service.signals.discover_signal_plugins`, both called through their
+  lazy public surfaces before one metadata write on full and keyed
+  loads (no separate strategy serializer was found — string-typed
+  dictionaries and lists keep using generic JSON storage). See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/marketdata/`** — the market-data context, packaged by backend
   refactor Phase 5b and consolidated in Phases 6e and 6f: `data` (OHLCV and
@@ -215,7 +221,9 @@ This is where the weight is, and it is split fourteen ways:
   `admission` (capacity, pause, trust ranking, entry sizing, and the
   shared `pending_admission_boundary()` lock for accumulation entry),
   `settings` (the versioned `signal_settings` contract, including the
-  typed write helper `Config` calls for persisted updates), `csv_import`
+  typed write helper `Config` calls for persisted updates), `discovery`
+  (the standard-library-only `backend/signals/` plugin-file scan,
+  independent of `runner`), `csv_import`
   (CSV trade import), and `filter` (allow/deny and volume checks, also
   used by manual orders). The package carries a lazy public surface
   (`from service.signals import ...`); production code outside the
@@ -227,7 +235,8 @@ This is where the weight is, and it is split fourteen ways:
 - **`service/strategies/`** — the Strategy Builder context, packaged by
   backend refactor Phase 5d: `catalog` (built-in specs, node palette,
   schema version), `capability` (supported strategies and required
-  indicators), `ir` (pure graph validation), `conditions` (shared causal
+  indicators, including the public built-in selection `Config` reads
+  for runtime metadata), `ir` (pure graph validation), `conditions` (shared causal
   condition graphs), `runtime` (version selection and evaluation),
   `persistence` (versioned storage, seeding, promotion), `charts`
   (chart indicator series), and `presets` (the accumulation preset
@@ -399,7 +408,7 @@ have blast radius:
 | `Database` | `service/infra/database.py` | 46 | 2,113 | Init + schema migration + residue gates |
 | `Trades` | `service/ledger/trades.py` | 41 | 1,029 | Trade queries/pagination |
 | `Dca` | `service/dca/engine.py` | 37 | 1,707 | DCA decision engine |
-| `Config` | `service/config/settings.py` | 32 | 832 | DB-persisted config singleton |
+| `Config` | `service/config/settings.py` | 29 | 770 | DB-persisted config singleton |
 | `Statistic` | `service/analytics/performance.py` | 31 | 957 | Analytics/timeline |
 
 Market data flows through the watcher into candles and tickers — see
@@ -458,7 +467,8 @@ to 59. Phase 5b (2026-12-26) moved the nine flat market-data modules into
 `service/marketdata/` (10 modules + lazy surface, including the pre-existing
 `live_candles.py`), bringing the flat count to 50. Phase 5c moved the five
 flat signal-intake modules into `service/signals/` (5 modules + lazy
-surface), bringing the flat count to 45. Phase 5d moved the nine flat
+surface), bringing the flat count to 45. Phase 6k added `discovery.py`
+to the package, making 6 modules. Phase 5d moved the nine flat
 strategy modules into `service/strategies/` (8 modules + lazy
 surface), bringing the flat count to 36. Phase 5e moved the two flat
 ledger modules into `service/ledger/` (2 modules + lazy surface),
@@ -512,7 +522,7 @@ whether a seam is safe to move are invisible to it:
 
 A change here is only as safe as the net that catches it. The backend carries
 179 test modules (~84k LOC, more than 1:1 against source), a file-path-pinned
-coverage ratchet (`scripts/check_coverage_thresholds.py`, 27 critical module
+coverage ratchet (`scripts/check_coverage_thresholds.py`, 28 critical module
 paths), structural guard tests (for example
 `backend/tests/test_context_dependency_guards.py` and
 `backend/tests/test_orders_package_guards.py`), and `cd scripts && ./ci.sh` as

@@ -63,6 +63,7 @@ CURATED_SURFACE = [
     "get_strategy_detail",
     "get_strategy_min_history_candles",
     "get_strategy_support_error",
+    "get_supported_public_builtin_strategies",
     "graph_history",
     "indicator_history",
     "indicator_series",
@@ -100,6 +101,7 @@ EXPECTED_OWNERS = {
     "get_strategy_detail": "service.strategies.persistence",
     "get_strategy_min_history_candles": "service.strategies.capability",
     "get_strategy_support_error": "service.strategies.capability",
+    "get_supported_public_builtin_strategies": "service.strategies.capability",
     "graph_history": "service.strategies.conditions",
     "indicator_history": "service.strategies.conditions",
     "indicator_series": "service.strategies.conditions",
@@ -244,6 +246,37 @@ def test_public_surface_access_loads_only_the_owner_module(tmp_path: Path) -> No
         tmp_path,
     )
     assert stdout == "['service.strategies.catalog']"
+
+
+def test_supported_public_builtin_helper_loads_only_capability_and_catalog(
+    tmp_path: Path,
+) -> None:
+    """Phase 6k: the Config discovery helper loads only its sibling owners.
+
+    Value: protects=``get_supported_public_builtin_strategies`` from
+        pulling runtime/persistence or market-data modules when Config
+        resolves it during metadata refresh;
+        fails_when=resolving the helper loads any service.strategies
+        member other than capability and its catalog sibling, or the
+        ordered result drifts;
+        seam=none (fresh-process probe);
+        no_claim=capability behavior (covered by test_strategy_capability.py).
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.strategies\n"
+        "assert not [n for n in sys.modules if n.startswith('service.strategies.')]\n"
+        "assert service.strategies.get_supported_public_builtin_strategies() == [\n"
+        "    'regime_accumulation', 'ema_down', 'ema20_swing',\n"
+        "    'ema20_swing_reverse', 'ema_low', 'ema_swing', 'bollinger_buy',\n"
+        "]\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.strategies.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.strategies.capability', 'service.strategies.catalog']"
 
 
 def test_public_surface_resolves_lazily(tmp_path: Path) -> None:
