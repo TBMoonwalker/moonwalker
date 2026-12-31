@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **The signal-settings type check now lives with the signals package.** The
+  write-time check that rejected a non-`str` type tag for `signal_settings`
+  inside `Config` now lives in `service/signals/settings.py`, behind the
+  lazy `service.signals` public surface. Stored values, clear semantics,
+  error messages and first-error order are unchanged, and `Config` keeps
+  generic parsing, storage, revisions, cache and notifications.
 - **Entry-mode config checks now live with accumulation.** The read-only
   key, strategy-pin and trade-mode type checks that used to run inside
   `Config` now live in `service/accumulation/config.py`, behind the new
