@@ -137,9 +137,9 @@ backend/
       data.py  data_timeframes.py
       indicators.py  enrichment.py
       housekeeper.py  live_candles.py
-    orchestration/                      market-event → trade-action loop (8 modules + lazy surface, Phase 5f; Phase 6m added stream_health, Phase 6n added history_warmup, Phase 6o added symbol_targets, Phase 6p added workers; D5)
-      engine.py  history_warmup.py  queue.py  runtime.py  stream_health.py
-      symbol_targets.py  tasks.py  workers.py
+    orchestration/                      market-event → trade-action loop (9 modules + lazy surface, Phase 5f; Phase 6m added stream_health, Phase 6n added history_warmup, Phase 6o added symbol_targets, Phase 6p added workers, Phase 6q added candles; D5)
+      candles.py  engine.py  history_warmup.py  queue.py  runtime.py
+      stream_health.py  symbol_targets.py  tasks.py  workers.py
     signals/                            signal intake (6 modules + lazy surface, Phase 5c; Phase 6k added discovery.py)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
       discovery.py
@@ -373,6 +373,7 @@ name confirmed at slice time or earlier by the user.
 | — (new, Phase 6n) | `orchestration/history_warmup.py` (per-instance `HistoryWarmup` BTC pulse and active-trade strategy history warmup; internal, not exported) |
 | — (new, Phase 6o) | `orchestration/symbol_targets.py` (per-instance `SymbolTargets` mandatory-symbol, normalization and target composition/refresh rules; internal, not exported) |
 | — (new, Phase 6p) | `orchestration/workers.py` (`process_dca_queue` DCA dispatch and `process_ohlcv_queue`/`flush_ohlcv_buffer` OHLCV batch writing; internal, not exported) |
+| — (new, Phase 6q) | `orchestration/candles.py` (`merge_candle`/`prepare_ohlcv_write` live-candle merging and rollover, snapshot copying and dropped-symbol eviction on `WatcherRuntimeState.candles`; internal, not exported) |
 
 **D5 target.** Only the composition root imports orchestration. The
 orchestrator reads market data and coordinates the trading contexts.
@@ -492,6 +493,37 @@ member, both import orders and import-time side effects; no
 coverage floor was added (the engine had none). Remaining Watcher
 work stays in `engine.py` for separate slices: live-candle
 snapshots and trading decisions.
+
+**Phase 6q — Watcher live candles (fifth Watcher-split slice).**
+Live-candle merging, rollover, snapshot copying and eviction moved
+out of `runtime.py` and `engine.py` into the internal
+`orchestration/candles.py`: `prepare_ohlcv_write` seeds the first
+row for a symbol, merges same-timestamp updates with `merge_candle`
+(original open, maximum high, minimum low, latest close; incoming
+volume when it is greater or equal, otherwise prior plus incoming),
+and emits the previous merged row exactly once when a strictly
+newer timestamp arrives, retaining the new row; older timestamps
+leave the stored candle intact and only the last row of a multi-row
+update is considered. `snapshot_live_candle` returns an independent
+copy (or `None`), and `discard_live_candle(s)` evict dropped symbols
+so a re-added symbol starts fresh. The helpers take the
+`WatcherRuntimeState.candles` mapping explicitly: state allocation
+and active-runtime lookup stay in `runtime`, `Watcher.get_live_candle_snapshot`
+resolves the active state on every read through that accessor, and
+`_unwatch_dropped_symbols` evicts candles before last-price cleanup
+and exchange checks. `process_events` still records the heartbeat
+and dispatches DCA before candle preparation and enqueues only a
+returned closed payload; `push_event` price filtering, accumulation
+notifications, worker supervision, queue limits, database writes
+and exchange recovery are unchanged, as is the
+`marketdata/live_candles.py` reader for charts and replay. `candles`
+imports only the standard library, stays internal — `Watcher`
+remains the sole public orchestration export — and the package
+guards pin the new member, both import orders and import-time side
+effects; no coverage floor was added (neither engine nor runtime
+had one). Remaining Watcher work stays in `engine.py` for separate
+slices: trading decision coordination and Watcher completion
+checks.
 
 **Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
 `analytics/replay.py` no longer import `watcher_runtime`. Both read through
@@ -1134,8 +1166,10 @@ contain multiple slices; the TODO entries schedule them.
   history warmup into `orchestration/history_warmup.py`, Phase 6o
   extracted target selection into `orchestration/symbol_targets.py`,
   and Phase 6p extracted the queue workers into
-  `orchestration/workers.py`, leaving the watchdog, recovery, task
-  supervision, live-candle snapshots and trading decisions in
+  `orchestration/workers.py`, and Phase 6q extracted live-candle
+  merging, rollover, snapshots and eviction into
+  `orchestration/candles.py`, leaving the watchdog, recovery, task
+  supervision, price gating and trading decisions in
   `engine.py` for later slices),
   `Exchange`
   (`orders/exchange/`), `Database` (`infra/`), `Trades` (`ledger/`),

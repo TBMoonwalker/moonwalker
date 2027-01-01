@@ -128,6 +128,14 @@ candles only; charts get the still-forming candle from the in-memory snapshot
 show a candle that is not in the `tickers` table yet — it is the live candle,
 not missing data.
 
+The live-candle operations live in `orchestration/candles.py` (Phase 6q):
+`prepare_ohlcv_write` and `merge_candle` operate on the
+`WatcherRuntimeState.candles` mapping directly, snapshot reads return an
+independent copy, and dropped symbols are evicted before their last price is
+cleared, so a re-added symbol starts fresh. State allocation and the
+active-runtime lookup stay in `runtime`; `Watcher.get_live_candle_snapshot`
+resolves the active state on every read through that lookup.
+
 Both live-candle readers — chart data (`marketdata/data.py`) and replay
 archives (`analytics/replay.py`) — go through the market-data snapshot seam in
 [marketdata/live_candles.py](../backend/service/marketdata/live_candles.py),

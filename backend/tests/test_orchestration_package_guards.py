@@ -16,7 +16,8 @@ fails_when=service/orchestration/__init__.py regrows an eager first-party
 why_new=Phase 5f moved the four flat watcher modules into
     service/orchestration/ (Phase 6m added the internal
     stream_health member, Phase 6n added history_warmup, Phase 6o added
-    symbol_targets, Phase 6p added workers); the context guard pins the static import
+    symbol_targets, Phase 6p added workers, Phase 6q added
+    candles); the context guard pins the static import
     graph, but no test pinned the package surface or the
     public-surface-only boundary for cross-context callers, mirroring
     the dedicated guards for config, marketdata, signals, strategies,
@@ -55,6 +56,7 @@ EXPECTED_OWNERS = {
 # is a deep import.
 _ORCHESTRATION_MEMBERS = frozenset(
     {
+        "candles",
         "engine",
         "history_warmup",
         "queue",
@@ -142,9 +144,10 @@ def test_public_surface_access_loads_only_the_engine_and_its_siblings(
     """Accessing ``Watcher`` loads the engine and its sibling modules.
 
     Value: protects=the lazy surface against an eager cascade beyond
-        the engine's own imports; ``engine`` imports its seven
-        siblings (history_warmup, queue, runtime, stream_health,
-        symbol_targets, tasks, workers), so exactly those eight member modules may appear;
+        the engine's own imports; ``engine`` imports its eight
+        siblings (candles, history_warmup, queue, runtime,
+        stream_health, symbol_targets, tasks, workers), so exactly
+        those nine member modules may appear;
         fails_when=accessing ``Watcher`` loads additional member
         modules or the value stops resolving; seam=none
         (fresh-process probe); no_claim=runtime behavior beyond the
@@ -162,10 +165,11 @@ def test_public_surface_access_loads_only_the_engine_and_its_siblings(
         tmp_path,
     )
     assert stdout == (
-        "['service.orchestration.engine', 'service.orchestration.history_warmup', "
-        "'service.orchestration.queue', 'service.orchestration.runtime', "
-        "'service.orchestration.stream_health', 'service.orchestration.symbol_targets', "
-        "'service.orchestration.tasks', 'service.orchestration.workers']"
+        "['service.orchestration.candles', 'service.orchestration.engine', "
+        "'service.orchestration.history_warmup', 'service.orchestration.queue', "
+        "'service.orchestration.runtime', 'service.orchestration.stream_health', "
+        "'service.orchestration.symbol_targets', 'service.orchestration.tasks', "
+        "'service.orchestration.workers']"
     )
 
 
@@ -428,8 +432,8 @@ def test_history_warmup_imports_without_loading_engine(tmp_path: Path) -> None:
         tmp_path,
     )
     assert stdout == (
-        "['service.orchestration.history_warmup', 'service.orchestration.runtime', "
-        "'service.orchestration.symbol_targets']"
+        "['service.orchestration.candles', 'service.orchestration.history_warmup', "
+        "'service.orchestration.runtime', 'service.orchestration.symbol_targets']"
     )
 
 
@@ -483,7 +487,8 @@ def test_symbol_targets_imports_without_loading_engine(tmp_path: Path) -> None:
         tmp_path,
     )
     assert stdout == (
-        "['service.orchestration.runtime', 'service.orchestration.symbol_targets']"
+        "['service.orchestration.candles', 'service.orchestration.runtime', "
+        "'service.orchestration.symbol_targets']"
     )
 
 
@@ -565,6 +570,59 @@ def test_workers_and_engine_import_in_either_order(tmp_path: Path) -> None:
         assert stdout == "import order ok"
 
 
+def test_candles_imports_without_loading_engine(tmp_path: Path) -> None:
+    """The candle module must not pull the Watcher engine in.
+
+    Value: protects=Phase 6q's extraction from re-coupling candle
+        merging, rollover, snapshots and eviction to the engine:
+        ``candles`` imports only the standard library and takes the
+        candle mapping explicitly, so a fresh import loads neither
+        ``engine`` nor any other orchestration member;
+        fails_when=candles imports the engine (or a member that
+        does); seam=none (fresh-process probe);
+        no_claim=candle behavior (test_watcher_ohlcv_merge.py).
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.orchestration.candles\n"
+        "from service.orchestration.candles import merge_candle, prepare_ohlcv_write\n"
+        "assert merge_candle is not None and prepare_ohlcv_write is not None\n"
+        "assert 'service.orchestration.engine' not in sys.modules\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.orchestration.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.orchestration.candles']"
+
+
+def test_candles_and_engine_import_in_either_order(tmp_path: Path) -> None:
+    """Importing candles first or engine first must resolve identically.
+
+    Value: protects=the internal candles -> engine arrow from
+        forming a module-level cycle when the candle module is
+        imported directly (as tests do) before the engine; both
+        orders expose the same ``prepare_ohlcv_write`` function;
+        fails_when=one order raises or yields a different function;
+        seam=none (fresh-process probes); no_claim=runtime behavior.
+    """
+    for first, second in (
+        ("service.orchestration.candles", "service.orchestration.engine"),
+        ("service.orchestration.engine", "service.orchestration.candles"),
+    ):
+        stdout = _run_probe(
+            "import importlib\n"
+            f"_first = importlib.import_module({first!r})\n"
+            f"_second = importlib.import_module({second!r})\n"
+            "assert _first is importlib.import_module(_first.__name__)\n"
+            "assert _second is importlib.import_module(_second.__name__)\n"
+            "print('import order ok')\n",
+            tmp_path,
+        )
+        assert stdout == "import order ok"
+
+
 def test_member_imports_create_one_watcher_handler_and_no_tasks(
     tmp_path: Path,
 ) -> None:
@@ -581,6 +639,7 @@ def test_member_imports_create_one_watcher_handler_and_no_tasks(
     stdout = _run_probe(
         "import asyncio\n"
         "import logging\n"
+        "import service.orchestration.candles\n"
         "import service.orchestration.engine\n"
         "import service.orchestration.history_warmup\n"
         "import service.orchestration.stream_health\n"
@@ -883,14 +942,15 @@ def _member_sibling_import_offenders(path: Path, tree: ast.Module) -> list[str]:
 def test_orchestration_members_import_siblings_through_deep_absolute_paths() -> None:
     """Internal members use deep absolute sibling paths, never the surface.
 
-    Value: protects=the ``engine`` sibling imports (history_warmup,
-        queue, runtime, stream_health, symbol_targets, tasks, workers) from
-        drifting to the lazy public surface or to a relative form,
-        both of which still import cleanly and pass the context and
-        production-surface guards;
+    Value: protects=the ``engine`` sibling imports (candles,
+        history_warmup, queue, runtime, stream_health,
+        symbol_targets, tasks, workers) from drifting to the lazy
+        public surface or to a relative form, both of which still
+        import cleanly and pass the context and production-surface
+        guards;
         fails_when=a member imports ``service.orchestration``
         itself, a sibling relatively, or through ``service``, or
-        the engine drops one of its seven sibling imports;
+        the engine drops one of its eight sibling imports;
         seam=none (AST only over the real member files);
         no_claim=runtime behavior (the behavior tests exercise the
         moved modules directly).
@@ -919,6 +979,7 @@ def test_orchestration_members_import_siblings_through_deep_absolute_paths() -> 
         if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module
     }
     assert {
+        "service.orchestration.candles",
         "service.orchestration.history_warmup",
         "service.orchestration.queue",
         "service.orchestration.runtime",

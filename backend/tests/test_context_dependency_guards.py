@@ -50,6 +50,7 @@ MEMBERS = {
         "marketdata.live_candles",
     ],
     "orchestration": [
+        "orchestration.candles",
         "orchestration.engine",
         "orchestration.history_warmup",
         "orchestration.queue",
@@ -642,6 +643,25 @@ def test_workers_edges_are_the_phase_6p_baseline() -> None:
         ("service.orchestration.workers", "service.orchestration.queue"),
     ]
     assert ("service.orchestration.engine", "service.orchestration.workers") in edges
+    assert EXCEPTIONS == set()
+
+
+def test_candles_edges_are_the_phase_6q_baseline() -> None:
+    """Phase 6q: live-candle operations import no first-party module.
+
+    Value: protects=``orchestration/candles`` from reaching back into
+        the engine, runtime state, database or any other context: the
+        helpers take the candle mapping explicitly, so the module
+        must have no outgoing edges while the engine and runtime
+        reach it through deep sibling imports;
+        fails_when=candles imports any mapped module, or the engine
+        or runtime drops its candles import;
+        seam=none (AST only, against the real inventory).
+    """
+    edges = _graph(BACKEND)
+    assert not [edge for edge in edges if edge[0] == "service.orchestration.candles"]
+    assert ("service.orchestration.engine", "service.orchestration.candles") in edges
+    assert ("service.orchestration.runtime", "service.orchestration.candles") in edges
     assert EXCEPTIONS == set()
 
 

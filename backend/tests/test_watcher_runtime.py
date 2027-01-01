@@ -3,6 +3,7 @@ import types
 
 import helper
 import pytest
+import service.orchestration.candles as watcher_candles
 import service.orchestration.engine as watcher_module
 import service.orchestration.history_warmup as history_warmup_module
 import service.orchestration.runtime as watcher_runtime
@@ -93,19 +94,19 @@ def test_prepare_ohlcv_write_rolls_closed_candle_forward() -> None:
     symbol = "BTC/USDC"
 
     assert (
-        watcher_runtime.prepare_ohlcv_write(
+        watcher_candles.prepare_ohlcv_write(
             candles, symbol, [[1_000, 10, 10, 10, 10, 1]]
         )
         is None
     )
     assert (
-        watcher_runtime.prepare_ohlcv_write(
+        watcher_candles.prepare_ohlcv_write(
             candles, symbol, [[1_000, 10, 12, 9, 11, 0.5]]
         )
         is None
     )
 
-    payload = watcher_runtime.prepare_ohlcv_write(
+    payload = watcher_candles.prepare_ohlcv_write(
         candles, symbol, [[2_000, 11, 13, 10, 12, 2]]
     )
 
@@ -119,6 +120,31 @@ def test_prepare_ohlcv_write_rolls_closed_candle_forward() -> None:
         "volume": 1.5,
     }
     assert candles[symbol] == [2_000, 11, 13, 10, 12, 2]
+
+
+def test_prepare_ohlcv_write_older_timestamp_and_multi_row_use_last_only() -> None:
+    # Value: protects=prepare_ohlcv_write at the mapping level: only
+    #     the last row of a multi-row update is considered and an
+    #     older timestamp leaves the stored live candle intact;
+    #     fails_when=earlier rows seed memory or older rows overwrite
+    #     it; why_new=the rollover test fed single rows in order;
+    #     seam=none; no_claim=engine queueing.
+    candles: dict[str, list[float]] = {}
+    symbol = "BTC/USDC"
+
+    assert (
+        watcher_candles.prepare_ohlcv_write(
+            candles, symbol, [[500, 9, 9, 9, 9, 9], [1_000, 10, 10, 10, 10, 1]]
+        )
+        is None
+    )
+    assert candles[symbol] == [1_000, 10, 10, 10, 10, 1]
+
+    assert (
+        watcher_candles.prepare_ohlcv_write(candles, symbol, [[500, 9, 9, 9, 9, 9]])
+        is None
+    )
+    assert candles[symbol] == [1_000, 10, 10, 10, 10, 1]
 
 
 def test_refresh_symbol_targets_from_current_state_recomposes_and_notifies() -> None:
