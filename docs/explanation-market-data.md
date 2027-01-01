@@ -18,6 +18,7 @@ layer see [exchange reference](reference-exchange.md). Implementation:
 [orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py),
 [orchestration/runtime.py](../backend/service/orchestration/runtime.py),
 [orchestration/queue.py](../backend/service/orchestration/queue.py),
+[orchestration/workers.py](../backend/service/orchestration/workers.py),
 [orchestration/tasks.py](../backend/service/orchestration/tasks.py),
 [marketdata/data.py](../backend/service/marketdata/data.py) (data access,
 history backfill planning and chart payloads/resampling, consolidated in
@@ -100,7 +101,17 @@ The decisions encoded here:
   price than an unbounded backlog.
 - **Bounded candle writes.** The OHLCV worker batches 200 rows or flushes every
   1.0 s via `run_sqlite_write_with_retry`, keeping the SQLite write path off
-  the hot stream path.
+  the hot stream path. The 1.0 s is an idle timeout, not a wall-clock
+  schedule: each queue read waits at most 1.0 s, so continuous arrivals
+  below the batch size reset the wait and a partial batch flushes only
+  after 1.0 s with no new item. Both workers live in
+  `orchestration/workers.py` (Phase 6p): `process_dca_queue` dispatches
+  the newest pending payload per symbol to the existing DCA instance
+  with status and config read at use time, and `process_ohlcv_queue` /
+  `flush_ohlcv_buffer` own only the per-worker batch buffer, copying
+  and clearing it before each bulk write. Queue construction,
+  `process_events`, worker supervision and shutdown stay in `engine.py`;
+  backpressure stays in `queue.py` and task management in `tasks.py`.
 - **Named, restartable workers.** Crashed workers are restarted in place;
   symbol tasks are added/removed/restarted by `sync_symbol_tasks`, and the main
   loop is the single writer of `symbol_tasks`.
@@ -243,6 +254,7 @@ siblings directly and tests use deep paths.
 | Watch targets (mandatory symbols, composition, refresh) | [orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py) |
 | Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
 | Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
+| DCA dispatch, OHLCV batch writing | [orchestration/workers.py](../backend/service/orchestration/workers.py) |
 | Worker/symbol task sync | [orchestration/tasks.py](../backend/service/orchestration/tasks.py) |
 | History backfill planning, chart payloads, resampling | [marketdata/data.py](../backend/service/marketdata/data.py) |
 | Window math | [marketdata/data_timeframes.py](../backend/service/marketdata/data_timeframes.py) |

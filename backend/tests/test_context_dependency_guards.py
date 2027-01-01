@@ -57,6 +57,7 @@ MEMBERS = {
         "orchestration.stream_health",
         "orchestration.symbol_targets",
         "orchestration.tasks",
+        "orchestration.workers",
     ],
     "signals": [
         "signals.runner",
@@ -617,6 +618,30 @@ def test_recovery_atr_resolver_lives_in_trading_not_dca() -> None:
         ("service.dca.engine", "service.config.views"),
         ("service.dca.finalization", "service.config.views"),
     ]
+    assert EXCEPTIONS == set()
+
+
+def test_workers_edges_are_the_phase_6p_baseline() -> None:
+    """Phase 6p: queue workers read model/infra and the queue sibling only.
+
+    Value: protects=``orchestration/workers`` from reaching back into
+        the engine or the DCA/ledger contexts (it receives them through
+        injected callables), and pins that the engine now reaches the
+        workers through a deep sibling import;
+        fails_when=workers imports ``engine``, ``dca`` or ``ledger``,
+        or the engine drops its workers import;
+        seam=none (AST only, against the real inventory).
+    """
+    edges = _graph(BACKEND)
+    workers_edges = sorted(
+        edge for edge in edges if edge[0] == "service.orchestration.workers"
+    )
+    assert workers_edges == [
+        ("service.orchestration.workers", "model"),
+        ("service.orchestration.workers", "service.infra.database"),
+        ("service.orchestration.workers", "service.orchestration.queue"),
+    ]
+    assert ("service.orchestration.engine", "service.orchestration.workers") in edges
     assert EXCEPTIONS == set()
 
 

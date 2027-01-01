@@ -137,9 +137,9 @@ backend/
       data.py  data_timeframes.py
       indicators.py  enrichment.py
       housekeeper.py  live_candles.py
-    orchestration/                      market-event → trade-action loop (7 modules + lazy surface, Phase 5f; Phase 6m added stream_health, Phase 6n added history_warmup, Phase 6o added symbol_targets; D5)
+    orchestration/                      market-event → trade-action loop (8 modules + lazy surface, Phase 5f; Phase 6m added stream_health, Phase 6n added history_warmup, Phase 6o added symbol_targets, Phase 6p added workers; D5)
       engine.py  history_warmup.py  queue.py  runtime.py  stream_health.py
-      symbol_targets.py  tasks.py
+      symbol_targets.py  tasks.py  workers.py
     signals/                            signal intake (6 modules + lazy surface, Phase 5c; Phase 6k added discovery.py)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
       discovery.py
@@ -372,6 +372,7 @@ name confirmed at slice time or earlier by the user.
 | — (new, Phase 6m) | `orchestration/stream_health.py` (per-instance `StreamHealth` heartbeat state and stall detection; internal, not exported) |
 | — (new, Phase 6n) | `orchestration/history_warmup.py` (per-instance `HistoryWarmup` BTC pulse and active-trade strategy history warmup; internal, not exported) |
 | — (new, Phase 6o) | `orchestration/symbol_targets.py` (per-instance `SymbolTargets` mandatory-symbol, normalization and target composition/refresh rules; internal, not exported) |
+| — (new, Phase 6p) | `orchestration/workers.py` (`process_dca_queue` DCA dispatch and `process_ohlcv_queue`/`flush_ohlcv_buffer` OHLCV batch writing; internal, not exported) |
 
 **D5 target.** Only the composition root imports orchestration. The
 orchestrator reads market data and coordinates the trading contexts.
@@ -460,6 +461,36 @@ export — and the package guards pin the new member, both import
 orders and import-time side effects; no coverage floor was added
 (neither engine nor runtime had one). Remaining Watcher work stays
 in `engine.py` for separate slices: queue workers, live-candle
+snapshots and trading decisions.
+
+**Phase 6p — Watcher queue workers (fourth Watcher-split slice).**
+DCA dispatch and OHLCV batch writing moved out of `engine.py` into
+the internal `orchestration/workers.py`: `process_dca_queue`
+dequeues one symbol at a time, pops its newest pending payload with
+`pop_pending_dca_payload` (releasing the symbol before
+`process_ticker_data` is awaited) and dispatches to the existing DCA
+instance with status and config read at use time, recording exactly
+one `task_done()` per dequeued symbol, including missing payloads,
+handled errors and cancellation; unexpected exceptions propagate to
+worker supervision. `process_ohlcv_queue` keeps its buffer local to
+each worker, flushing at 200 rows or when a single queue read times
+out after 1.0 seconds (continuous arrivals reset that wait), and
+`flush_ohlcv_buffer` copies and clears the buffer before building
+`model.Tickers` rows and bulk-writing them through
+`run_sqlite_write_with_retry` from `service.infra`, preserving the
+existing exception boundaries and final flush on cancellation.
+Queue construction, `process_events`, `_create_worker_task`
+supervision (the `watcher:dca_worker` and `watcher:ohlcv_worker`
+names, reusing the same queues and pending state on replacement),
+backpressure in `queue.py`, task management in `tasks.py`, event
+consumption order, heartbeat recording, DCA-first dispatch and
+closed-candle preparation stay in their current owners; the
+watchdog, exchange recovery, warmup and symbol selection are
+unchanged. `workers` stays internal — `Watcher` remains the sole
+public orchestration export — and the package guards pin the new
+member, both import orders and import-time side effects; no
+coverage floor was added (the engine had none). Remaining Watcher
+work stays in `engine.py` for separate slices: live-candle
 snapshots and trading decisions.
 
 **Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
@@ -1100,11 +1131,12 @@ contain multiple slices; the TODO entries schedule them.
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package; Phase 6m extracted the heartbeat
   state into `orchestration/stream_health.py`, Phase 6n extracted
-  history warmup into `orchestration/history_warmup.py`, and Phase 6o
+  history warmup into `orchestration/history_warmup.py`, Phase 6o
   extracted target selection into `orchestration/symbol_targets.py`,
-  leaving the watchdog, recovery, task supervision, queue workers,
-  live-candle snapshots and trading decisions in `engine.py` for
-  later slices),
+  and Phase 6p extracted the queue workers into
+  `orchestration/workers.py`, leaving the watchdog, recovery, task
+  supervision, live-candle snapshots and trading decisions in
+  `engine.py` for later slices),
   `Exchange`
   (`orders/exchange/`), `Database` (`infra/`), `Trades` (`ledger/`),
   `DcaOrderLifecycle` (`dca/`, 57 methods / 4,092 LOC, ★73).

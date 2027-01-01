@@ -13,14 +13,9 @@ from service.config import (
     WatcherRuntimeConfigView,
 )
 from service.dca import Dca
-from service.infra import run_sqlite_write_with_retry
 from service.ledger import Trades
 from service.orchestration.history_warmup import HistoryWarmup
-from service.orchestration.queue import (
-    pop_pending_dca_payload,
-    queue_bounded_payload,
-    queue_dca_payload,
-)
+from service.orchestration.queue import queue_bounded_payload, queue_dca_payload
 from service.orchestration.runtime import (
     WatcherRuntimeState,
     get_active_runtime_state,
@@ -38,6 +33,7 @@ from service.orchestration.tasks import (
     start_worker_tasks,
     sync_symbol_tasks,
 )
+from service.orchestration.workers import process_dca_queue, process_ohlcv_queue
 from tortoise import BaseDBAsyncClient
 from tortoise.signals import post_save
 
@@ -390,11 +386,27 @@ class Watcher:
     def _create_worker_task(self, task_name: str) -> asyncio.Task | None:
         if task_name == self.DCA_WORKER_TASK_NAME:
             return asyncio.create_task(
-                self._process_dca_queue(), name=self.DCA_WORKER_TASK_NAME
+                process_dca_queue(
+                    queue=self.dca_queue,
+                    pending_payloads=self._pending_dca_payloads,
+                    queued_symbols=self._queued_dca_symbols,
+                    dca=self.dca,
+                    is_running=lambda: self.status,
+                    get_config=lambda: self.config,
+                    logger=logging,
+                ),
+                name=self.DCA_WORKER_TASK_NAME,
             )
         if task_name == self.OHLCV_WORKER_TASK_NAME:
             return asyncio.create_task(
-                self._process_ohlcv_queue(), name=self.OHLCV_WORKER_TASK_NAME
+                process_ohlcv_queue(
+                    queue=self.ohlcv_queue,
+                    is_running=lambda: self.status,
+                    flush_interval=self.OHLCV_FLUSH_INTERVAL,
+                    batch_size=self.OHLCV_BATCH_SIZE,
+                    logger=logging,
+                ),
+                name=self.OHLCV_WORKER_TASK_NAME,
             )
         return None
 
@@ -790,65 +802,6 @@ class Watcher:
             worker_tasks=self._worker_tasks,
             logger=logging,
         )
-
-    async def _process_dca_queue(self) -> None:
-        while self.status:
-            symbol = None
-            try:
-                symbol = await self.dca_queue.get()
-                ticker_price = pop_pending_dca_payload(
-                    symbol,
-                    pending_payloads=self._pending_dca_payloads,
-                    queued_symbols=self._queued_dca_symbols,
-                )
-                if ticker_price is None:
-                    continue
-                await self.dca.process_ticker_data(ticker_price, self.config)
-            except asyncio.CancelledError:
-                break
-            except (RuntimeError, TypeError, ValueError, OSError) as e:
-                # Known runtime failures are logged and the worker keeps going.
-                logging.error("Error processing DCA queue: %s", e, exc_info=True)
-            finally:
-                if symbol is not None:
-                    self.dca_queue.task_done()
-
-    async def _process_ohlcv_queue(self) -> None:
-        buffer = []
-        while self.status:
-            try:
-                item = await asyncio.wait_for(
-                    self.ohlcv_queue.get(), timeout=self.OHLCV_FLUSH_INTERVAL
-                )
-                buffer.append(item)
-                if len(buffer) >= self.OHLCV_BATCH_SIZE:
-                    await self._flush_ohlcv_buffer(buffer)
-            except asyncio.TimeoutError:
-                if buffer:
-                    await self._flush_ohlcv_buffer(buffer)
-            except asyncio.CancelledError:
-                break
-            except (RuntimeError, TypeError, ValueError) as e:
-                # Broad catch keeps OHLCV writer alive.
-                logging.error("Error processing OHLCV queue: %s", e, exc_info=True)
-
-        if buffer:
-            await self._flush_ohlcv_buffer(buffer)
-
-    async def _flush_ohlcv_buffer(self, buffer: list[dict]) -> None:
-        if not buffer:
-            return
-        payloads = list(buffer)
-        buffer.clear()
-        try:
-            rows = [model.Tickers(**payload) for payload in payloads]
-            await run_sqlite_write_with_retry(
-                lambda: model.Tickers.bulk_create(rows),
-                f"bulk write OHLCV batch ({len(rows)} rows)",
-            )
-        except (RuntimeError, TypeError, ValueError) as e:
-            # Broad catch prevents write failures from crashing the worker.
-            logging.error("Error writing OHLCV batch: %s", e, exc_info=True)
 
     def __prepare_ohlcv_write(self, symbol: str, ticker) -> dict | None:
         return prepare_ohlcv_write(self.runtime_state.candles, symbol, ticker)
