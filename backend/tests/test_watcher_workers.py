@@ -427,7 +427,7 @@ def _install_passthrough_retry(
 
 def _ohlcv_worker(
     *,
-    queue: asyncio.Queue[Any],
+    queue: Any,
     holder: dict[str, Any],
     flush_interval: float = 1.0,
     batch_size: int = 200,
@@ -854,7 +854,7 @@ async def test_ohlcv_worker_survives_recoverable_queue_get_error(monkeypatch) ->
     flushed = asyncio.Event()
     _FakeTickers.on_batch = flushed.set
     worker = _ohlcv_worker(
-        queue=_FlakyQueue(inner),  # type: ignore[arg-type]
+        queue=_FlakyQueue(inner),
         holder=holder,
         flush_interval=0.05,
         batch_size=200,
