@@ -70,6 +70,7 @@ class HistoryWarmup:
         self._get_timeframe = get_timeframe
         self._logger = logger
         self._btc_warmup_task: asyncio.Task | None = None
+        # Deduplication signature for the running BTC warmup (not a secret).
         self._btc_warmup_signature: tuple[Any, ...] | None = None
         self._strategy_history_warmup_task: asyncio.Task | None = None
 
