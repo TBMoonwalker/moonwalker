@@ -1,4 +1,9 @@
-"""Helpers and shared state for watcher symbol and OHLCV handling."""
+"""Shared state and candle helpers for the watcher.
+
+Symbol selection (mandatory symbols, normalization and target
+composition) lives in ``symbol_targets``; this module keeps only the
+mutable runtime state and the OHLCV candle helpers.
+"""
 
 import asyncio
 from dataclasses import dataclass, field
@@ -53,50 +58,6 @@ def get_active_runtime_state() -> WatcherRuntimeState:
 def get_live_candle_snapshot(symbol: str) -> list[Any] | None:
     """Return the latest in-memory candle snapshot for a symbol."""
     return get_active_runtime_state().get_live_candle(symbol)
-
-
-def get_mandatory_symbols(config: dict[str, Any]) -> set[str]:
-    """Return symbols that must always be watched regardless of plugin queues."""
-    if not config.get("btc_pulse", False):
-        return set()
-    currency = str(config.get("currency", "USDC")).upper().strip()
-    if not currency:
-        return set()
-    return {f"BTC/{currency}"}
-
-
-def normalize_symbols(symbols: list[Any] | None) -> list[str]:
-    """Flatten nested symbol lists and return unique trading pairs."""
-    if not symbols:
-        return []
-
-    flat: list[str] = []
-    for symbol in symbols:
-        if isinstance(symbol, list):
-            flat.extend(entry for entry in symbol if isinstance(entry, str))
-        elif isinstance(symbol, str):
-            flat.append(symbol)
-
-    valid = [symbol for symbol in flat if "/" in symbol]
-    return list(dict.fromkeys(valid))
-
-
-def compose_ticker_symbols(
-    utils: Any,
-    *,
-    base_symbols: list[str],
-    signal_symbols: set[str],
-    mandatory_symbols: set[str],
-    exchange_watcher_ohlcv: bool,
-    timeframe: str,
-) -> list[Any]:
-    """Merge trades, signal symbols, and mandatory symbols into watch targets."""
-    merged_symbols = list(
-        dict.fromkeys(base_symbols + sorted(signal_symbols) + sorted(mandatory_symbols))
-    )
-    if exchange_watcher_ohlcv:
-        return utils.convert_symbols(merged_symbols, timeframe)
-    return merged_symbols
 
 
 def merge_candle(last: list[Any], current: list[Any]) -> list[float]:
