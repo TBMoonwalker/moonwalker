@@ -502,16 +502,18 @@ async def test_ohlcv_worker_continuous_arrivals_reset_idle_wait(monkeypatch) -> 
     flushed = asyncio.Event()
     _FakeTickers.on_batch = flushed.set
     worker = _ohlcv_worker(
-        queue=queue, holder=holder, flush_interval=0.15, batch_size=200
+        queue=queue, holder=holder, flush_interval=0.3, batch_size=200
     )
 
     await queue.put(_candle_payload(1_000))
-    await asyncio.sleep(0.04)
+    await asyncio.sleep(0.08)
     await queue.put(_candle_payload(2_000))
-    await asyncio.sleep(0.04)
+    await asyncio.sleep(0.08)
     await queue.put(_candle_payload(3_000))
-    # Still inside the reset 0.15 s wait measured from the last arrival.
-    await asyncio.sleep(0.06)
+    # 0.34 s since the first arrival -- past the original 0.3 s deadline,
+    # so an unreset wait would already have flushed -- but only 0.18 s
+    # since the last arrival, inside the reset 0.3 s wait.
+    await asyncio.sleep(0.18)
     assert _FakeTickers.batches == []
 
     await asyncio.wait_for(flushed.wait(), timeout=1)
@@ -786,8 +788,9 @@ async def test_create_worker_task_wires_ohlcv_queue_interval_and_batch_size(
     await watcher.ohlcv_queue.put(_candle_payload(2_000))
 
     # Batch-size flush is prompt; an idle-timeout-only flush (e.g. a
-    # hard-coded 200-row batch) would not land within this window.
-    await asyncio.wait_for(flushed.wait(), timeout=0.5)
+    # hard-coded 200-row batch) cannot land before the 0.05 s idle
+    # timeout, so this 0.04 s window only passes with batch size 2 wired.
+    await asyncio.wait_for(flushed.wait(), timeout=0.04)
     assert _FakeTickers.batches == [[_candle_payload(1_000), _candle_payload(2_000)]]
 
     worker.cancel()
