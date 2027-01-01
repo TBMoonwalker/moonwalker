@@ -263,10 +263,10 @@ This is where the weight is, and it is split fourteen ways:
   and the [trade ledger data model](reference-trade-ledger.md).
 - **`service/orchestration/`** — the market-event → trade-action loop,
   packaged by backend refactor Phase 5f: `engine` (`Watcher` lifecycle,
-  stream recovery, DCA dispatch and accumulation notifications), `queue`
-  (latest DCA payload per symbol, bounded queues and overflow cleanup),
-  `runtime` (active runtime state, candle merging and rollover),
-  `history_warmup` (per-instance BTC pulse and active-trade
+  stream recovery, event consumption and accumulation notifications),
+  `queue` (latest DCA payload per symbol, bounded queues and overflow
+  cleanup), `runtime` (active runtime state, candle merging and
+  rollover), `history_warmup` (per-instance BTC pulse and active-trade
   strategy history warmup, extracted in Phase 6n: one `HistoryWarmup`
   per `Watcher` owns the BTC deduplication key and both warmup tasks,
   while scheduling order, exchange reload and startup waits stay
@@ -278,13 +278,20 @@ This is where the weight is, and it is split fourteen ways:
   `SymbolTargets` per `Watcher` owns the mandatory-symbol,
   normalization and composition/refresh rules, while
   `WatcherRuntimeState` remains the single source of mutable target
-  state), and `tasks`
+  state), `workers` (queue consumers, extracted in Phase 6p:
+  `process_dca_queue` dispatches the newest pending payload per
+  symbol to the existing DCA instance with status and config read at
+  use time, and `process_ohlcv_queue`/`flush_ohlcv_buffer` batch
+  closed candles into `model.Tickers` bulk writes through the SQLite
+  retry helper, while queue construction, `process_events` and
+  `_create_worker_task` supervision stay in `engine`), and `tasks`
   (named workers,
   restart of finished workers and per-symbol task reconciliation). The
   package carries a lazy public surface (`from service.orchestration
   import Watcher`); only the composition root (`backend/app.py`)
   imports it, while queue helpers, mutable runtime state, heartbeat
-  state, history warmup and target selection stay internal. See the
+  state, history warmup, target selection and queue workers stay
+  internal. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/autopilot/`** — trading-mode decisions and AI Trust,
   packaged by backend refactor Phase 5g: `mode` (mode transitions,
@@ -498,7 +505,8 @@ bringing the flat count to 30. Phase 6m added the internal
 `stream_health.py` heartbeat module to the package, making 5 modules,
 and Phase 6n added the internal `history_warmup.py` module, making 6
 modules, and Phase 6o added the internal `symbol_targets.py` module,
-making 7 modules. Phase 5g moved the ten flat
+making 7 modules, and Phase 6p added the internal `workers.py`
+module, making 8 modules. Phase 5g moved the ten flat
 autopilot and AI Trust modules into `service/autopilot/` (5 modules
 + the internal `trust/` subpackage with 5 modules + lazy surface),
 bringing the flat count to 20. Phase 5h moved the six flat analytics

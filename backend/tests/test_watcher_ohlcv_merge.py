@@ -204,7 +204,8 @@ async def test_dca_worker_survives_recoverable_processing_exception() -> None:
         watcher.status = False
 
     watcher.dca.process_ticker_data = fake_process_ticker_data
-    worker = asyncio.create_task(watcher._process_dca_queue())
+    worker = watcher._create_worker_task(watcher.DCA_WORKER_TASK_NAME)
+    assert worker is not None
 
     watcher._queue_dca_payload(
         {"type": "ticker_price", "ticker": {"symbol": "BTC/USDC", "price": 1.0}}
@@ -234,9 +235,8 @@ async def test_dca_worker_crashes_on_unexpected_processing_exception_and_restart
         watcher.status = False
 
     watcher.dca.process_ticker_data = fake_process_ticker_data
-    worker = asyncio.create_task(
-        watcher._process_dca_queue(), name=watcher.DCA_WORKER_TASK_NAME
-    )
+    worker = watcher._create_worker_task(watcher.DCA_WORKER_TASK_NAME)
+    assert worker is not None
     watcher._worker_tasks = [worker]
 
     watcher._queue_dca_payload(
@@ -276,7 +276,8 @@ async def test_dca_queue_coalesces_pending_updates_per_symbol() -> None:
             watcher.status = False
 
     watcher.dca.process_ticker_data = fake_process_ticker_data
-    worker = asyncio.create_task(watcher._process_dca_queue())
+    worker = watcher._create_worker_task(watcher.DCA_WORKER_TASK_NAME)
+    assert worker is not None
 
     watcher._queue_dca_payload(
         {"type": "ticker_price", "ticker": {"symbol": "BTC/USDC", "price": 1.0}}
@@ -319,7 +320,8 @@ async def test_dca_queue_handoff_delivers_latest_payload_and_config() -> None:
         {"type": "ticker_price", "ticker": {"symbol": "BTC/USDC", "price": 2.0}}
     )
 
-    worker = asyncio.create_task(watcher._process_dca_queue())
+    worker = watcher._create_worker_task(watcher.DCA_WORKER_TASK_NAME)
+    assert worker is not None
     await asyncio.wait_for(worker, timeout=2)
 
     assert delivered == [

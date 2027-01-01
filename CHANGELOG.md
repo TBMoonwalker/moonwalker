@@ -39,6 +39,11 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Watcher queue workers now live in their own module.** The DCA
+  dispatch and OHLCV batch writing that consume the watcher's queues
+  now live in `service/orchestration/workers.py`. The prices, config
+  and candle rows delivered to consumers, and the overload,
+  cancellation and restart behavior, are unchanged.
 - **Watcher target selection now lives in its own module.** The
   mandatory-symbol rule, symbol normalization and watch-target
   composition/refresh that decide which symbols the watcher streams

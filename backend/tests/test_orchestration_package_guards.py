@@ -16,7 +16,7 @@ fails_when=service/orchestration/__init__.py regrows an eager first-party
 why_new=Phase 5f moved the four flat watcher modules into
     service/orchestration/ (Phase 6m added the internal
     stream_health member, Phase 6n added history_warmup, Phase 6o added
-    symbol_targets); the context guard pins the static import
+    symbol_targets, Phase 6p added workers); the context guard pins the static import
     graph, but no test pinned the package surface or the
     public-surface-only boundary for cross-context callers, mirroring
     the dedicated guards for config, marketdata, signals, strategies,
@@ -62,6 +62,7 @@ _ORCHESTRATION_MEMBERS = frozenset(
         "stream_health",
         "symbol_targets",
         "tasks",
+        "workers",
     }
 )
 
@@ -141,9 +142,9 @@ def test_public_surface_access_loads_only_the_engine_and_its_siblings(
     """Accessing ``Watcher`` loads the engine and its sibling modules.
 
     Value: protects=the lazy surface against an eager cascade beyond
-        the engine's own imports; ``engine`` imports its six
+        the engine's own imports; ``engine`` imports its seven
         siblings (history_warmup, queue, runtime, stream_health,
-        symbol_targets, tasks), so exactly those seven member modules may appear;
+        symbol_targets, tasks, workers), so exactly those eight member modules may appear;
         fails_when=accessing ``Watcher`` loads additional member
         modules or the value stops resolving; seam=none
         (fresh-process probe); no_claim=runtime behavior beyond the
@@ -164,7 +165,7 @@ def test_public_surface_access_loads_only_the_engine_and_its_siblings(
         "['service.orchestration.engine', 'service.orchestration.history_warmup', "
         "'service.orchestration.queue', 'service.orchestration.runtime', "
         "'service.orchestration.stream_health', 'service.orchestration.symbol_targets', "
-        "'service.orchestration.tasks']"
+        "'service.orchestration.tasks', 'service.orchestration.workers']"
     )
 
 
@@ -512,6 +513,58 @@ def test_symbol_targets_and_engine_import_in_either_order(tmp_path: Path) -> Non
         assert stdout == "import order ok"
 
 
+def test_workers_imports_without_loading_engine(tmp_path: Path) -> None:
+    """The queue-worker module must not pull the Watcher engine in.
+
+    Value: protects=Phase 6p's extraction from re-coupling the worker
+        loops to the engine: ``workers`` imports only ``model``, the
+        infra retry helper and the ``queue`` sibling, so a fresh
+        import loads neither ``engine`` nor any other orchestration
+        member; fails_when=workers imports the engine (or a member
+        that does); seam=none (fresh-process probe);
+        no_claim=worker behavior (test_watcher_workers.py).
+    """
+    stdout = _run_probe(
+        "import sys\n"
+        "import service.orchestration.workers\n"
+        "from service.orchestration.workers import process_dca_queue, process_ohlcv_queue\n"
+        "assert process_dca_queue is not None and process_ohlcv_queue is not None\n"
+        "assert 'service.orchestration.engine' not in sys.modules\n"
+        "loaded = sorted(\n"
+        "    name for name in sys.modules if name.startswith('service.orchestration.')\n"
+        ")\n"
+        "print(loaded)\n",
+        tmp_path,
+    )
+    assert stdout == "['service.orchestration.queue', 'service.orchestration.workers']"
+
+
+def test_workers_and_engine_import_in_either_order(tmp_path: Path) -> None:
+    """Importing workers first or engine first must resolve identically.
+
+    Value: protects=the internal workers -> engine arrow from
+        forming a module-level cycle when the workers module is
+        imported directly (as tests do) before the engine; both
+        orders expose the same ``process_dca_queue`` function;
+        fails_when=one order raises or yields a different function;
+        seam=none (fresh-process probes); no_claim=runtime behavior.
+    """
+    for first, second in (
+        ("service.orchestration.workers", "service.orchestration.engine"),
+        ("service.orchestration.engine", "service.orchestration.workers"),
+    ):
+        stdout = _run_probe(
+            "import importlib\n"
+            f"_first = importlib.import_module({first!r})\n"
+            f"_second = importlib.import_module({second!r})\n"
+            "assert _first is importlib.import_module(_first.__name__)\n"
+            "assert _second is importlib.import_module(_second.__name__)\n"
+            "print('import order ok')\n",
+            tmp_path,
+        )
+        assert stdout == "import order ok"
+
+
 def test_member_imports_create_one_watcher_handler_and_no_tasks(
     tmp_path: Path,
 ) -> None:
@@ -532,6 +585,7 @@ def test_member_imports_create_one_watcher_handler_and_no_tasks(
         "import service.orchestration.history_warmup\n"
         "import service.orchestration.stream_health\n"
         "import service.orchestration.symbol_targets\n"
+        "import service.orchestration.workers\n"
         "assert len(logging.getLogger('watcher').handlers) == 1\n"
         "async def _check():\n"
         "    assert len(asyncio.all_tasks()) == 1\n"
@@ -830,13 +884,13 @@ def test_orchestration_members_import_siblings_through_deep_absolute_paths() -> 
     """Internal members use deep absolute sibling paths, never the surface.
 
     Value: protects=the ``engine`` sibling imports (history_warmup,
-        queue, runtime, stream_health, symbol_targets, tasks) from
+        queue, runtime, stream_health, symbol_targets, tasks, workers) from
         drifting to the lazy public surface or to a relative form,
         both of which still import cleanly and pass the context and
         production-surface guards;
         fails_when=a member imports ``service.orchestration``
         itself, a sibling relatively, or through ``service``, or
-        the engine drops one of its six sibling imports;
+        the engine drops one of its seven sibling imports;
         seam=none (AST only over the real member files);
         no_claim=runtime behavior (the behavior tests exercise the
         moved modules directly).
@@ -871,6 +925,7 @@ def test_orchestration_members_import_siblings_through_deep_absolute_paths() -> 
         "service.orchestration.stream_health",
         "service.orchestration.symbol_targets",
         "service.orchestration.tasks",
+        "service.orchestration.workers",
     } <= deep_modules
 
 

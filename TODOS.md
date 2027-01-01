@@ -2,88 +2,89 @@
 
 ## Next up
 
-### Backend refactor Phase 6o — Watcher symbol targets
+### Backend refactor Phase 6p — Watcher queue workers
 
-**Implemented** on `codex/phase-6o-watcher-symbol-targets` from
-`35a44bac` (focused run: 349 tests passed — the 334-test baseline plus
-15 added; full backend suite: 4,222 passed, 9 skipped; coverage
-ratchet passed; `symbol_targets.py` at 18/18 branches and 58/58 lines,
-`engine.py` at 67/108 branches and `runtime.py` at 8/10 branches
-versus 66/112 and 22/24 before; the `MOONWALKER_RUN_E2E=1 ./ci.sh`
-ship gate, PR and merge record pending the ship step). This third PR
-of the
+**Implemented** on `codex/phase-6p-watcher-queue-workers` from
+`0377d469` (focused run: 411 tests passed — the 381-test baseline plus
+30 added; full backend suite: 4,254 passed, 9 skipped; coverage
+ratchet passed; `workers.py` at 14/16 branches and 50/51 lines,
+`engine.py` at 65/92 branches versus 66/108 before; the
+`MOONWALKER_RUN_E2E=1 ./ci.sh` ship gate, PR and merge record pending
+the ship step). This fourth PR of the
 [Watcher split](docs/designs/backend-target-architecture.md#migration-phases)
-moves target selection into `backend/service/orchestration/symbol_targets.py`.
-Preserve which symbols are watched, their order and shape, and when the
-refresh loop wakes. Keep `WatcherRuntimeState` as the single source of
-mutable target state. Leave exchange subscriptions, task reconciliation,
-stream health, warmup scheduling, queue workers and trading decisions in
-their current owners.
+extracts DCA dispatch and OHLCV batch writing into internal
+`orchestration/workers.py`. Preserve the prices, config and candle rows
+delivered to consumers, including overload, cancellation and restart behavior.
 
-#### Phase 6o execution plan
+Keep queue construction, `process_events`, task supervision and shutdown
+in Watcher. Keep backpressure helpers in `queue.py` and task management
+in `tasks.py`. Defer live-candle snapshots and trading decisions. Leave
+the watchdog, exchange recovery, warmup and symbol selection unchanged.
 
-1. [x] **Characterize the four refresh paths.** Extend
-   `test_watcher_runtime.py` before moving code. Exercise startup,
-   incoming plugin lists, config-only reloads and both trade creation
-   hooks. Capture ledger calls, state changes, returned lists and event
-   counts. Use isolated SQLite for ledger and hook wiring and controlled
-   async reads for interleavings. Save the dependency matrix.
-2. [x] **Group the selection rules.** Move `get_mandatory_symbols`,
-   `normalize_symbols` and `compose_ticker_symbols` from `runtime.py`
-   to the new internal module. Move composition, application and refresh
-   logic out of `engine.py`. Pass in the existing converter, trade reader
-   and active-state accessor. Avoid importing the engine, storing another
-   symbol set or capturing a stale runtime across an awaited read.
-   Retarget `history_warmup.py` to the same mandatory-symbol helper.
-3. [x] **Wire the engine.** Preserve `notify=False` on startup after both
-   warmup waits. Incoming lists replace signal state before the ledger
-   read. Keep queue acknowledgement, retries and cancellation in Watcher.
-   Keep the two `post_save` registrations in the engine, refresh only on
-   creation and use the active runtime after `Trades().get_symbols()`.
-   Config changes must update mode, timeframe and mandatory symbols,
-   recompose from current tickers without a DB read, then schedule warmups.
-4. [x] **Prove task and package boundaries.** Keep normalization before
-   task sync, heartbeat reconciliation and dropped-symbol unsubscription
-   in that order. Retarget moved helper tests and private refresh patches
-   in the runtime and watchdog suites. Register the new member in
-   `test_context_dependency_guards.py` and `test_orchestration_package_guards.py`.
-   Probe both import orders, lazy loading, one `watcher.log` handler and
-   no duplicate hooks. Preserve D5 with `Watcher` the sole public export,
-   one entry → orchestration edge from `app.py` and no new cycles or exceptions.
-5. [ ] **Verify and document.** Compare coverage of moved branches and
-   run the full ratchet. Neither engine nor runtime has a pinned floor.
-   Update the target map, [current architecture](docs/explanation-backend-architecture.md)
-   and `AGENTS.md`. Align the [market data guide](docs/explanation-market-data.md#what-the-watcher-watches)
-   with the open-trade query and OHLCV pair conversion below. Record the
-   remaining Watcher work. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
+#### Phase 6p execution plan
+
+1. [x] **Characterize the workers.** Extend `test_watcher_ohlcv_merge.py`
+   and add `test_watcher_workers.py` before moving code. Drive real
+   Watcher queues with controlled tasks, synthetic ticks and isolated
+   SQLite. Capture dequeue order, config at dispatch, acknowledgements,
+   batch contents and worker failure behavior. Use events and controlled
+   timeouts instead of wall-clock sleeps.
+2. [x] **Extract the DCA loop.** Move `_process_dca_queue` into the new
+   module. Pass the original queue, pending map, queued-symbol set and
+   watcher logger. Read status and config at use time. Reuse the existing
+   DCA instance and `pop_pending_dca_payload`. Release the symbol before
+   awaiting `process_ticker_data` so a newer price can queue during a call.
+   Preserve exactly one `task_done()` per dequeued symbol, including
+   missing payloads, errors and cancellation.
+3. [x] **Extract the candle writer.** Move `_process_ohlcv_queue` and
+   `_flush_ohlcv_buffer` together. Keep the buffer local to each worker.
+   Copy and clear it before building `model.Tickers` rows, then call
+   `bulk_create` through `run_sqlite_write_with_retry` from `service.infra`.
+   Preserve existing exception boundaries and final flush behavior.
+   Do not add queue draining, acknowledgements, retry layers or requeueing.
+4. [x] **Wire and supervise.** Keep `_create_worker_task` in the engine
+   and preserve `watcher:dca_worker` and `watcher:ohlcv_worker`. Reuse
+   the same queues and pending state on replacement. Retarget tests and
+   patches to the new owners. Exercise real startup, restart and shutdown
+   through Watcher. Leave event consumption, heartbeat recording, DCA-first
+   dispatch and closed-candle preparation in their existing order.
+5. [x] **Guard the package.** Register `orchestration.workers` in
+   `test_context_dependency_guards.py` and update the member inventory
+   and import probes in `test_orchestration_package_guards.py`. Check
+   both import orders, one `watcher.log` handler and no tasks on import.
+   Keep `Watcher` the sole public export and `app.py` the only external
+   caller under D5. Compare model and infra imports against the baseline.
+   Add no new context cycles or exceptions.
+6. [ ] **Verify and document.** Compare coverage of moved branches and
+   run the full ratchet. The engine has no pinned module floor. Update
+   the target map, [current architecture](docs/explanation-backend-architecture.md)
+   and `AGENTS.md`. Clarify the idle timeout in the
+   [market data guide](docs/explanation-market-data.md#queue-topology-and-backpressure).
+   Record remaining Watcher work. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
    before shipping and record the PR, merge SHA and green main checks.
-
-**Remaining Watcher work** (after Phase 6o): queue workers, live-candle
-snapshots and trading decisions stay in `engine.py` for separate slices;
-watchdog, recovery and task supervision also remain there.
 
 **Acceptance checks**
 
-- [x] Use `Trades.get_symbols()` unchanged. It reads `OpenTrades` and skips
-  rows with both a positive unsellable amount and a reason. Keep ledger
-  order, then sorted signal symbols, then sorted mandatory symbols. Keep
-  the first occurrence across sources. A closed symbol still supplied by
-  a signal or BTC pulse remains watched.
-- [x] Preserve the distinction between omitted signals and an empty list.
-  Flatten one list level, retain strings containing `/` and deduplicate
-  in first-seen order. BTC pulse defaults to `BTC/USDC` for a missing
-  currency, trims and uppercases the quote, and adds nothing for a blank
-  quote or disabled pulse. Test changes of currency and pulse state across
-  config-only recomposition and the next ledger refresh.
-- [x] OHLCV mode yields `[symbol, timeframe]` pairs before sync. Trade mode
-  yields strings. Assert a separate outer return list, state assignment
-  before notification and no startup wake-up. A delayed read must use the
-  latest runtime inputs. Verify no change to live candle snapshots, task
-  cancellation or BTC warmup.
+- [x] **Backpressure.** Keep capacities of 1,000 DCA symbols and 5,000
+  OHLCV items. A queued symbol gets the newest payload without changing
+  its queue position. Overflow drops new work with worker liveness in
+  the warning and leaves no orphaned DCA payload. Verify distinct symbols,
+  invalid inputs and independent state across Watcher instances.
+- [x] **DCA recovery.** Verify config reload between enqueue and dispatch.
+  Keep processing after `RuntimeError`, `TypeError`, `ValueError` or
+  `OSError`. An unexpected exception must reach supervision. Confirm the
+  replacement consumes remaining work exactly once.
+- [x] **OHLCV timing.** Flush at 200 rows or when a single queue read
+  times out after 1.0 seconds. Continuous arrivals below the batch size
+  reset that wait. Test empty timeouts, ordered bulk writes, SQLite retry,
+  handled write failure and restart after an unexpected failure.
+- [x] **Shutdown.** Cancel during a pending read with a partial batch and
+  verify one final flush. Test cancellation during a write separately.
+  Preserve the existing clear-before-write behavior without promising
+  replay of an interrupted write. Confirm no surviving worker tasks.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `35a44bac`, 334 tests passed, covering 65/112 engine branches and
-22/24 runtime branches.
+On `0377d469`, 381 tests passed and covered 66/108 engine branches.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -94,17 +95,18 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q -rs backend/tests/test_watcher_*.py \
     backend/tests/test_{app_startup,orchestration_package_guards,context_dependency_guards}.py \
     backend/tests/test_{config_views,marketdata_package_guards,coverage_thresholds}.py \
-    backend/tests/test_{signal_reload,signal_runtime,trade_replay_archive}.py
+    backend/tests/test_{signal_reload,signal_runtime,trade_replay_archive}.py \
+    backend/tests/test_{dca_config_snapshot,database_init_regression}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
 
 **Full backend coverage** — Run before and after the extraction with
-localhost access for the shared Redis launcher test. On `35a44bac`, 4,207
-tests passed and 9 skipped. The suite covered 66/112 engine branches,
-22/24 runtime branches and 48/50 history warmup branches. All 28 critical
-module floors passed.
+localhost access for the shared Redis launcher test. On `0377d469`, 4,224
+tests passed and 9 skipped. The suite covered 67/108 engine branches,
+3/4 queue branches and 19/26 task branches. All 28 critical module
+floors passed.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -115,6 +117,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q backend/tests/ &&
   ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
 ```
+
+### Backend refactor Phase 6o — Watcher symbol targets
+
+**Complete** — [PR #275](https://github.com/TBMoonwalker/moonwalker/pull/275)
+merged at `0377d469`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/53118182226)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/53118181899)
+passed on `main`.
+
+`orchestration/symbol_targets.py` now combines trade, signal and mandatory
+symbols. `WatcherRuntimeState` remains the single owner of mutable target
+state. Watcher retains the trade hooks and task reconciliation.
 
 ### Backend refactor Phase 6n — Watcher history warmup
 
