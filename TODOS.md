@@ -2,79 +2,88 @@
 
 ## Next up
 
-### Backend refactor Phase 6n — Watcher history warmup
+### Backend refactor Phase 6o — Watcher symbol targets
 
-**Implemented** on `codex/phase-6n-watcher-history-warmup` from
-`a4460d1c` (focused run: 313 tests passed — the 281-test baseline plus
-32 added; full backend suite: 4,202 passed, 9 skipped; coverage
-ratchet passed; `history_warmup.py` at 46/50 branches and
-`engine.py` at 63/112 branches versus 83/158 before; PR and merge
-record pending the ship step). This second PR of the
+**Implemented** on `codex/phase-6o-watcher-symbol-targets` from
+`35a44bac` (focused run: 349 tests passed — the 334-test baseline plus
+15 added; full backend suite: 4,222 passed, 9 skipped; coverage
+ratchet passed; `symbol_targets.py` at 18/18 branches and 58/58 lines,
+`engine.py` at 67/108 branches and `runtime.py` at 8/10 branches
+versus 66/112 and 22/24 before; the `MOONWALKER_RUN_E2E=1 ./ci.sh`
+ship gate, PR and merge record pending the ship step). This third PR
+of the
 [Watcher split](docs/designs/backend-target-architecture.md#migration-phases)
-moves BTC pulse and active-trade strategy history warmup into an internal
-`HistoryWarmup` collaborator in `backend/service/orchestration/history_warmup.py`.
-Keep startup order, data requests, reload behavior and cancellation unchanged.
-Leave stream health, exchange reload, target selection, queue workers,
-live candles and trading decisions outside this PR.
+moves target selection into `backend/service/orchestration/symbol_targets.py`.
+Preserve which symbols are watched, their order and shape, and when the
+refresh loop wakes. Keep `WatcherRuntimeState` as the single source of
+mutable target state. Leave exchange subscriptions, task reconciliation,
+stream health, warmup scheduling, queue workers and trading decisions in
+their current owners.
 
-#### Phase 6n execution plan
+#### Phase 6o execution plan
 
-1. [x] **Characterize the existing paths.** Extend `test_watcher_runtime.py`
-   before extraction. Drive config changes, startup and shutdown through
-   Watcher. Use controlled tasks and events with fake history reads and
-   no exchange traffic. Pin the two distinct timeout behaviors below
-   without sleeping for 25 seconds. Save the dependency matrix and coverage.
-2. [x] **Move ownership once.** Give each Watcher one collaborator holding
-   the BTC deduplication key and both task references. Move scheduling,
-   backfill, startup waits and the strategy health check together. Supply
-   the existing trade reader, current config access and watcher logger
-   explicitly. Avoid importing the engine or creating another runtime state.
-   Keep the active-trade task name `watcher:strategy_history_warmup`.
-3. [x] **Wire lifecycle calls.** Preserve scheduling order in
-   `on_config_change`. In `watch_tickers`, await BTC then strategy warmup
-   before refreshing symbols and starting workers. During shutdown clear,
-   cancel and await the tracked tasks in their existing order. Retarget
-   private task and helper references in the runtime, OHLCV merge and
-   stream watchdog tests. Patch `Data` and the health check at their new
-   lookup sites. Keep integration coverage through the public Watcher.
-4. [x] **Guard the package.** Register `orchestration.history_warmup` in
-   `test_context_dependency_guards.py` and update member and fresh-process
-   expectations in `test_orchestration_package_guards.py`. Check import
-   orders, no tasks at import, one `watcher.log` handler and no extra
-   public exports. Preserve D5 with `Watcher` as the sole export and
-   `app.py` as the only external importer. Compare changed module pairs
-   and allow no new context cycles or exceptions.
+1. [x] **Characterize the four refresh paths.** Extend
+   `test_watcher_runtime.py` before moving code. Exercise startup,
+   incoming plugin lists, config-only reloads and both trade creation
+   hooks. Capture ledger calls, state changes, returned lists and event
+   counts. Use isolated SQLite for ledger and hook wiring and controlled
+   async reads for interleavings. Save the dependency matrix.
+2. [x] **Group the selection rules.** Move `get_mandatory_symbols`,
+   `normalize_symbols` and `compose_ticker_symbols` from `runtime.py`
+   to the new internal module. Move composition, application and refresh
+   logic out of `engine.py`. Pass in the existing converter, trade reader
+   and active-state accessor. Avoid importing the engine, storing another
+   symbol set or capturing a stale runtime across an awaited read.
+   Retarget `history_warmup.py` to the same mandatory-symbol helper.
+3. [x] **Wire the engine.** Preserve `notify=False` on startup after both
+   warmup waits. Incoming lists replace signal state before the ledger
+   read. Keep queue acknowledgement, retries and cancellation in Watcher.
+   Keep the two `post_save` registrations in the engine, refresh only on
+   creation and use the active runtime after `Trades().get_symbols()`.
+   Config changes must update mode, timeframe and mandatory symbols,
+   recompose from current tickers without a DB read, then schedule warmups.
+4. [x] **Prove task and package boundaries.** Keep normalization before
+   task sync, heartbeat reconciliation and dropped-symbol unsubscription
+   in that order. Retarget moved helper tests and private refresh patches
+   in the runtime and watchdog suites. Register the new member in
+   `test_context_dependency_guards.py` and `test_orchestration_package_guards.py`.
+   Probe both import orders, lazy loading, one `watcher.log` handler and
+   no duplicate hooks. Preserve D5 with `Watcher` the sole public export,
+   one entry → orchestration edge from `app.py` and no new cycles or exceptions.
 5. [ ] **Verify and document.** Compare coverage of moved branches and
-   re-run the full ratchet. The engine has no pinned module floor.
+   run the full ratchet. Neither engine nor runtime has a pinned floor.
    Update the target map, [current architecture](docs/explanation-backend-architecture.md)
-   and `AGENTS.md`. Clarify in the [market data guide](docs/explanation-market-data.md#config-reloads-and-warmups)
-   that only the strategy wait uses `asyncio.shield`. Record remaining
-   Watcher work. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before
-   shipping and record the PR, merge SHA and green main checks.
+   and `AGENTS.md`. Align the [market data guide](docs/explanation-market-data.md#what-the-watcher-watches)
+   with the open-trade query and OHLCV pair conversion below. Record the
+   remaining Watcher work. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
+   before shipping and record the PR, merge SHA and green main checks.
+
+**Remaining Watcher work** (after Phase 6o): queue workers, live-candle
+snapshots and trading decisions stay in `engine.py` for separate slices;
+watchdog, recovery and task supervision also remain there.
 
 **Acceptance checks**
 
-- [ ] **BTC pulse.** Skip scheduling when disabled or without a mandatory
-  symbol. Preserve the 90-day fallback on lookback conversion errors.
-  Deduplicate a running task by symbol, days, exchange, market, hostname
-  and dry-run mode. Replace it on a changed key and allow a completed key
-  to run again. Treat a false count as zero, fetch below 120 rows and
-  skip at 120. Read the current config at backfill time.
-- [ ] **Strategy history.** Exclude the signal strategy from both history
-  requirements. Skip nonpositive requirements. Replace an active task on
-  eligible reload and pass a shallow config snapshot. Refresh even symbols
-  with sufficient history. Only a successful fetch and sufficient resampled
-  history qualify a symbol for the buy-side health check. Require dynamic
-  DCA and a configured strategy. Cover no trades and partial readiness.
-- [ ] **Cancellation and cleanup.** Each startup wait has its own 25-second
-  timeout. BTC times out by cancelling its task. Strategy warmup continues
-  in the background. Replacing a child lets startup continue, while
-  cancellation of the waiting parent propagates. Verify shutdown drains
-  background work and each created data client closes on success, early
-  return, failure and cancellation. Preserve exception and logging behavior.
+- [x] Use `Trades.get_symbols()` unchanged. It reads `OpenTrades` and skips
+  rows with both a positive unsellable amount and a reason. Keep ledger
+  order, then sorted signal symbols, then sorted mandatory symbols. Keep
+  the first occurrence across sources. A closed symbol still supplied by
+  a signal or BTC pulse remains watched.
+- [x] Preserve the distinction between omitted signals and an empty list.
+  Flatten one list level, retain strings containing `/` and deduplicate
+  in first-seen order. BTC pulse defaults to `BTC/USDC` for a missing
+  currency, trims and uppercases the quote, and adds nothing for a blank
+  quote or disabled pulse. Test changes of currency and pulse state across
+  config-only recomposition and the next ledger refresh.
+- [x] OHLCV mode yields `[symbol, timeframe]` pairs before sync. Trade mode
+  yields strings. Assert a separate outer return list, state assignment
+  before notification and no startup wake-up. A delayed read must use the
+  latest runtime inputs. Verify no change to live candle snapshots, task
+  cancellation or BTC warmup.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `a4460d1c`, 281 tests passed and covered 83/158 engine branches.
+On `35a44bac`, 334 tests passed, covering 65/112 engine branches and
+22/24 runtime branches.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -85,16 +94,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q -rs backend/tests/test_watcher_*.py \
     backend/tests/test_{app_startup,orchestration_package_guards,context_dependency_guards}.py \
     backend/tests/test_{config_views,marketdata_package_guards,coverage_thresholds}.py \
-    backend/tests/test_{data_history_sync,exchange_history,history_lookback,strategy_runtime}.py
+    backend/tests/test_{signal_reload,signal_runtime,trade_replay_archive}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
 
 **Full backend coverage** — Run before and after the extraction with
-localhost access for the shared Redis launcher test. On `a4460d1c`, 4,170
-tests passed and 9 skipped. The suite covered 86/158 engine branches
-and 10/10 stream health branches. All 28 critical module floors passed.
+localhost access for the shared Redis launcher test. On `35a44bac`, 4,207
+tests passed and 9 skipped. The suite covered 66/112 engine branches,
+22/24 runtime branches and 48/50 history warmup branches. All 28 critical
+module floors passed.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -105,6 +115,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q backend/tests/ &&
   ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
 ```
+
+### Backend refactor Phase 6n — Watcher history warmup
+
+**Complete** — [PR #274](https://github.com/TBMoonwalker/moonwalker/pull/274)
+merged at `35a44bac`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/53101293149)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/53101293358)
+passed on `main`.
+
+`HistoryWarmup` owns BTC pulse and active-trade strategy history warmup.
+Watcher coordinates scheduling, startup waits and shutdown. A timeout
+cancels the BTC task while shielded strategy warmup continues.
 
 ### Backend refactor Phase 6m — Watcher stream health
 

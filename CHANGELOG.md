@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Watcher target selection now lives in its own module.** The
+  mandatory-symbol rule, symbol normalization and watch-target
+  composition/refresh that decide which symbols the watcher streams
+  now live in `service/orchestration/symbol_targets.py`, one
+  collaborator per watcher. Which symbols are watched, their order
+  and shape, and when the refresh loop wakes are unchanged.
 - **Watcher history warmup now lives in its own module.** The BTC-pulse and
   active-trade strategy history warmup that pre-fills history at startup now
   live in `service/orchestration/history_warmup.py`, one collaborator per
