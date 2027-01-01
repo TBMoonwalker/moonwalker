@@ -24,7 +24,7 @@ from service.config import (
     resolve_timeframe,
 )
 from service.marketdata import Data
-from service.orchestration.runtime import get_mandatory_symbols
+from service.orchestration.symbol_targets import get_mandatory_symbols
 from service.strategies import (
     get_configured_strategy_history_lookback_days,
     get_configured_strategy_min_history_candles,

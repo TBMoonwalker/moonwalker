@@ -137,8 +137,9 @@ backend/
       data.py  data_timeframes.py
       indicators.py  enrichment.py
       housekeeper.py  live_candles.py
-    orchestration/                      market-event → trade-action loop (6 modules + lazy surface, Phase 5f; Phase 6m added stream_health, Phase 6n added history_warmup; D5)
-      engine.py  history_warmup.py  queue.py  runtime.py  stream_health.py  tasks.py
+    orchestration/                      market-event → trade-action loop (7 modules + lazy surface, Phase 5f; Phase 6m added stream_health, Phase 6n added history_warmup, Phase 6o added symbol_targets; D5)
+      engine.py  history_warmup.py  queue.py  runtime.py  stream_health.py
+      symbol_targets.py  tasks.py
     signals/                            signal intake (6 modules + lazy surface, Phase 5c; Phase 6k added discovery.py)
       runner.py  admission.py  settings.py  csv_import.py  filter.py
       discovery.py
@@ -370,6 +371,7 @@ name confirmed at slice time or earlier by the user.
 | `watcher_tasks.py` (84) | `orchestration/tasks.py` |
 | — (new, Phase 6m) | `orchestration/stream_health.py` (per-instance `StreamHealth` heartbeat state and stall detection; internal, not exported) |
 | — (new, Phase 6n) | `orchestration/history_warmup.py` (per-instance `HistoryWarmup` BTC pulse and active-trade strategy history warmup; internal, not exported) |
+| — (new, Phase 6o) | `orchestration/symbol_targets.py` (per-instance `SymbolTargets` mandatory-symbol, normalization and target composition/refresh rules; internal, not exported) |
 
 **D5 target.** Only the composition root imports orchestration. The
 orchestrator reads market data and coordinates the trading contexts.
@@ -427,6 +429,38 @@ internal — `Watcher` remains the sole public orchestration export —
 and the package guards pin the new member, both import orders and
 import-time side effects; no coverage floor was added (the engine
 had none).
+
+**Phase 6o — Watcher symbol targets (third Watcher-split slice).**
+Target selection moved out of `engine.py` and `runtime.py` into the
+internal `orchestration/symbol_targets.py`: one `SymbolTargets` per
+`Watcher` owns the mandatory-symbol rule (`BTC/<currency>` when
+`btc_pulse` is enabled, defaulting to `USDC`, trimmed and uppercased,
+with nothing added for a blank quote or disabled pulse), symbol
+normalization (one level of flattening, strings containing `/` only,
+first-seen deduplication) and target composition (ledger symbols in
+ledger order, then sorted signal symbols, then sorted mandatory
+symbols, first occurrence across sources; OHLCV mode converts the
+merge to `[symbol, timeframe]` pairs, trade mode yields strings).
+The converter, trade reader and active-state accessor are supplied
+explicitly, and the state is resolved fresh after every awaited
+ledger read so a runtime replaced mid-read is never written through
+a stale reference. `WatcherRuntimeState` remains the single source
+of mutable target state; `history_warmup` now reads the mandatory
+rule from the same module. Startup still refreshes with
+`notify=False` after both warmup waits, incoming lists replace
+signal state before the ledger read, the two `post_save` hooks stay
+in the engine (creation only, fresh `Trades()` reader, active
+runtime after the read), and config-only changes update mode,
+timeframe and mandatory symbols then recompose from the current
+targets without a database read. Exchange subscriptions, task
+reconciliation, stream health, warmup scheduling, queue workers and
+trading decisions stay in their current owners. `SymbolTargets`
+stays internal — `Watcher` remains the sole public orchestration
+export — and the package guards pin the new member, both import
+orders and import-time side effects; no coverage floor was added
+(neither engine nor runtime had one). Remaining Watcher work stays
+in `engine.py` for separate slices: queue workers, live-candle
+snapshots and trading decisions.
 
 **Shipped (Phase 5 prerequisite, 2026-12-26).** `data.py` and
 `analytics/replay.py` no longer import `watcher_runtime`. Both read through
@@ -1065,10 +1099,12 @@ contain multiple slices; the TODO entries schedule them.
    scheduled 2026-12-19), `Watcher`
   (`orchestration/` — D5 answered: the dedicated orchestration context is
   its home; split inside the package; Phase 6m extracted the heartbeat
-  state into `orchestration/stream_health.py` and Phase 6n extracted
-  history warmup into `orchestration/history_warmup.py`, leaving the
-  watchdog, recovery and task supervision in `engine.py` for later
-  slices),
+  state into `orchestration/stream_health.py`, Phase 6n extracted
+  history warmup into `orchestration/history_warmup.py`, and Phase 6o
+  extracted target selection into `orchestration/symbol_targets.py`,
+  leaving the watchdog, recovery, task supervision, queue workers,
+  live-candle snapshots and trading decisions in `engine.py` for
+  later slices),
   `Exchange`
   (`orders/exchange/`), `Database` (`infra/`), `Trades` (`ledger/`),
   `DcaOrderLifecycle` (`dca/`, 57 methods / 4,092 LOC, ★73).

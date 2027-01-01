@@ -265,21 +265,26 @@ This is where the weight is, and it is split fourteen ways:
   packaged by backend refactor Phase 5f: `engine` (`Watcher` lifecycle,
   stream recovery, DCA dispatch and accumulation notifications), `queue`
   (latest DCA payload per symbol, bounded queues and overflow cleanup),
-  `runtime` (active runtime state, symbol selection, candle merging and
-  rollover), `history_warmup` (per-instance BTC pulse and active-trade
+  `runtime` (active runtime state, candle merging and rollover),
+  `history_warmup` (per-instance BTC pulse and active-trade
   strategy history warmup, extracted in Phase 6n: one `HistoryWarmup`
   per `Watcher` owns the BTC deduplication key and both warmup tasks,
   while scheduling order, exchange reload and startup waits stay
   driven by `engine`), `stream_health` (per-instance heartbeat state
   and stall detection, extracted in Phase 6m: one `StreamHealth` per
   `Watcher` owns the per-symbol and collective clocks, while the
-  watchdog and main-loop recovery stay in `engine`), and `tasks`
+  watchdog and main-loop recovery stay in `engine`), `symbol_targets`
+  (per-instance target selection, extracted in Phase 6o: one
+  `SymbolTargets` per `Watcher` owns the mandatory-symbol,
+  normalization and composition/refresh rules, while
+  `WatcherRuntimeState` remains the single source of mutable target
+  state), and `tasks`
   (named workers,
   restart of finished workers and per-symbol task reconciliation). The
   package carries a lazy public surface (`from service.orchestration
   import Watcher`); only the composition root (`backend/app.py`)
   imports it, while queue helpers, mutable runtime state, heartbeat
-  state and history warmup stay internal. See the
+  state, history warmup and target selection stay internal. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/autopilot/`** — trading-mode decisions and AI Trust,
   packaged by backend refactor Phase 5g: `mode` (mode transitions,
@@ -492,7 +497,8 @@ modules into `service/orchestration/` (4 modules + lazy surface),
 bringing the flat count to 30. Phase 6m added the internal
 `stream_health.py` heartbeat module to the package, making 5 modules,
 and Phase 6n added the internal `history_warmup.py` module, making 6
-modules. Phase 5g moved the ten flat
+modules, and Phase 6o added the internal `symbol_targets.py` module,
+making 7 modules. Phase 5g moved the ten flat
 autopilot and AI Trust modules into `service/autopilot/` (5 modules
 + the internal `trust/` subpackage with 5 modules + lazy surface),
 bringing the flat count to 20. Phase 5h moved the six flat analytics

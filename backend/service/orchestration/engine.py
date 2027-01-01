@@ -23,14 +23,16 @@ from service.orchestration.queue import (
 )
 from service.orchestration.runtime import (
     WatcherRuntimeState,
-    compose_ticker_symbols,
     get_active_runtime_state,
-    get_mandatory_symbols,
-    normalize_symbols,
     prepare_ohlcv_write,
     set_active_runtime_state,
 )
 from service.orchestration.stream_health import StreamHealth
+from service.orchestration.symbol_targets import (
+    SymbolTargets,
+    get_mandatory_symbols,
+    normalize_symbols,
+)
 from service.orchestration.tasks import (
     ensure_worker_tasks,
     start_worker_tasks,
@@ -97,6 +99,11 @@ class Watcher:
         Watcher._runtime_state = WatcherRuntimeState()
         set_active_runtime_state(Watcher._runtime_state)
         self.trades = Trades()
+        self._symbol_targets = SymbolTargets(
+            converter=utils,
+            trades=self.trades,
+            get_runtime_state=self._get_runtime_state,
+        )
         self.dca = Dca(balance_notifier=accumulation_input_notifications)
         self.config = None
         self.exchange = None
@@ -144,8 +151,8 @@ class Watcher:
 
         runtime_state.exchange_watcher_ohlcv = watcher_config.watcher_ohlcv
         runtime_state.timeframe = watcher_config.timeframe
-        runtime_state.mandatory_symbols = self.__get_mandatory_symbols(config)
-        self._refresh_symbol_targets_from_current_state()
+        runtime_state.mandatory_symbols = get_mandatory_symbols(config)
+        self._symbol_targets.refresh_from_current_state()
         self._history_warmup.schedule_btc_pulse_history_warmup(config, watcher_config)
         self._history_warmup.schedule_active_trade_strategy_history_warmup(config)
 
@@ -172,63 +179,6 @@ class Watcher:
                     exc,
                     exc_info=True,
                 )
-
-    @staticmethod
-    def __get_mandatory_symbols(config: dict[str, Any]) -> set[str]:
-        """Return symbols that must always be watched regardless of plugin queues."""
-        return get_mandatory_symbols(config)
-
-    @classmethod
-    def _compose_ticker_symbols(cls, base_symbols: list[str]) -> list[Any]:
-        """Merge trades, signal symbols, and mandatory symbols into watch targets."""
-        runtime_state = cls._get_runtime_state()
-        return compose_ticker_symbols(
-            utils,
-            base_symbols=base_symbols,
-            signal_symbols=runtime_state.signal_symbols,
-            mandatory_symbols=runtime_state.mandatory_symbols,
-            exchange_watcher_ohlcv=runtime_state.exchange_watcher_ohlcv,
-            timeframe=runtime_state.timeframe,
-        )
-
-    @classmethod
-    def _apply_symbol_targets(
-        cls,
-        base_symbols: list[str],
-        *,
-        notify: bool = True,
-    ) -> list[Any]:
-        """Store recomputed watch targets and optionally wake the refresh loop."""
-        runtime_state = cls._get_runtime_state()
-        runtime_state.ticker_symbols = cls._compose_ticker_symbols(base_symbols)
-        if notify:
-            runtime_state.notify_symbol_update()
-        return list(runtime_state.ticker_symbols)
-
-    async def _refresh_symbol_targets_from_trades(
-        self,
-        *,
-        signal_symbols: list[Any] | None = None,
-        notify: bool = True,
-    ) -> list[Any]:
-        """Refresh watch targets from persisted trades and optional signal symbols."""
-        if signal_symbols is not None:
-            self.runtime_state.signal_symbols = set(
-                self.__normalize_symbols(signal_symbols)
-            )
-        trade_symbols = await self.trades.get_symbols()
-        return self._apply_symbol_targets(trade_symbols, notify=notify)
-
-    @classmethod
-    async def _refresh_symbol_targets_for_trade_change(cls) -> list[Any]:
-        """Refresh watch targets after trades changed in the database."""
-        trade_symbols = await Trades().get_symbols()
-        return cls._apply_symbol_targets(trade_symbols)
-
-    def _refresh_symbol_targets_from_current_state(self) -> list[Any]:
-        """Recompose current watch targets after config-only runtime changes."""
-        current_symbols = self.__normalize_symbols(self.runtime_state.ticker_symbols)
-        return self._apply_symbol_targets(current_symbols)
 
     async def _reload_exchange_client(self, config: dict[str, Any]) -> None:
         """Close any existing client and recreate it from latest config."""
@@ -291,7 +241,7 @@ class Watcher:
         while self.status:
             try:
                 new_symbol_list = await watcher_queue.get()
-                ticker_symbols = await self._refresh_symbol_targets_from_trades(
+                ticker_symbols = await self._symbol_targets.refresh_from_trades(
                     signal_symbols=new_symbol_list
                 )
                 logging.info("Updated symbol list via queue: %s", ticker_symbols)
@@ -319,8 +269,10 @@ class Watcher:
         del sender  # Tortoise supplies the model through the post-save contract.
         if created:
             try:
-                ticker_symbols = (
-                    await Watcher._refresh_symbol_targets_for_trade_change()
+                ticker_symbols = await SymbolTargets.refresh_for_trade_change(
+                    converter=utils,
+                    get_runtime_state=Watcher._get_runtime_state,
+                    trade_reader_factory=Trades,
                 )
                 logging.debug("Added symbols. New list: %s", ticker_symbols)
             except (RuntimeError, TypeError, ValueError) as e:
@@ -339,8 +291,10 @@ class Watcher:
         del sender  # Tortoise supplies the model through the post-save contract.
         if created:
             try:
-                ticker_symbols = (
-                    await Watcher._refresh_symbol_targets_for_trade_change()
+                ticker_symbols = await SymbolTargets.refresh_for_trade_change(
+                    converter=utils,
+                    get_runtime_state=Watcher._get_runtime_state,
+                    trade_reader_factory=Trades,
                 )
                 logging.debug("Removed symbols. New list: %s", ticker_symbols)
             except (RuntimeError, TypeError, ValueError) as e:
@@ -602,7 +556,7 @@ class Watcher:
         await self._history_warmup.await_btc_warmup_if_needed()
         await self._history_warmup.await_strategy_history_warmup_if_needed()
 
-        await self._refresh_symbol_targets_from_trades(notify=False)
+        await self._symbol_targets.refresh_from_trades(notify=False)
 
         self._consumer_task = asyncio.create_task(
             self.process_events(), name="watcher:event_consumer"
@@ -634,18 +588,10 @@ class Watcher:
         finally:
             await asyncio.shield(self._shutdown_runtime_tasks())
 
-    @staticmethod
-    def __normalize_symbols(symbols: list[Any] | None) -> list[str]:
-        """
-        Flatten nested symbol lists, filter out invalid entries,
-        and always return a valid list of trading pair strings.
-        """
-        return normalize_symbols(symbols)
-
     async def __sync_symbol_tasks(self) -> None:
         # Normalize and sanitize ticker symbols
         runtime_state = self.runtime_state
-        flat_symbols = self.__normalize_symbols(runtime_state.ticker_symbols)
+        flat_symbols = normalize_symbols(runtime_state.ticker_symbols)
         runtime_state.ticker_symbols = flat_symbols
         desired_symbols = set(flat_symbols)
         previous_symbols = set(self.symbol_tasks.keys())

@@ -15,6 +15,7 @@ layer see [exchange reference](reference-exchange.md). Implementation:
 [orchestration/engine.py](../backend/service/orchestration/engine.py),
 [orchestration/history_warmup.py](../backend/service/orchestration/history_warmup.py),
 [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py),
+[orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py),
 [orchestration/runtime.py](../backend/service/orchestration/runtime.py),
 [orchestration/queue.py](../backend/service/orchestration/queue.py),
 [orchestration/tasks.py](../backend/service/orchestration/tasks.py),
@@ -36,16 +37,34 @@ in-memory live candle, and coalesced reloads.
 
 ## What the watcher watches
 
-Watch targets are the union of three sources:
+Watch targets are composed in `orchestration/symbol_targets.py`
+(Phase 6o): one internal `SymbolTargets` per `Watcher` merges the three
+sources, keeping ledger order first, then sorted signal symbols, then
+sorted mandatory symbols, and keeping the first occurrence of each
+symbol across sources. `WatcherRuntimeState` remains the single source
+of mutable target state; startup refreshes without waking the refresh
+loop, incoming lists replace signal state before the ledger read, and
+config-only changes recompose from the current targets without a
+database read.
 
-1. **Persisted trade symbols** — every symbol with an open or recent trade
-   (Tortoise `post_save` hooks on `Trades`/`ClosedTrades` recompute the set).
+1. **Persisted trade symbols** — `Trades.get_symbols()` reads
+   `OpenTrades` and skips rows with both a positive unsellable amount
+   and an unsellable reason (Tortoise `post_save` hooks on
+   `Trades`/`ClosedTrades` recompute the set on creation only, via a
+   fresh reader).
 2. **Signal-plugin symbols** — plugins push their candidate lists into a queue
-   consumed by `watch_incoming_symbols`.
-3. **Mandatory symbols** — `BTC/<currency>` when `btc_pulse` is enabled.
+   consumed by `watch_incoming_symbols`. Lists are flattened one level,
+   strings without `/` are dropped, and duplicates keep first-seen order;
+   an omitted list leaves the current signal state untouched, while an
+   empty list clears it.
+3. **Mandatory symbols** — `BTC/<currency>` when `btc_pulse` is enabled,
+   defaulting to `USDC`, trimmed and uppercased; a blank quote or
+   disabled pulse adds nothing.
 
-With `watcher_ohlcv` on, targets additionally pass through
-`utils.convert_symbols(merged, timeframe)` for contract-suffixed venues.
+A closed symbol still supplied by a signal or by the BTC pulse remains
+watched. With `watcher_ohlcv` on, the merged list additionally passes
+through `utils.convert_symbols(merged, timeframe)`, yielding
+`[symbol, timeframe]` pairs; in trade mode targets stay plain strings.
 
 ## Two stream modes
 
@@ -221,6 +240,7 @@ siblings directly and tests use deep paths.
 | Streams, watchdog, reclaim | [orchestration/engine.py](../backend/service/orchestration/engine.py) |
 | History warmup (BTC pulse, active-trade strategy) | [orchestration/history_warmup.py](../backend/service/orchestration/history_warmup.py) |
 | Heartbeat state, stall detection | [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py) |
+| Watch targets (mandatory symbols, composition, refresh) | [orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py) |
 | Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
 | Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
 | Worker/symbol task sync | [orchestration/tasks.py](../backend/service/orchestration/tasks.py) |

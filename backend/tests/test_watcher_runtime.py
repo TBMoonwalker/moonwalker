@@ -6,29 +6,58 @@ import pytest
 import service.orchestration.engine as watcher_module
 import service.orchestration.history_warmup as history_warmup_module
 import service.orchestration.runtime as watcher_runtime
+import service.orchestration.symbol_targets as symbol_targets
 from service.orchestration import Watcher
 from service.orchestration.history_warmup import HistoryWarmup
+from service.orchestration.symbol_targets import SymbolTargets
 
 
 def test_normalize_symbols_flattens_and_deduplicates() -> None:
-    result = watcher_runtime.normalize_symbols(
+    # Value: protects=normalize_symbols' None/empty guard and its
+    #     nested-entry string filter after the Phase 6o move;
+    #     fails_when=the `if not symbols` guard is dropped (None raises)
+    #     or nested non-string entries leak into the "/" filter;
+    #     why_new=the pre-existing assertion covered only a non-empty
+    #     list with string-only nesting; seam=none; no_claim=caller
+    #     handling of the returned list.
+    result = symbol_targets.normalize_symbols(
         ["BTC/USDC", ["ETH/USDC", "BTC/USDC"], "invalid", 1, "SOL/USDC"]
     )
 
     assert result == ["BTC/USDC", "ETH/USDC", "SOL/USDC"]
+    assert symbol_targets.normalize_symbols(None) == []
+    assert symbol_targets.normalize_symbols([]) == []
+    assert symbol_targets.normalize_symbols(
+        [["BTC/USDC", 1, None, "ETH/USDC"], "SOL/USDC"]
+    ) == ["BTC/USDC", "ETH/USDC", "SOL/USDC"]
 
 
 def test_get_mandatory_symbols_uses_currency_only_when_enabled() -> None:
-    assert watcher_runtime.get_mandatory_symbols({"btc_pulse": False}) == set()
-    assert watcher_runtime.get_mandatory_symbols(
-        {"btc_pulse": True, "currency": "usdt"}
+    # Value: protects=get_mandatory_symbols' default-off when the
+    #     `btc_pulse` key is absent entirely; fails_when=the
+    #     `config.get("btc_pulse", False)` default flips to truthy;
+    #     why_new=existing assertions covered explicit False/True only;
+    #     seam=none; no_claim=currency handling below.
+    assert symbol_targets.get_mandatory_symbols({}) == set()
+    assert symbol_targets.get_mandatory_symbols({"btc_pulse": False}) == set()
+    assert symbol_targets.get_mandatory_symbols({"btc_pulse": True}) == {"BTC/USDC"}
+    assert symbol_targets.get_mandatory_symbols(
+        {"btc_pulse": True, "currency": " usdt "}
     ) == {"BTC/USDT"}
+    assert (
+        symbol_targets.get_mandatory_symbols({"btc_pulse": True, "currency": " "})
+        == set()
+    )
+    assert (
+        symbol_targets.get_mandatory_symbols({"btc_pulse": True, "currency": ""})
+        == set()
+    )
 
 
 def test_compose_ticker_symbols_merges_sources_and_converts_when_ohlcv() -> None:
     utils = helper.Utils()
 
-    result = watcher_runtime.compose_ticker_symbols(
+    result = symbol_targets.compose_ticker_symbols(
         utils,
         base_symbols=["ETH/USDC"],
         signal_symbols={"BTC/USDC"},
@@ -42,6 +71,21 @@ def test_compose_ticker_symbols_merges_sources_and_converts_when_ohlcv() -> None
         ["BTC/USDC", "1m"],
         ["SOL/USDC", "1m"],
     ]
+
+
+def test_compose_ticker_symbols_trade_mode_keeps_ledger_order_and_first_occurrence() -> (
+    None
+):
+    result = symbol_targets.compose_ticker_symbols(
+        helper.Utils(),
+        base_symbols=["ETH/USDC", "BTC/USDC"],
+        signal_symbols={"SOL/USDC", "BTC/USDC"},
+        mandatory_symbols={"BTC/USDC"},
+        exchange_watcher_ohlcv=False,
+        timeframe="1m",
+    )
+
+    assert result == ["ETH/USDC", "BTC/USDC", "SOL/USDC"]
 
 
 def test_prepare_ohlcv_write_rolls_closed_candle_forward() -> None:
@@ -84,7 +128,7 @@ def test_refresh_symbol_targets_from_current_state_recomposes_and_notifies() -> 
     watcher.runtime_state.mandatory_symbols = {"SOL/USDC"}
     watcher.runtime_state.ticker_symbols = [["ETH/USDC", "1m"]]
 
-    ticker_symbols = watcher._refresh_symbol_targets_from_current_state()
+    ticker_symbols = watcher._symbol_targets.refresh_from_current_state()
 
     assert ticker_symbols == ["ETH/USDC", "BTC/USDC", "SOL/USDC"]
     assert watcher.runtime_state.ticker_symbols == [
@@ -105,7 +149,7 @@ async def test_refresh_symbol_targets_from_trades_updates_signal_symbols() -> No
 
     watcher.trades.get_symbols = fake_get_symbols
 
-    ticker_symbols = await watcher._refresh_symbol_targets_from_trades(
+    ticker_symbols = await watcher._symbol_targets.refresh_from_trades(
         signal_symbols=["BTC/USDC"]
     )
 
@@ -344,10 +388,18 @@ async def test_shutdown_cleans_up_internal_tasks_and_is_idempotent() -> None:
     assert strategy_history_warmup_task.cancelled()
 
 
+# Value: protects=watch_tickers' initial refresh going through
+#     SymbolTargets.refresh_from_trades(notify=False) after the Phase
+#     6o extraction; fails_when=the initial call flips to notify=True
+#     or stops using the extracted refresh; why_new=the fake accepted
+#     the notify kwarg but never recorded it, so the call shape was
+#     unasserted; seam=instance-level fake on watcher._symbol_targets;
+#     no_claim=cleanup behavior beyond the recorded initial call.
 @pytest.mark.asyncio
 async def test_watch_tickers_cancellation_uses_shared_cleanup() -> None:
     watcher = Watcher()
     close_calls: list[str] = []
+    initial_refresh_calls: list[tuple[object, bool]] = []
 
     class FakeExchange:
         async def close(self) -> None:
@@ -362,6 +414,7 @@ async def test_watch_tickers_cancellation_uses_shared_cleanup() -> None:
         signal_symbols=None,
         notify: bool = True,
     ) -> list[str]:
+        initial_refresh_calls.append((signal_symbols, notify))
         return []
 
     async def fake_sync_symbol_tasks(self) -> None:
@@ -386,8 +439,8 @@ async def test_watch_tickers_cancellation_uses_shared_cleanup() -> None:
     watcher._history_warmup.await_strategy_history_warmup_if_needed = types.MethodType(
         fake_await_warmup, watcher._history_warmup
     )
-    watcher._refresh_symbol_targets_from_trades = types.MethodType(
-        fake_refresh_symbol_targets_from_trades, watcher
+    watcher._symbol_targets.refresh_from_trades = types.MethodType(
+        fake_refresh_symbol_targets_from_trades, watcher._symbol_targets
     )
     watcher._Watcher__sync_symbol_tasks = types.MethodType(
         fake_sync_symbol_tasks, watcher
@@ -405,6 +458,7 @@ async def test_watch_tickers_cancellation_uses_shared_cleanup() -> None:
     result = await asyncio.gather(task, return_exceptions=True)
 
     assert isinstance(result[0], asyncio.CancelledError)
+    assert initial_refresh_calls == [(None, False)]
     assert close_calls == ["closed"]
     assert watcher._consumer_task is None
     assert watcher._worker_tasks == []
@@ -1538,3 +1592,501 @@ async def test_await_strategy_history_warmup_if_needed_returns_when_no_task_or_d
 
     assert warmup._strategy_history_warmup_task.done()
     assert logger.warnings == []
+
+
+# --------------------------------------------------------------------- #
+# SymbolTargets (Phase 6o): target selection, moved out of engine.py    #
+# into orchestration/symbol_targets.py.                                 #
+# --------------------------------------------------------------------- #
+
+
+def _make_symbol_targets(
+    *,
+    state: watcher_runtime.WatcherRuntimeState | None = None,
+) -> tuple[SymbolTargets, watcher_runtime.WatcherRuntimeState]:
+    """Build SymbolTargets bound to a standalone runtime state and fake reader."""
+    holder_state = state or watcher_runtime.WatcherRuntimeState()
+
+    class _FakeTrades:
+        async def get_symbols(self) -> list[str]:
+            return ["ETH/USDC"]
+
+    targets = SymbolTargets(
+        converter=helper.Utils(),
+        trades=_FakeTrades(),
+        get_runtime_state=lambda: holder_state,
+    )
+    return targets, holder_state
+
+
+@pytest.mark.asyncio
+async def test_refresh_from_trades_omitted_signals_keeps_signal_state() -> None:
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    watcher.runtime_state.signal_symbols = {"BTC/USDC"}
+
+    async def fake_get_symbols() -> list[str]:
+        return ["ETH/USDC"]
+
+    watcher.trades.get_symbols = fake_get_symbols
+
+    ticker_symbols = await watcher._symbol_targets.refresh_from_trades()
+
+    assert watcher.runtime_state.signal_symbols == {"BTC/USDC"}
+    assert ticker_symbols == ["ETH/USDC", "BTC/USDC"]
+    # The returned list is a separate outer copy of the stored targets.
+    ticker_symbols.append("MUTATED/USDC")
+    assert watcher.runtime_state.ticker_symbols == ["ETH/USDC", "BTC/USDC"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_from_trades_empty_signal_list_clears_signal_state() -> None:
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    watcher.runtime_state.signal_symbols = {"BTC/USDC"}
+
+    async def fake_get_symbols() -> list[str]:
+        return ["ETH/USDC"]
+
+    watcher.trades.get_symbols = fake_get_symbols
+
+    await watcher._symbol_targets.refresh_from_trades(signal_symbols=[])
+
+    assert watcher.runtime_state.signal_symbols == set()
+    assert watcher.runtime_state.ticker_symbols == ["ETH/USDC"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_from_trades_replaces_signals_before_ledger_read() -> None:
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    seen_at_read: list[set[str]] = []
+
+    async def fake_get_symbols() -> list[str]:
+        seen_at_read.append(set(watcher.runtime_state.signal_symbols))
+        return ["ETH/USDC"]
+
+    watcher.trades.get_symbols = fake_get_symbols
+
+    await watcher._symbol_targets.refresh_from_trades(
+        signal_symbols=[["BTC/USDC"], "BTC/USDC", "invalid"]
+    )
+
+    assert seen_at_read == [{"BTC/USDC"}]
+    assert watcher.runtime_state.signal_symbols == {"BTC/USDC"}
+
+
+@pytest.mark.asyncio
+async def test_refresh_from_trades_notify_false_leaves_event_clear() -> None:
+    targets, state = _make_symbol_targets()
+    state.exchange_watcher_ohlcv = False
+    state.clear_symbol_update()
+
+    result = await targets.refresh_from_trades(notify=False)
+
+    assert result == ["ETH/USDC"]
+    assert state.ticker_symbols == ["ETH/USDC"]
+    assert not state.symbol_update_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_refresh_from_trades_uses_latest_runtime_after_awaited_read() -> None:
+    watcher = Watcher()
+    old_state = watcher.runtime_state
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gated_get_symbols() -> list[str]:
+        entered.set()
+        await release.wait()
+        return ["ETH/USDC"]
+
+    watcher.trades.get_symbols = gated_get_symbols
+    task = asyncio.create_task(watcher._symbol_targets.refresh_from_trades(notify=True))
+    await entered.wait()
+    # A new watcher replaces the active runtime while the read is in flight.
+    replacement = Watcher()
+    release.set()
+
+    result = await task
+
+    assert old_state.ticker_symbols == []
+    assert result == [["ETH/USDC", "1m"]]
+    assert replacement.runtime_state.ticker_symbols == [["ETH/USDC", "1m"]]
+    assert replacement.runtime_state.symbol_update_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_refresh_for_trade_change_uses_fresh_reader() -> None:
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    factory_calls: list[int] = []
+
+    class _Reader:
+        async def get_symbols(self) -> list[str]:
+            return ["SOL/USDC"]
+
+    def factory() -> _Reader:
+        factory_calls.append(1)
+        return _Reader()
+
+    result = await SymbolTargets.refresh_for_trade_change(
+        converter=helper.Utils(),
+        get_runtime_state=Watcher._get_runtime_state,
+        trade_reader_factory=factory,
+    )
+
+    assert factory_calls == [1]
+    assert result == ["SOL/USDC"]
+    assert watcher.runtime_state.ticker_symbols == ["SOL/USDC"]
+    assert watcher.runtime_state.symbol_update_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_refresh_for_trade_change_uses_active_runtime_after_awaited_read() -> (
+    None
+):
+    watcher = Watcher()
+    old_state = watcher.runtime_state
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class _GatedReader:
+        async def get_symbols(self) -> list[str]:
+            entered.set()
+            await release.wait()
+            return ["ETH/USDC"]
+
+    task = asyncio.create_task(
+        SymbolTargets.refresh_for_trade_change(
+            converter=helper.Utils(),
+            get_runtime_state=Watcher._get_runtime_state,
+            trade_reader_factory=_GatedReader,
+        )
+    )
+    await entered.wait()
+    replacement = Watcher()
+    release.set()
+
+    result = await task
+
+    assert old_state.ticker_symbols == []
+    assert result == [["ETH/USDC", "1m"]]
+    assert replacement.runtime_state.ticker_symbols == [["ETH/USDC", "1m"]]
+
+
+@pytest.mark.asyncio
+async def test_refresh_from_current_state_does_not_read_ledger() -> None:
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    watcher.runtime_state.signal_symbols = {"BTC/USDC"}
+    watcher.runtime_state.ticker_symbols = [["ETH/USDC", "1m"]]
+
+    async def forbidden() -> list[str]:
+        raise AssertionError("config-only recomposition must not read the ledger")
+
+    watcher.trades.get_symbols = forbidden
+
+    result = watcher._symbol_targets.refresh_from_current_state()
+
+    assert result == ["ETH/USDC", "BTC/USDC"]
+    assert watcher.runtime_state.symbol_update_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_on_config_change_recomposes_from_current_tickers_without_db_read() -> (
+    None
+):
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    watcher.runtime_state.signal_symbols = {"BTC/USDC"}
+    watcher.runtime_state.ticker_symbols = [["ETH/USDC", "1m"]]
+
+    async def forbidden() -> list[str]:
+        raise AssertionError("config change must not read the ledger")
+
+    async def fake_reload(_self, _config: dict) -> None:
+        return None
+
+    watcher.trades.get_symbols = forbidden
+    watcher._reload_exchange_client = types.MethodType(
+        fake_reload, watcher
+    )  # diff-guard-ok: test monkeypatch attribute assignment; suppression intentional  # type: ignore[assignment]
+    watcher._history_warmup.schedule_btc_pulse_history_warmup = lambda *_a, **_k: None
+    watcher._history_warmup.schedule_active_trade_strategy_history_warmup = (
+        lambda *_a, **_k: None
+    )
+
+    watcher.on_config_change(
+        {
+            "btc_pulse": True,
+            "currency": " usdt ",
+            "timeframe": "5m",
+            "watcher_ohlcv": True,
+        }
+    )
+
+    assert watcher.runtime_state.mandatory_symbols == {"BTC/USDT"}
+    assert watcher.runtime_state.timeframe == "5m"
+    assert watcher.runtime_state.exchange_watcher_ohlcv is True
+    assert watcher.runtime_state.ticker_symbols == [
+        ["ETH/USDC", "5m"],
+        ["BTC/USDC", "5m"],
+        ["BTC/USDT", "5m"],
+    ]
+
+    watcher.runtime_state.clear_symbol_update()
+    watcher.on_config_change(
+        {
+            "btc_pulse": False,
+            "currency": "USDC",
+            "timeframe": "5m",
+            "watcher_ohlcv": True,
+        }
+    )
+
+    assert watcher.runtime_state.mandatory_symbols == set()
+    # Config-only recomposition takes the current targets as its base, so
+    # BTC/USDT stays watched until the next ledger refresh even though
+    # pulse is now disabled.
+    assert watcher.runtime_state.ticker_symbols == [
+        ["ETH/USDC", "5m"],
+        ["BTC/USDC", "5m"],
+        ["BTC/USDT", "5m"],
+    ]
+    await watcher._shutdown_runtime_tasks()
+
+
+@pytest.mark.asyncio
+async def test_watch_incoming_symbols_updates_targets_and_acks_queue() -> None:
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+
+    async def fake_get_symbols() -> list[str]:
+        return ["ETH/USDC"]
+
+    watcher.trades.get_symbols = fake_get_symbols
+    watcher.runtime_state.clear_symbol_update()
+    queue: asyncio.Queue = asyncio.Queue()
+    done_calls: list[int] = []
+    _original_task_done = queue.task_done
+
+    def _tracking_task_done() -> None:
+        done_calls.append(1)
+        _original_task_done()
+
+    queue.task_done = _tracking_task_done  # diff-guard-ok: test monkeypatch of asyncio.Queue.task_done to observe acknowledgement; suppression intentional  # type: ignore[method-assign]
+    await queue.put(["BTC/USDC"])
+    task = asyncio.create_task(watcher.watch_incoming_symbols(queue))
+    try:
+        for _ in range(100):
+            if done_calls:
+                break
+            await asyncio.sleep(0.01)
+        assert watcher.runtime_state.signal_symbols == {"BTC/USDC"}
+        assert watcher.runtime_state.ticker_symbols == ["ETH/USDC", "BTC/USDC"]
+        assert queue.empty()
+        assert done_calls == [1]
+    finally:
+        watcher.status = False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_trade_creation_hooks_refresh_only_on_creation(monkeypatch) -> None:
+    import model
+
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    factory_calls: list[int] = []
+
+    class _Reader:
+        async def get_symbols(self) -> list[str]:
+            return ["ETH/USDC"]
+
+    def factory() -> _Reader:
+        factory_calls.append(1)
+        return _Reader()
+
+    monkeypatch.setattr(watcher_module, "Trades", factory)
+    instance = model.Trades()
+
+    await Watcher.watch_trade_symbols(
+        sender=model.Trades,
+        instance=instance,
+        created=False,
+        using_db=None,
+        update_fields=[],
+    )
+    await Watcher.watch_closedtrade_symbols(
+        sender=model.ClosedTrades,
+        instance=model.ClosedTrades(),
+        created=False,
+        using_db=None,
+        update_fields=[],
+    )
+    assert factory_calls == []
+    assert watcher.runtime_state.ticker_symbols == []
+
+    await Watcher.watch_trade_symbols(
+        sender=model.Trades,
+        instance=instance,
+        created=True,
+        using_db=None,
+        update_fields=[],
+    )
+    await Watcher.watch_closedtrade_symbols(
+        sender=model.ClosedTrades,
+        instance=model.ClosedTrades(),
+        created=True,
+        using_db=None,
+        update_fields=[],
+    )
+    assert factory_calls == [1, 1]
+    assert watcher.runtime_state.ticker_symbols == ["ETH/USDC"]
+    assert watcher.runtime_state.symbol_update_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_trade_creation_hook_reads_open_trades_from_isolated_sqlite(
+    tmp_path,
+) -> None:
+    import model
+    from tortoise import Tortoise
+
+    await Tortoise.init(
+        db_url=f"sqlite://{tmp_path / 'hooks.sqlite'}", modules={"models": ["model"]}
+    )
+    await Tortoise.generate_schemas()
+    try:
+        watcher = Watcher()
+        watcher.runtime_state.exchange_watcher_ohlcv = False
+        watcher.runtime_state.signal_symbols = {"BTC/USDC"}
+        await model.OpenTrades.create(symbol="ETH/USDC")
+        await model.OpenTrades.create(
+            symbol="DUST/USDC", unsellable_amount=1.0, unsellable_reason="dust"
+        )
+        await model.OpenTrades.create(
+            symbol="KEPT/USDC", unsellable_amount=1.0, unsellable_reason=None
+        )
+        await model.Trades.create(
+            timestamp="2027-01-01T00:00:00Z",
+            ordersize=1.0,
+            fee=0.0,
+            amount_fee=0.0,
+            amount=1.0,
+            price=1.0,
+            symbol="ETH/USDC",
+            orderid="order-1",
+            bot="test",
+            ordertype="buy",
+            direction="buy",
+            side="buy",
+        )
+        # post_save fires on creation; the watcher refresh is async, so
+        # yield until the event wakes or the stored targets settle.
+        for _ in range(100):
+            if watcher.runtime_state.symbol_update_event.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert watcher.runtime_state.symbol_update_event.is_set()
+        assert watcher.runtime_state.ticker_symbols == [
+            "ETH/USDC",
+            "KEPT/USDC",
+            "BTC/USDC",
+        ]
+    finally:
+        await Tortoise.close_connections()
+
+
+# Value: protects=the post_save hooks' error boundary after the Phase
+#     6o move to SymbolTargets.refresh_for_trade_change: a failing
+#     fresh reader must be logged and swallowed, not crash the save;
+#     fails_when=the refresh call escapes the try/except or the
+#     caught set narrows; why_new=existing hook tests covered only
+#     created=False and successful refreshes; seam=monkeypatch
+#     watcher_module.Trades, mirroring the existing hook test;
+#     no_claim=log wording or non-caught exception types.
+@pytest.mark.asyncio
+async def test_trade_creation_hooks_swallow_refresh_errors(monkeypatch) -> None:
+    import model
+
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    current_error: list[type[Exception]] = [ValueError]
+
+    class _FailingReader:
+        async def get_symbols(self) -> list[str]:
+            raise current_error[0]("reader failed")
+
+    monkeypatch.setattr(watcher_module, "Trades", _FailingReader)
+
+    for error_type in (RuntimeError, TypeError, ValueError):
+        current_error[0] = error_type
+        await Watcher.watch_trade_symbols(
+            sender=model.Trades,
+            instance=model.Trades(),
+            created=True,
+            using_db=None,
+            update_fields=[],
+        )
+        await Watcher.watch_closedtrade_symbols(
+            sender=model.ClosedTrades,
+            instance=model.ClosedTrades(),
+            created=True,
+            using_db=None,
+            update_fields=[],
+        )
+
+    assert watcher.runtime_state.ticker_symbols == []
+    assert not watcher.runtime_state.symbol_update_event.is_set()
+
+
+# Value: protects=watch_incoming_symbols staying alive after the Phase
+#     6o delegation to SymbolTargets.refresh_from_trades: a failed
+#     refresh must not ack the queue item or exit the loop, and the
+#     next item must still be processed; fails_when=the except clause
+#     is dropped or task_done runs on the failed item; why_new=the
+#     existing queue test covered only the success path; seam=instance
+#     fake on watcher._symbol_targets (real 2s backoff, polled);
+#     no_claim=log wording or the backoff duration.
+@pytest.mark.asyncio
+async def test_watch_incoming_symbols_survives_refresh_error() -> None:
+    watcher = Watcher()
+    watcher.runtime_state.exchange_watcher_ohlcv = False
+    calls: list[list] = []
+    done_calls: list[int] = []
+
+    async def fake_refresh(self, *, signal_symbols=None, notify: bool = True):
+        calls.append(signal_symbols)
+        if len(calls) == 1:
+            raise ValueError("ledger unavailable")
+        return ["ETH/USDC"]
+
+    watcher._symbol_targets.refresh_from_trades = types.MethodType(
+        fake_refresh, watcher._symbol_targets
+    )
+    queue: asyncio.Queue = asyncio.Queue()
+    _original_task_done = queue.task_done
+
+    def _tracking_task_done() -> None:
+        done_calls.append(1)
+        _original_task_done()
+
+    queue.task_done = _tracking_task_done  # diff-guard-ok: test monkeypatch of asyncio.Queue.task_done to observe acknowledgement; suppression intentional  # type: ignore[method-assign]
+    await queue.put(["BTC/USDC"])
+    await queue.put(["SOL/USDC"])
+    task = asyncio.create_task(watcher.watch_incoming_symbols(queue))
+    try:
+        for _ in range(1000):
+            if len(calls) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        assert calls == [["BTC/USDC"], ["SOL/USDC"]]
+        assert done_calls == [1]
+        assert queue.empty()
+    finally:
+        watcher.status = False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

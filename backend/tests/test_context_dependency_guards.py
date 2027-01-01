@@ -55,6 +55,7 @@ MEMBERS = {
         "orchestration.queue",
         "orchestration.runtime",
         "orchestration.stream_health",
+        "orchestration.symbol_targets",
         "orchestration.tasks",
     ],
     "signals": [
