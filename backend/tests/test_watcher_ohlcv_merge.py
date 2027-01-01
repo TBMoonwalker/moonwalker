@@ -504,10 +504,10 @@ async def test_strategy_history_warmup_reload_cancel_does_not_cancel_startup(
     )
 
     warmup_task = asyncio.create_task(warmup())
-    watcher._strategy_history_warmup_task = warmup_task
+    watcher._history_warmup._strategy_history_warmup_task = warmup_task
     warmup_task.cancel()
 
-    await watcher._await_strategy_history_warmup_if_needed()
+    await watcher._history_warmup.await_strategy_history_warmup_if_needed()
 
     assert warnings == [
         (
@@ -533,10 +533,10 @@ async def test_btc_warmup_reload_cancel_does_not_cancel_startup(monkeypatch) -> 
     )
 
     warmup_task = asyncio.create_task(warmup())
-    watcher._btc_warmup_task = warmup_task
+    watcher._history_warmup._btc_warmup_task = warmup_task
     warmup_task.cancel()
 
-    await watcher._await_btc_warmup_if_needed()
+    await watcher._history_warmup.await_btc_warmup_if_needed()
 
     assert warnings == [
         ("BTC pulse warmup was replaced during watcher startup; continuing startup.",)

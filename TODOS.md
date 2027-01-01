@@ -2,85 +2,79 @@
 
 ## Next up
 
-### Backend refactor Phase 6m — Watcher stream health
+### Backend refactor Phase 6n — Watcher history warmup
 
-**Implemented** on `codex/phase-6m-watcher-stream-health` from
-`a43808de` (focused run: 231 tests passed — the 205-test baseline plus
-26 added; full backend suite: 4,165 passed, 9 skipped; coverage
-ratchet passed with `orchestration/stream_health.py` at 10/10 branches
-and `orchestration/engine.py` at 86/158 branches, versus 89/166
-before; PR and merge record pending the ship step). This first PR of
-the [Watcher split](docs/designs/backend-target-architecture.md#migration-phases)
-extracts heartbeat tracking and stall detection from
-`backend/service/orchestration/engine.py`. The exact timing, warnings
-and wake-ups that request recovery are preserved, and only the main
-Watcher loop rebuilds the exchange client and restarts symbol tasks
-after a stall.
+**Implemented** on `codex/phase-6n-watcher-history-warmup` from
+`a4460d1c` (focused run: 313 tests passed — the 281-test baseline plus
+32 added; full backend suite: 4,202 passed, 9 skipped; coverage
+ratchet passed; `history_warmup.py` at 46/50 branches and
+`engine.py` at 63/112 branches versus 83/158 before; PR and merge
+record pending the ship step). This second PR of the
+[Watcher split](docs/designs/backend-target-architecture.md#migration-phases)
+moves BTC pulse and active-trade strategy history warmup into an internal
+`HistoryWarmup` collaborator in `backend/service/orchestration/history_warmup.py`.
+Keep startup order, data requests, reload behavior and cancellation unchanged.
+Leave stream health, exchange reload, target selection, queue workers,
+live candles and trading decisions outside this PR.
 
-The watchdog coroutine, task supervision, exchange reload, reconnect
-backoff and shutdown stay in Watcher. History warmup, target selection,
-queue workers, live candle snapshots and trading decisions are left
-for separate work. `Watcher` remains the sole public orchestration
-export.
+#### Phase 6n execution plan
 
-#### Phase 6m execution plan
-
-1. [x] **Characterize the existing watchdog.** Extend
-   `test_watcher_stream_watchdog.py` before extraction. Use a controlled
-   monotonic clock and deterministic wake-ups. Record threshold equality,
-   first stale symbol, both silence checks firing in one tick, a pending
-   request, no tasks and cancellation during sleep. Assert warning order
-   and notification counts as well as the request flag.
-2. [x] **Extract heartbeat state.** Add an internal `StreamHealth` in
-   `orchestration/stream_health.py` with one instance per Watcher. Move
-   `_last_symbol_data_at`, `_last_stream_event_at`, activity stamps,
-   reconciliation and timeout calculations there. Pass current thresholds,
-   timeframe and task status at evaluation time. Keep the existing
-   `timeframe_to_seconds` conversion. Return stall evidence to the engine
-   without importing Watcher or owning exchange clients or tasks.
-3. [x] **Wire the existing loop.** Record symbol activity after successful
-   OHLCV and trade reads, including empty trade batches. Stamp collective
-   activity on event dequeue. Reconcile after symbol sync. Keep the
-   60-second polling default, `_reclaim_stream_requested`, logging and
-   `notify_symbol_update()` in the engine. Preserve both checks in a tick
-   even when the first requests recovery. Retarget private-state tests
-   without keeping two mutable copies of heartbeat data.
-4. [x] **Prove recovery through Watcher.** Exercise the real watchdog and
-   main-loop drain with a fake exchange and controlled tasks. Verify the
-   order of reload, symbol cancellation, heartbeat clearing, resync and
-   collective clock reset. Test normal and timeout loop paths, failed
-   reload, cancellation and shutdown. Keep the existing failure handling
-   and avoid live exchange calls.
-5. [x] **Guard the package.** Add `orchestration.stream_health` to
+1. [x] **Characterize the existing paths.** Extend `test_watcher_runtime.py`
+   before extraction. Drive config changes, startup and shutdown through
+   Watcher. Use controlled tasks and events with fake history reads and
+   no exchange traffic. Pin the two distinct timeout behaviors below
+   without sleeping for 25 seconds. Save the dependency matrix and coverage.
+2. [x] **Move ownership once.** Give each Watcher one collaborator holding
+   the BTC deduplication key and both task references. Move scheduling,
+   backfill, startup waits and the strategy health check together. Supply
+   the existing trade reader, current config access and watcher logger
+   explicitly. Avoid importing the engine or creating another runtime state.
+   Keep the active-trade task name `watcher:strategy_history_warmup`.
+3. [x] **Wire lifecycle calls.** Preserve scheduling order in
+   `on_config_change`. In `watch_tickers`, await BTC then strategy warmup
+   before refreshing symbols and starting workers. During shutdown clear,
+   cancel and await the tracked tasks in their existing order. Retarget
+   private task and helper references in the runtime, OHLCV merge and
+   stream watchdog tests. Patch `Data` and the health check at their new
+   lookup sites. Keep integration coverage through the public Watcher.
+4. [x] **Guard the package.** Register `orchestration.history_warmup` in
    `test_context_dependency_guards.py` and update member and fresh-process
-   expectations in `test_orchestration_package_guards.py`. Check lazy
-   package import, both import orders, one `watcher.log` handler and no
-   tasks on import. Preserve D5 with `app.py` as the only external caller,
-   no new context cycles and zero exceptions. Compare the dependency matrix.
-6. [x] **Verify and document.** Compare coverage of the moved branches
-   and run the full ratchet. The engine has no pinned module floor.
+   expectations in `test_orchestration_package_guards.py`. Check import
+   orders, no tasks at import, one `watcher.log` handler and no extra
+   public exports. Preserve D5 with `Watcher` as the sole export and
+   `app.py` as the only external importer. Compare changed module pairs
+   and allow no new context cycles or exceptions.
+5. [ ] **Verify and document.** Compare coverage of moved branches and
+   re-run the full ratchet. The engine has no pinned module floor.
    Update the target map, [current architecture](docs/explanation-backend-architecture.md)
-   and `AGENTS.md`. Record remaining Watcher work. Before shipping run
-   `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` and record the PR, merge
-   SHA and green main checks before the next slice.
+   and `AGENTS.md`. Clarify in the [market data guide](docs/explanation-market-data.md#config-reloads-and-warmups)
+   that only the strategy wait uses `asyncio.shield`. Record remaining
+   Watcher work. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before
+   shipping and record the PR, merge SHA and green main checks.
 
 **Acceptance checks**
 
-- [x] A live symbol is stale only when its age exceeds the larger of one
-  configured candle interval and the silence timeout (default 1,800 seconds).
-  Skip completed tasks and missing stamps. Test short, daily and weekly
-  candles, including a full seven days for `1w`. Preserve runtime changes.
-- [x] Collective silence triggers at equality. A pending request or empty
-  task map skips the tick. A single stalled feed can request recovery
-  while other feeds remain active. Detection never mutates the task map.
-- [x] Preserve retained timestamps, seed new symbols and prune dropped
-  ones. Verify fresh heartbeats after recovery, isolation across Watcher
-  instances and no change to queue processing or live OHLCV snapshots.
+- [ ] **BTC pulse.** Skip scheduling when disabled or without a mandatory
+  symbol. Preserve the 90-day fallback on lookback conversion errors.
+  Deduplicate a running task by symbol, days, exchange, market, hostname
+  and dry-run mode. Replace it on a changed key and allow a completed key
+  to run again. Treat a false count as zero, fetch below 120 rows and
+  skip at 120. Read the current config at backfill time.
+- [ ] **Strategy history.** Exclude the signal strategy from both history
+  requirements. Skip nonpositive requirements. Replace an active task on
+  eligible reload and pass a shallow config snapshot. Refresh even symbols
+  with sufficient history. Only a successful fetch and sufficient resampled
+  history qualify a symbol for the buy-side health check. Require dynamic
+  DCA and a configured strategy. Cover no trades and partial readiness.
+- [ ] **Cancellation and cleanup.** Each startup wait has its own 25-second
+  timeout. BTC times out by cancelling its task. Strategy warmup continues
+  in the background. Replacing a child lets startup continue, while
+  cancellation of the waiting parent propagates. Verify shutdown drains
+  background work and each created data client closes on success, early
+  return, failure and cancellation. Preserve exception and logging behavior.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On the implemented tree, 231 tests passed (205 on `a43808de`); the
-focused run covered 83/158 engine branches plus 10/10 in the new
-`stream_health.py`.
+On `a4460d1c`, 281 tests passed and covered 83/158 engine branches.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -90,18 +84,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     -p pytest_cov.plugin --cov=backend/service/orchestration --cov-branch \
     --cov-report="json:$T/coverage.json" -q -rs backend/tests/test_watcher_*.py \
     backend/tests/test_{app_startup,orchestration_package_guards,context_dependency_guards}.py \
-    backend/tests/test_{config_views,marketdata_package_guards,coverage_thresholds}.py
+    backend/tests/test_{config_views,marketdata_package_guards,coverage_thresholds}.py \
+    backend/tests/test_{data_history_sync,exchange_history,history_lookback,strategy_runtime}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
 
 **Full backend coverage** — Run before and after the extraction with
-localhost access for the shared Redis launcher test. On the implemented
-tree, 4,165 tests passed and 9 skipped (4,139 on `a43808de`). The
-suite covered 86/158 engine branches and 10/10 in
-`orchestration/stream_health.py` (89/166 before). All 28 critical
-module floors passed.
+localhost access for the shared Redis launcher test. On `a4460d1c`, 4,170
+tests passed and 9 skipped. The suite covered 86/158 engine branches
+and 10/10 stream health branches. All 28 critical module floors passed.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -112,6 +105,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q backend/tests/ &&
   ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
 ```
+
+### Backend refactor Phase 6m — Watcher stream health
+
+**Complete** — [PR #273](https://github.com/TBMoonwalker/moonwalker/pull/273)
+merged at `a4460d1c`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/53045730840)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/53045730802)
+passed on `main`.
+
+Each Watcher now owns a `StreamHealth` instance for heartbeat tracking
+and stall detection. The engine retains the watchdog loop and performs
+exchange recovery and symbol task restarts in the main loop.
 
 ### Backend refactor Phase 6l — recovery ATR timeframe
 

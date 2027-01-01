@@ -4,8 +4,10 @@ import types
 import helper
 import pytest
 import service.orchestration.engine as watcher_module
+import service.orchestration.history_warmup as history_warmup_module
 import service.orchestration.runtime as watcher_runtime
 from service.orchestration import Watcher
+from service.orchestration.history_warmup import HistoryWarmup
 
 
 def test_normalize_symbols_flattens_and_deduplicates() -> None:
@@ -113,6 +115,7 @@ async def test_refresh_symbol_targets_from_trades_updates_signal_symbols() -> No
     assert watcher.runtime_state.symbol_update_event.is_set()
 
 
+# Value: protects=the strategy warmup fetch passing success_timeframe/success_minimum_candles so Data can judge sufficiency; fails_when=the kwargs are dropped or misnamed (every other fake swallows **_kwargs); why_new=pre-extraction test recorded only symbol/days; seam=none; no_claim=health-check logging.
 @pytest.mark.asyncio
 async def test_warmup_active_trade_strategy_history_backfills_insufficient_symbols(
     monkeypatch,
@@ -123,7 +126,7 @@ async def test_warmup_active_trade_strategy_history_backfills_insufficient_symbo
         "timeframe": "4h",
     }
     history_checks: list[str] = []
-    history_adds: list[tuple[str, int]] = []
+    history_adds: list[tuple[str, int, dict[str, object]]] = []
     close_calls: list[str] = []
 
     async def fake_get_symbols() -> list[str]:
@@ -150,23 +153,34 @@ async def test_warmup_active_trade_strategy_history_backfills_insufficient_symbo
             config: dict[str, object],
             **_kwargs,
         ) -> bool:
-            history_adds.append((symbol, history_data))
+            history_adds.append((symbol, history_data, dict(_kwargs)))
             return True
 
         async def close(self) -> None:
             close_calls.append("closed")
 
     watcher.trades.get_symbols = fake_get_symbols
-    monkeypatch.setattr(watcher_module, "Data", FakeData)
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
 
-    await watcher._warmup_active_trade_strategy_history(
+    await watcher._history_warmup.warmup_active_trade_strategy_history(
         watcher.config,
         timeframe="4h",
         required_candles=200,
         required_history_days=67,
     )
 
-    assert history_adds == [("BTC/USDC", 67), ("ETH/USDC", 67)]
+    assert history_adds == [
+        (
+            "BTC/USDC",
+            67,
+            {"success_timeframe": "4h", "success_minimum_candles": 200},
+        ),
+        (
+            "ETH/USDC",
+            67,
+            {"success_timeframe": "4h", "success_minimum_candles": 200},
+        ),
+    ]
     assert history_checks == ["BTC/USDC", "BTC/USDC", "ETH/USDC", "ETH/USDC"]
     assert close_calls == ["closed"]
 
@@ -189,10 +203,10 @@ async def test_strategy_history_warmup_timeout_leaves_task_running(
         slow_warmup(),
         name="watcher:strategy_history_warmup",
     )
-    watcher._strategy_history_warmup_task = warmup_task
-    monkeypatch.setattr(watcher_module.asyncio, "wait_for", fast_wait_for)
+    watcher._history_warmup._strategy_history_warmup_task = warmup_task
+    monkeypatch.setattr(history_warmup_module.asyncio, "wait_for", fast_wait_for)
 
-    await watcher._await_strategy_history_warmup_if_needed()
+    await watcher._history_warmup.await_strategy_history_warmup_if_needed()
 
     assert warmup_task.done() is False
     assert warmup_task.cancelled() is False
@@ -219,12 +233,12 @@ async def test_active_trade_strategy_health_check_runs_for_dynamic_dca(
         calls.append((slug, timeframe, symbols, side))
 
     monkeypatch.setattr(
-        watcher_module,
+        history_warmup_module,
         "run_strategy_health_check",
         fake_run_strategy_health_check,
     )
 
-    await watcher._run_active_trade_strategy_health_check(
+    await watcher._history_warmup.run_active_trade_strategy_health_check(
         {
             "trade_mode": "dynamic_dca",
             "dca_strategy": "ema_swing",
@@ -239,9 +253,24 @@ async def test_active_trade_strategy_health_check_runs_for_dynamic_dca(
     ]
 
 
+# Value: protects=health check running only for dynamic DCA with a strategy and ready symbols; fails_when=the not-dynamic or empty-symbols guard is dropped (health runs for accumulation mode or with no symbols); why_new=only the missing-strategy case was covered; seam=none; no_claim=health check internals.
 @pytest.mark.asyncio
-async def test_active_trade_strategy_health_check_skips_without_dynamic_strategy(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "config,symbols",
+    [
+        ({"trade_mode": "dynamic_dca", "dca": True}, ["BARD/USDC"]),
+        (
+            {"trade_mode": "accumulation", "dca_strategy": "ema_swing", "dca": True},
+            ["BARD/USDC"],
+        ),
+        (
+            {"trade_mode": "dynamic_dca", "dca_strategy": "ema_swing", "dca": True},
+            [],
+        ),
+    ],
+)
+async def test_active_trade_strategy_health_check_skips_guarded_cases(
+    monkeypatch, config: dict, symbols: list[str]
 ) -> None:
     watcher = Watcher()
     calls: list[str] = []
@@ -250,18 +279,15 @@ async def test_active_trade_strategy_health_check_skips_without_dynamic_strategy
         calls.append("called")
 
     monkeypatch.setattr(
-        watcher_module,
+        history_warmup_module,
         "run_strategy_health_check",
         fake_run_strategy_health_check,
     )
 
-    await watcher._run_active_trade_strategy_health_check(
-        {
-            "trade_mode": "dynamic_dca",
-            "dca": True,
-        },
+    await watcher._history_warmup.run_active_trade_strategy_health_check(
+        config,
         timeframe="4h",
-        symbols=["BARD/USDC"],
+        symbols=symbols,
     )
 
     assert calls == []
@@ -295,8 +321,8 @@ async def test_shutdown_cleans_up_internal_tasks_and_is_idempotent() -> None:
     watcher._worker_tasks = [worker_task]
     watcher.symbol_tasks = {"BTC/USDC": symbol_task}
     watcher._reload_task = reload_task
-    watcher._btc_warmup_task = btc_warmup_task
-    watcher._strategy_history_warmup_task = strategy_history_warmup_task
+    watcher._history_warmup._btc_warmup_task = btc_warmup_task
+    watcher._history_warmup._strategy_history_warmup_task = strategy_history_warmup_task
     watcher.exchange = FakeExchange()
 
     await watcher.shutdown()
@@ -307,8 +333,8 @@ async def test_shutdown_cleans_up_internal_tasks_and_is_idempotent() -> None:
     assert watcher._worker_tasks == []
     assert watcher.symbol_tasks == {}
     assert watcher._reload_task is None
-    assert watcher._btc_warmup_task is None
-    assert watcher._strategy_history_warmup_task is None
+    assert watcher._history_warmup._btc_warmup_task is None
+    assert watcher._history_warmup._strategy_history_warmup_task is None
     assert watcher.exchange is None
     assert consumer_task.cancelled()
     assert worker_task.cancelled()
@@ -327,7 +353,7 @@ async def test_watch_tickers_cancellation_uses_shared_cleanup() -> None:
         async def close(self) -> None:
             close_calls.append("closed")
 
-    async def fake_await_btc_warmup_if_needed(self) -> None:
+    async def fake_await_warmup(self) -> None:
         return None
 
     async def fake_refresh_symbol_targets_from_trades(
@@ -354,8 +380,11 @@ async def test_watch_tickers_cancellation_uses_shared_cleanup() -> None:
         return asyncio.create_task(fake_worker(), name=task_name)
 
     watcher.exchange = FakeExchange()
-    watcher._await_btc_warmup_if_needed = types.MethodType(
-        fake_await_btc_warmup_if_needed, watcher
+    watcher._history_warmup.await_btc_warmup_if_needed = types.MethodType(
+        fake_await_warmup, watcher._history_warmup
+    )
+    watcher._history_warmup.await_strategy_history_warmup_if_needed = types.MethodType(
+        fake_await_warmup, watcher._history_warmup
     )
     watcher._refresh_symbol_targets_from_trades = types.MethodType(
         fake_refresh_symbol_targets_from_trades, watcher
@@ -637,3 +666,875 @@ async def test_watch_symbol_unconfigured_exchange_defers_from_the_real_raise_sit
         "exchange not configured yet" in args and not exc_info
         for _message, args, exc_info in warnings
     )
+
+
+# --------------------------------------------------------------------- #
+# HistoryWarmup (Phase 6n): BTC and active-trade strategy warmup,      #
+# moved out of Watcher into orchestration/history_warmup.py.           #
+# --------------------------------------------------------------------- #
+
+
+class _RecordingLogger:
+    """Logger stand-in recording each call for assertion."""
+
+    def __init__(self) -> None:
+        self.infos: list[tuple[str, tuple, dict]] = []
+        self.warnings: list[tuple[str, tuple, dict]] = []
+        self.errors: list[tuple[str, tuple, dict]] = []
+
+    def info(self, message: str, *args: object, **kwargs: object) -> None:
+        self.infos.append((message, args, kwargs))
+
+    def warning(self, message: str, *args: object, **kwargs: object) -> None:
+        self.warnings.append((message, args, kwargs))
+
+    def error(self, message: str, *args: object, **kwargs: object) -> None:
+        self.errors.append((message, args, kwargs))
+
+
+class _FakeTrades:
+    """Trade reader returning a fixed symbol list (or raising)."""
+
+    def __init__(
+        self, symbols: list[str] | None = None, error: Exception | None = None
+    ):
+        self.symbols = list(symbols or [])
+        self.error = error
+
+    async def get_symbols(self) -> list[str]:
+        if self.error is not None:
+            raise self.error
+        return list(self.symbols)
+
+
+def _make_warmup(
+    *,
+    symbols: list[str] | None = None,
+    config: dict | None = None,
+    timeframe: str = "1m",
+    logger: _RecordingLogger | None = None,
+    trades: _FakeTrades | None = None,
+) -> tuple[HistoryWarmup, dict]:
+    """Build a HistoryWarmup with fakes and a mutable current-config holder."""
+    holder: dict = {"config": config}
+    warmup = HistoryWarmup(
+        trades=trades or _FakeTrades(symbols),
+        get_config=lambda: holder["config"],
+        get_timeframe=lambda: timeframe,
+        logger=logger or _RecordingLogger(),
+    )
+    return warmup, holder
+
+
+@pytest.mark.asyncio
+async def test_schedule_btc_pulse_history_warmup_skips_when_disabled(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup()
+
+    def forbidden() -> object:
+        raise AssertionError("no Data expected")
+
+    monkeypatch.setattr(history_warmup_module, "Data", forbidden)
+    warmup.schedule_btc_pulse_history_warmup({"btc_pulse": False, "currency": "USDC"})
+    assert warmup._btc_warmup_task is None
+
+
+@pytest.mark.asyncio
+async def test_schedule_btc_pulse_history_warmup_skips_without_mandatory_symbol(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup()
+
+    def forbidden() -> object:
+        raise AssertionError("no Data expected")
+
+    monkeypatch.setattr(history_warmup_module, "Data", forbidden)
+    # btc_pulse on but no currency: get_mandatory_symbols yields no symbol.
+    warmup.schedule_btc_pulse_history_warmup({"btc_pulse": True, "currency": ""})
+    assert warmup._btc_warmup_task is None
+
+
+@pytest.mark.asyncio
+async def test_schedule_btc_pulse_history_warmup_falls_back_to_90_days_on_lookback_error(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup()
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return 200
+
+        async def close(self) -> None:
+            return None
+
+    def bad_lookback(*_args, **_kwargs) -> int:
+        raise ValueError("bad timeframe")
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    monkeypatch.setattr(
+        history_warmup_module, "resolve_history_lookback_days", bad_lookback
+    )
+
+    warmup.schedule_btc_pulse_history_warmup({"btc_pulse": True, "currency": "USDC"})
+
+    assert warmup._btc_warmup_signature is not None
+    assert warmup._btc_warmup_signature[1] == 90
+    assert warmup._btc_warmup_task is not None
+    await warmup._btc_warmup_task
+
+
+@pytest.mark.asyncio
+async def test_schedule_btc_pulse_history_warmup_uses_current_timeframe(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup(timeframe="4h")
+    seen: dict[str, str] = {}
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return 200
+
+        async def close(self) -> None:
+            return None
+
+    def fake_lookback(_config, *, timeframe: str) -> int:
+        seen["timeframe"] = timeframe
+        return 67
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    monkeypatch.setattr(
+        history_warmup_module, "resolve_history_lookback_days", fake_lookback
+    )
+
+    warmup.schedule_btc_pulse_history_warmup({"btc_pulse": True, "currency": "USDC"})
+
+    assert seen == {"timeframe": "4h"}
+    assert warmup._btc_warmup_signature == ("BTC/USDC", 67, None, "spot", None, True)
+    assert warmup._btc_warmup_task is not None
+    await warmup._btc_warmup_task
+
+
+@pytest.mark.asyncio
+async def test_schedule_btc_pulse_history_warmup_deduplicates_running_task(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            started.set()
+            await release.wait()
+            return 200
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", BlockingData)
+    config = {"btc_pulse": True, "currency": "USDC"}
+    warmup.schedule_btc_pulse_history_warmup(config)
+    first = warmup._btc_warmup_task
+    await started.wait()
+
+    warmup.schedule_btc_pulse_history_warmup(config)
+
+    assert warmup._btc_warmup_task is first
+    assert first is not None
+    release.set()
+    await first
+
+
+@pytest.mark.asyncio
+async def test_schedule_btc_pulse_history_warmup_replaces_task_on_changed_key(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            started.set()
+            await release.wait()
+            return 200
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", BlockingData)
+    warmup.schedule_btc_pulse_history_warmup({"btc_pulse": True, "currency": "USDC"})
+    first = warmup._btc_warmup_task
+    await started.wait()
+
+    warmup.schedule_btc_pulse_history_warmup({"btc_pulse": True, "currency": "USDT"})
+    second = warmup._btc_warmup_task
+    await asyncio.sleep(0)
+
+    assert second is not first
+    assert first.cancelled()
+    assert warmup._btc_warmup_signature[0] == "BTC/USDT"
+    assert second is not None
+    release.set()
+    await second
+
+
+@pytest.mark.asyncio
+async def test_schedule_btc_pulse_history_warmup_reruns_completed_key(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup()
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return 200
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    config = {"btc_pulse": True, "currency": "USDC"}
+    warmup.schedule_btc_pulse_history_warmup(config)
+    first = warmup._btc_warmup_task
+    assert first is not None
+    await first
+
+    warmup.schedule_btc_pulse_history_warmup(config)
+
+    assert warmup._btc_warmup_task is not first
+    assert warmup._btc_warmup_signature[0] == "BTC/USDC"
+    assert warmup._btc_warmup_task is not None
+    await warmup._btc_warmup_task
+
+
+@pytest.mark.asyncio
+async def test_warmup_btc_pulse_history_fetches_below_minimum_with_current_config(
+    monkeypatch,
+) -> None:
+    logger = _RecordingLogger()
+    warmup, holder = _make_warmup(config={"btc_pulse": True}, logger=logger)
+    adds: list[tuple[str, int, object]] = []
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return 119
+
+        async def add_history_data_for_symbol(
+            self, symbol: str, days: int, config: object
+        ) -> bool:
+            adds.append((symbol, days, config))
+            return True
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    # Config changes between scheduling and backfill: the current value wins.
+    holder["config"] = {"btc_pulse": True, "currency": "USDT"}
+
+    await warmup.warmup_btc_pulse_history("BTC/USDT", 30)
+
+    assert adds == [("BTC/USDT", 30, {"btc_pulse": True, "currency": "USDT"})]
+
+
+@pytest.mark.asyncio
+async def test_warmup_btc_pulse_history_treats_false_count_as_zero(monkeypatch) -> None:
+    warmup, _holder = _make_warmup()
+    adds: list[str] = []
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> bool:
+            return False
+
+        async def add_history_data_for_symbol(
+            self, symbol: str, _days: int, _config: object
+        ) -> bool:
+            adds.append(symbol)
+            return True
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+
+    await warmup.warmup_btc_pulse_history("BTC/USDC", 30)
+
+    assert adds == ["BTC/USDC"]
+
+
+@pytest.mark.asyncio
+async def test_warmup_btc_pulse_history_skips_at_minimum_rows(monkeypatch) -> None:
+    warmup, _holder = _make_warmup()
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return HistoryWarmup.BTC_HISTORY_MIN_ROWS
+
+        async def add_history_data_for_symbol(self, *_args, **_kwargs) -> bool:
+            raise AssertionError("must not fetch at the minimum")
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+
+    await warmup.warmup_btc_pulse_history("BTC/USDC", 30)
+
+
+@pytest.mark.asyncio
+async def test_warmup_btc_pulse_history_closes_data_on_error(monkeypatch) -> None:
+    logger = _RecordingLogger()
+    warmup, _holder = _make_warmup(logger=logger)
+    closed: list[str] = []
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return 0
+
+        async def add_history_data_for_symbol(self, *_args, **_kwargs) -> bool:
+            raise RuntimeError("exchange down")
+
+        async def close(self) -> None:
+            closed.append("closed")
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+
+    await warmup.warmup_btc_pulse_history("BTC/USDC", 30)
+
+    assert closed == ["closed"]
+    assert logger.errors and "BTC pulse history warmup error" in logger.errors[0][0]
+
+
+@pytest.mark.asyncio
+async def test_warmup_btc_pulse_history_closes_data_on_cancellation(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup()
+    closed: list[str] = []
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            await asyncio.sleep(3600)
+            return 0
+
+        async def close(self) -> None:
+            closed.append("closed")
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    task = asyncio.create_task(warmup.warmup_btc_pulse_history("BTC/USDC", 30))
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed == ["closed"]
+
+
+@pytest.mark.asyncio
+async def test_await_btc_warmup_if_needed_skips_when_disabled_or_no_task() -> None:
+    warmup, holder = _make_warmup(config={"btc_pulse": False})
+
+    async def sleep_forever() -> None:
+        await asyncio.sleep(3600)
+
+    warmup._btc_warmup_task = asyncio.create_task(sleep_forever())
+    await warmup.await_btc_warmup_if_needed()
+    assert not warmup._btc_warmup_task.done()
+
+    warmup._btc_warmup_task.cancel()
+    await asyncio.gather(warmup._btc_warmup_task, return_exceptions=True)
+
+    holder["config"] = {"btc_pulse": True}
+    warmup._btc_warmup_task = None
+    await warmup.await_btc_warmup_if_needed()
+
+
+@pytest.mark.asyncio
+async def test_btc_warmup_timeout_cancels_its_task(monkeypatch) -> None:
+    warmup, _holder = _make_warmup(config={"btc_pulse": True})
+    original_wait_for = asyncio.wait_for
+
+    async def slow_warmup() -> None:
+        await asyncio.sleep(3600)
+
+    async def fast_wait_for(awaitable, timeout):
+        assert timeout == 25
+        return await original_wait_for(awaitable, timeout=0.01)
+
+    task = asyncio.create_task(slow_warmup(), name="watcher:btc_warmup")
+    warmup._btc_warmup_task = task
+    monkeypatch.setattr(history_warmup_module.asyncio, "wait_for", fast_wait_for)
+
+    await warmup.await_btc_warmup_if_needed()
+
+    # Unlike the shielded strategy wait, the BTC timeout cancels its task.
+    assert task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_btc_warmup_parent_cancellation_propagates_and_cancels_child() -> None:
+    warmup, _holder = _make_warmup(config={"btc_pulse": True})
+
+    async def slow_warmup() -> None:
+        await asyncio.sleep(3600)
+
+    child = asyncio.create_task(slow_warmup(), name="watcher:btc_warmup")
+    warmup._btc_warmup_task = child
+    waiter = asyncio.create_task(warmup.await_btc_warmup_if_needed())
+    await asyncio.sleep(0)
+    waiter.cancel()
+
+    result = await asyncio.gather(waiter, return_exceptions=True)
+    assert isinstance(result[0], asyncio.CancelledError)
+    assert child.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_strategy_warmup_parent_cancellation_propagates_child_keeps_running() -> (
+    None
+):
+    warmup, _holder = _make_warmup()
+
+    async def slow_warmup() -> None:
+        await asyncio.sleep(3600)
+
+    child = asyncio.create_task(slow_warmup(), name="watcher:strategy_history_warmup")
+    warmup._strategy_history_warmup_task = child
+    waiter = asyncio.create_task(warmup.await_strategy_history_warmup_if_needed())
+    await asyncio.sleep(0)
+    waiter.cancel()
+
+    result = await asyncio.gather(waiter, return_exceptions=True)
+    assert isinstance(result[0], asyncio.CancelledError)
+    # Shielded: the child is not cancelled by the parent's cancellation.
+    assert not child.done()
+    child.cancel()
+    await asyncio.gather(child, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("candles, days", [(0, 67), (200, 0), (200, -1), (-5, 67)])
+async def test_schedule_strategy_history_warmup_skips_nonpositive_requirements(
+    monkeypatch, candles: int, days: int
+) -> None:
+    warmup, _holder = _make_warmup()
+    monkeypatch.setattr(
+        history_warmup_module,
+        "get_configured_strategy_min_history_candles",
+        lambda *_a, **_k: candles,
+    )
+    monkeypatch.setattr(
+        history_warmup_module,
+        "get_configured_strategy_history_lookback_days",
+        lambda *_a, **_k: days,
+    )
+
+    warmup.schedule_active_trade_strategy_history_warmup({})
+
+    assert warmup._strategy_history_warmup_task is None
+
+
+@pytest.mark.asyncio
+async def test_schedule_strategy_history_warmup_excludes_signal_strategy_and_snapshots_config(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup(symbols=["BTC/USDC"])
+    seen: list[tuple[str, dict]] = []
+    adds: list[object] = []
+
+    class FakeData:
+        async def has_sufficient_resampled_history(self, *_args) -> bool:
+            return True
+
+        async def add_history_data_for_symbol(
+            self, _symbol: str, _days: int, config: object, **_kwargs
+        ) -> bool:
+            adds.append(config)
+            return True
+
+        async def close(self) -> None:
+            return None
+
+    async def noop_health(*_args, **_kwargs) -> None:
+        return None
+
+    def fake_candles(_config, **kwargs) -> int:
+        seen.append(("candles", kwargs))
+        return 200
+
+    def fake_days(_config, _timeframe, **kwargs) -> int:
+        seen.append(("days", kwargs))
+        return 67
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    monkeypatch.setattr(
+        history_warmup_module,
+        "get_configured_strategy_min_history_candles",
+        fake_candles,
+    )
+    monkeypatch.setattr(
+        history_warmup_module,
+        "get_configured_strategy_history_lookback_days",
+        fake_days,
+    )
+    monkeypatch.setattr(history_warmup_module, "run_strategy_health_check", noop_health)
+
+    config = {"timeframe": "1m", "marker": "before"}
+    warmup.schedule_active_trade_strategy_history_warmup(config)
+    task = warmup._strategy_history_warmup_task
+    assert task is not None
+    assert task.get_name() == "watcher:strategy_history_warmup"
+    # Mutating the caller's dict after scheduling must not affect the snapshot.
+    config["marker"] = "after"
+    await task
+
+    assert seen == [
+        ("candles", {"include_signal_strategy": False}),
+        ("days", {"include_signal_strategy": False}),
+    ]
+    assert adds == [{"timeframe": "1m", "marker": "before"}]
+
+
+@pytest.mark.asyncio
+async def test_schedule_strategy_history_warmup_replaces_active_task(
+    monkeypatch,
+) -> None:
+    gate = asyncio.Event()
+
+    class GatedTrades(_FakeTrades):
+        async def get_symbols(self) -> list[str]:
+            await gate.wait()
+            return ["BTC/USDC"]
+
+    class FakeData:
+        async def has_sufficient_resampled_history(self, *_args) -> bool:
+            return True
+
+        async def add_history_data_for_symbol(self, *_args, **_kwargs) -> bool:
+            return True
+
+        async def close(self) -> None:
+            return None
+
+    async def noop_health(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    monkeypatch.setattr(history_warmup_module, "run_strategy_health_check", noop_health)
+    config = {"timeframe": "1m", "dca_strategy": "ema_swing"}
+    warmup, _holder = _make_warmup(trades=GatedTrades())
+    warmup.schedule_active_trade_strategy_history_warmup(config)
+    first = warmup._strategy_history_warmup_task
+    await asyncio.sleep(0)
+
+    warmup.schedule_active_trade_strategy_history_warmup(config)
+    second = warmup._strategy_history_warmup_task
+    await asyncio.sleep(0)
+
+    assert second is not first
+    assert first.cancelled()
+    assert second is not None
+    gate.set()
+    await second
+
+
+@pytest.mark.asyncio
+async def test_warmup_active_trade_strategy_history_only_ready_symbols_get_health_check(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup(
+        symbols=["READY/USDC", "FETCH_FAIL/USDC", "STILL_SHORT/USDC"]
+    )
+    health_calls: list[list[str]] = []
+
+    class FakeData:
+        async def has_sufficient_resampled_history(self, symbol, *_args) -> bool:
+            # READY becomes sufficient after fetch; STILL_SHORT never is.
+            return symbol == "READY/USDC"
+
+        async def add_history_data_for_symbol(self, symbol, *_args, **_kwargs) -> bool:
+            return symbol != "FETCH_FAIL/USDC"
+
+        async def close(self) -> None:
+            return None
+
+    async def fake_health(slug, timeframe, symbols, *, side="buy") -> None:
+        health_calls.append(list(symbols))
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    monkeypatch.setattr(history_warmup_module, "run_strategy_health_check", fake_health)
+
+    await warmup.warmup_active_trade_strategy_history(
+        {
+            "trade_mode": "dynamic_dca",
+            "dca_strategy": "ema_swing",
+            "dca": True,
+        },
+        timeframe="1m",
+        required_candles=10,
+        required_history_days=7,
+    )
+
+    assert health_calls == [["READY/USDC"]]
+
+
+@pytest.mark.asyncio
+async def test_warmup_active_trade_strategy_history_no_trades_closes_and_skips_health_check(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup(symbols=[])
+    closed: list[str] = []
+    health_calls: list[str] = []
+
+    class FakeData:
+        async def close(self) -> None:
+            closed.append("closed")
+
+    async def fake_health(*_args, **_kwargs) -> None:
+        health_calls.append("called")
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    monkeypatch.setattr(history_warmup_module, "run_strategy_health_check", fake_health)
+
+    await warmup.warmup_active_trade_strategy_history(
+        {"trade_mode": "dynamic_dca", "dca_strategy": "ema_swing"},
+        timeframe="1m",
+        required_candles=10,
+        required_history_days=7,
+    )
+
+    assert closed == ["closed"]
+    assert health_calls == []
+
+
+@pytest.mark.asyncio
+async def test_warmup_active_trade_strategy_history_closes_data_on_error(
+    monkeypatch,
+) -> None:
+    logger = _RecordingLogger()
+    warmup, _holder = _make_warmup(
+        trades=_FakeTrades(error=RuntimeError("db down")), logger=logger
+    )
+    closed: list[str] = []
+
+    class FakeData:
+        async def close(self) -> None:
+            closed.append("closed")
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+
+    await warmup.warmup_active_trade_strategy_history(
+        {}, timeframe="1m", required_candles=10, required_history_days=7
+    )
+
+    assert closed == ["closed"]
+    assert logger.errors
+
+
+@pytest.mark.asyncio
+async def test_history_warmup_cancel_helpers_clear_and_cancel_tasks() -> None:
+    warmup, _holder = _make_warmup()
+
+    async def sleep_forever() -> None:
+        await asyncio.sleep(3600)
+
+    btc_task = asyncio.create_task(sleep_forever(), name="watcher:btc_warmup")
+    strategy_task = asyncio.create_task(
+        sleep_forever(), name="watcher:strategy_history_warmup"
+    )
+    warmup._btc_warmup_task = btc_task
+    warmup._strategy_history_warmup_task = strategy_task
+
+    await warmup.cancel_btc_warmup()
+    await warmup.cancel_strategy_history_warmup()
+
+    assert warmup._btc_warmup_task is None
+    assert warmup._strategy_history_warmup_task is None
+    assert btc_task.cancelled()
+    assert strategy_task.cancelled()
+    # Idempotent when nothing is tracked.
+    await warmup.cancel_btc_warmup()
+    await warmup.cancel_strategy_history_warmup()
+
+
+@pytest.mark.asyncio
+async def test_on_config_change_schedules_btc_before_strategy_warmup() -> None:
+    watcher = Watcher()
+    order: list[str] = []
+
+    async def fake_reload(_config: dict) -> None:
+        return None
+
+    def fake_schedule_btc(_config, _watcher_config=None) -> None:
+        order.append("btc")
+
+    def fake_schedule_strategy(_config) -> None:
+        order.append("strategy")
+
+    watcher._reload_exchange_client = types.MethodType(
+        fake_reload, watcher
+    )  # diff-guard-ok: test monkeypatch attribute assignment; suppression intentional  # type: ignore[assignment]
+    watcher._history_warmup.schedule_btc_pulse_history_warmup = fake_schedule_btc
+    watcher._history_warmup.schedule_active_trade_strategy_history_warmup = (
+        fake_schedule_strategy
+    )
+
+    watcher.on_config_change({"btc_pulse": True, "currency": "USDC", "timeframe": "1m"})
+    await asyncio.sleep(0)
+
+    assert order == ["btc", "strategy"]
+    await watcher._shutdown_runtime_tasks()
+
+
+@pytest.mark.asyncio
+async def test_warmup_btc_pulse_history_warns_on_failed_fetch(monkeypatch) -> None:
+    logger = _RecordingLogger()
+    warmup, _holder = _make_warmup(logger=logger)
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return 0
+
+        async def add_history_data_for_symbol(self, *_args, **_kwargs) -> bool:
+            return False
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+
+    await warmup.warmup_btc_pulse_history("BTC/USDC", 30)
+
+    assert (
+        logger.warnings and "BTC pulse history warmup failed" in logger.warnings[0][0]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "method", ["await_btc_warmup_if_needed", "await_strategy_history_warmup_if_needed"]
+)
+async def test_startup_await_warns_when_warmup_task_raises(method: str) -> None:
+    config = {"btc_pulse": True} if method.startswith("await_btc") else None
+    warmup, _holder = _make_warmup(config=config)
+
+    async def failing_warmup() -> None:
+        raise RuntimeError("boom")
+
+    task = asyncio.create_task(failing_warmup())
+    if method.startswith("await_btc"):
+        warmup._btc_warmup_task = task
+    else:
+        warmup._strategy_history_warmup_task = task
+
+    await getattr(warmup, method)()
+    assert task.done()
+
+
+# Value: protects=Watcher wiring HistoryWarmup to live runtime_state.timeframe and watcher.config (not values captured at construction); fails_when=engine passes a static timeframe/config or drops the explicit watcher_config argument; why_new=unit tests build HistoryWarmup with their own lambdas and on_config_change tests mock the schedule methods; seam=none; no_claim=strategy warmup scheduling from on_config_change.
+@pytest.mark.asyncio
+async def test_watcher_history_warmup_uses_live_timeframe_and_config(
+    monkeypatch,
+) -> None:
+    watcher = Watcher()
+    seen_timeframes: list[str] = []
+    adds: list[tuple[str, int, object]] = []
+
+    class FakeData:
+        async def count_history_data_for_symbol(self, _symbol: str) -> int:
+            return 0
+
+        async def add_history_data_for_symbol(
+            self, symbol: str, days: int, config: object
+        ) -> bool:
+            adds.append((symbol, days, config))
+            return True
+
+        async def close(self) -> None:
+            return None
+
+    def fake_lookback(_config, *, timeframe: str) -> int:
+        seen_timeframes.append(timeframe)
+        return 30
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    monkeypatch.setattr(
+        history_warmup_module, "resolve_history_lookback_days", fake_lookback
+    )
+
+    watcher.runtime_state.timeframe = "4h"
+    config: dict[str, object] = {
+        "btc_pulse": True,
+        "currency": "USDC",
+        "timeframe": "4h",
+    }
+    watcher.config = config
+    watcher._history_warmup.schedule_btc_pulse_history_warmup(
+        config,
+        watcher_module.WatcherRuntimeConfigView.from_config(config),
+    )
+    task = watcher._history_warmup._btc_warmup_task
+    assert task is not None
+    # Config changes after scheduling: the backfill must read the live value.
+    watcher.config = {"btc_pulse": True, "currency": "USDT", "timeframe": "4h"}
+    await task
+
+    assert seen_timeframes == ["4h"]
+    assert adds == [("BTC/USDC", 30, watcher.config)]
+    watcher.runtime_state.timeframe = "1h"
+    assert watcher._history_warmup._get_timeframe() == "1h"
+
+
+# Value: protects=strategy warmup propagating cancellation and closing Data instead of swallowing CancelledError; fails_when=the except clause broadens to CancelledError or finally drops close(); why_new=only the BTC warmup cancellation path was tested; seam=none; no_claim=Data fetch behavior after cancellation.
+@pytest.mark.asyncio
+async def test_warmup_active_trade_strategy_history_closes_data_on_cancellation(
+    monkeypatch,
+) -> None:
+    warmup, _holder = _make_warmup(symbols=["BTC/USDC"])
+    closed: list[str] = []
+
+    class FakeData:
+        async def has_sufficient_resampled_history(self, *_args) -> bool:
+            await asyncio.sleep(3600)
+            return False
+
+        async def add_history_data_for_symbol(self, *_args, **_kwargs) -> bool:
+            return True
+
+        async def close(self) -> None:
+            closed.append("closed")
+
+    monkeypatch.setattr(history_warmup_module, "Data", FakeData)
+    task = asyncio.create_task(
+        warmup.warmup_active_trade_strategy_history(
+            {}, timeframe="1m", required_candles=10, required_history_days=7
+        )
+    )
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert closed == ["closed"]
+
+
+# Value: protects=await_strategy_history_warmup_if_needed returning promptly with no tracked task and on normal completion without spurious warnings; fails_when=the no-task guard is dropped (wait_for(None) warns via TypeError) or completion is treated as an error; why_new=only timeout, parent-cancellation, child-cancelled and raising-task paths were covered; seam=none; no_claim=the 25s timeout (covered by timeout_leaves_task_running).
+@pytest.mark.asyncio
+async def test_await_strategy_history_warmup_if_needed_returns_when_no_task_or_done() -> (
+    None
+):
+    logger = _RecordingLogger()
+    warmup, _holder = _make_warmup(logger=logger)
+
+    assert warmup._strategy_history_warmup_task is None
+    await warmup.await_strategy_history_warmup_if_needed()
+
+    async def completed() -> None:
+        return None
+
+    warmup._strategy_history_warmup_task = asyncio.create_task(completed())
+    await warmup.await_strategy_history_warmup_if_needed()
+
+    assert warmup._strategy_history_warmup_task.done()
+    assert logger.warnings == []

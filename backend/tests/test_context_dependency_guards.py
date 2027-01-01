@@ -51,6 +51,7 @@ MEMBERS = {
     ],
     "orchestration": [
         "orchestration.engine",
+        "orchestration.history_warmup",
         "orchestration.queue",
         "orchestration.runtime",
         "orchestration.stream_health",

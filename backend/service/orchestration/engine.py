@@ -9,16 +9,13 @@ import model
 from service.accumulation.notifications import accumulation_input_notifications
 from service.config import (
     Config,
-    DcaRuntimeConfigView,
     ExchangeConnectionConfigView,
     WatcherRuntimeConfigView,
-    resolve_history_lookback_days,
-    resolve_timeframe,
 )
 from service.dca import Dca
 from service.infra import run_sqlite_write_with_retry
 from service.ledger import Trades
-from service.marketdata import Data
+from service.orchestration.history_warmup import HistoryWarmup
 from service.orchestration.queue import (
     pop_pending_dca_payload,
     queue_bounded_payload,
@@ -38,11 +35,6 @@ from service.orchestration.tasks import (
     ensure_worker_tasks,
     start_worker_tasks,
     sync_symbol_tasks,
-)
-from service.strategies import (
-    get_configured_strategy_history_lookback_days,
-    get_configured_strategy_min_history_candles,
-    run_strategy_health_check,
 )
 from tortoise import BaseDBAsyncClient
 from tortoise.signals import post_save
@@ -71,7 +63,6 @@ class Watcher:
     OHLCV_BATCH_SIZE = 200
     DCA_QUEUE_MAXSIZE = 1000
     OHLCV_QUEUE_MAXSIZE = 5000
-    BTC_HISTORY_MIN_ROWS = 120
     DCA_WORKER_TASK_NAME = "watcher:dca_worker"
     OHLCV_WORKER_TASK_NAME = "watcher:ohlcv_worker"
     STREAM_WATCHDOG_CHECK_INTERVAL_SECONDS = 60.0
@@ -126,9 +117,12 @@ class Watcher:
         self._shutdown_lock = asyncio.Lock()
         self._reload_task: asyncio.Task | None = None
         self._pending_reload_config: dict[str, Any] | None = None
-        self._btc_warmup_task: asyncio.Task | None = None
-        self._btc_warmup_key: tuple[Any, ...] | None = None
-        self._strategy_history_warmup_task: asyncio.Task | None = None
+        self._history_warmup = HistoryWarmup(
+            trades=self.trades,
+            get_config=lambda: self.config,
+            get_timeframe=lambda: self.runtime_state.timeframe,
+            logger=logging,
+        )
         self._stream_watchdog_task: asyncio.Task | None = None
         self._reclaim_stream_requested = False
 
@@ -152,8 +146,8 @@ class Watcher:
         runtime_state.timeframe = watcher_config.timeframe
         runtime_state.mandatory_symbols = self.__get_mandatory_symbols(config)
         self._refresh_symbol_targets_from_current_state()
-        self._schedule_btc_pulse_history_warmup(config, watcher_config)
-        self._schedule_active_trade_strategy_history_warmup(config)
+        self._history_warmup.schedule_btc_pulse_history_warmup(config, watcher_config)
+        self._history_warmup.schedule_active_trade_strategy_history_warmup(config)
 
     async def _drain_exchange_reloads(self) -> None:
         """Serialize watcher exchange reloads and coalesce rapid config bursts."""
@@ -286,276 +280,6 @@ class Watcher:
             elif exchange_config.sandbox:
                 new_exchange.set_sandbox_mode(True)
             self.exchange = new_exchange
-
-    def _schedule_btc_pulse_history_warmup(
-        self,
-        config: dict[str, Any],
-        watcher_config: WatcherRuntimeConfigView | None = None,
-    ) -> None:
-        """Schedule BTC history prefill to stabilize BTC pulse calculations."""
-        watcher_config = watcher_config or WatcherRuntimeConfigView.from_config(config)
-        if not watcher_config.btc_pulse_enabled:
-            return
-
-        mandatory_symbols = self.__get_mandatory_symbols(config)
-        if not mandatory_symbols:
-            return
-        btc_symbol = next(iter(mandatory_symbols))
-
-        try:
-            history_days = resolve_history_lookback_days(
-                config, timeframe=self.runtime_state.timeframe
-            )
-        except (TypeError, ValueError):
-            history_days = 90
-
-        warmup_key = (
-            btc_symbol,
-            history_days,
-            watcher_config.exchange_connection.exchange,
-            watcher_config.exchange_connection.market,
-            watcher_config.exchange_connection.exchange_hostname,
-            watcher_config.exchange_connection.dry_run,
-        )
-        if warmup_key == self._btc_warmup_key and self._btc_warmup_task:
-            if not self._btc_warmup_task.done():
-                return
-
-        if self._btc_warmup_task and not self._btc_warmup_task.done():
-            self._btc_warmup_task.cancel()
-
-        self._btc_warmup_key = warmup_key
-        self._btc_warmup_task = asyncio.create_task(
-            self._warmup_btc_pulse_history(btc_symbol, history_days)
-        )
-
-    async def _warmup_btc_pulse_history(self, symbol: str, history_days: int) -> None:
-        """Backfill BTC history once when required for BTC pulse."""
-        data = Data()
-        try:
-            count = await data.count_history_data_for_symbol(symbol)
-            history_rows = 0 if count is False else int(count)
-            if history_rows >= self.BTC_HISTORY_MIN_ROWS:
-                logging.info(
-                    "BTC pulse history warmup skipped for %s, %s rows already present.",
-                    symbol,
-                    history_rows,
-                )
-                return
-
-            success = await data.add_history_data_for_symbol(
-                symbol, history_days, self.config
-            )
-            if success:
-                logging.info(
-                    "BTC pulse history warmup completed for %s (%s days).",
-                    symbol,
-                    history_days,
-                )
-            else:
-                logging.warning("BTC pulse history warmup failed for %s.", symbol)
-        except asyncio.CancelledError:
-            raise
-        except (RuntimeError, TypeError, ValueError) as exc:
-            logging.error(
-                "BTC pulse history warmup error for %s: %s", symbol, exc, exc_info=True
-            )
-        finally:
-            await data.close()
-
-    async def _await_btc_warmup_if_needed(self) -> None:
-        """Await warmup briefly so startup has BTC history before pulse checks."""
-        if not WatcherRuntimeConfigView.from_config(
-            self.config or {}
-        ).btc_pulse_enabled:
-            return
-        if not self._btc_warmup_task:
-            return
-        warmup_task = self._btc_warmup_task
-        try:
-            await asyncio.wait_for(warmup_task, timeout=25)
-        except asyncio.TimeoutError:
-            logging.warning("BTC pulse warmup timed out; continuing startup.")
-        except asyncio.CancelledError:
-            if asyncio.current_task() and asyncio.current_task().cancelling():
-                raise
-            logging.warning(
-                "BTC pulse warmup was replaced during watcher startup; "
-                "continuing startup."
-            )
-        except (RuntimeError, TypeError, ValueError) as exc:
-            logging.warning("BTC pulse warmup completed with warning: %s", exc)
-
-    async def _await_strategy_history_warmup_if_needed(self) -> None:
-        """Await active-trade history warmup briefly before watcher startup."""
-        if not self._strategy_history_warmup_task:
-            return
-        warmup_task = self._strategy_history_warmup_task
-        try:
-            await asyncio.wait_for(
-                asyncio.shield(warmup_task),
-                timeout=25,
-            )
-        except asyncio.TimeoutError:
-            logging.warning(
-                "Strategy history warmup timed out after 25s; continuing "
-                "startup while warmup runs in the background."
-            )
-        except asyncio.CancelledError:
-            if asyncio.current_task() and asyncio.current_task().cancelling():
-                raise
-            logging.warning(
-                "Strategy history warmup was replaced during watcher startup; "
-                "continuing startup."
-            )
-        except (RuntimeError, TypeError, ValueError) as exc:
-            logging.warning(
-                "Strategy history warmup completed with warning: %s",
-                exc,
-            )
-
-    def _schedule_active_trade_strategy_history_warmup(
-        self,
-        config: dict[str, Any],
-    ) -> None:
-        """Schedule history backfill for already-active trade symbols if needed."""
-        timeframe = resolve_timeframe(config)
-        required_candles = get_configured_strategy_min_history_candles(
-            config,
-            include_signal_strategy=False,
-        )
-        required_history_days = get_configured_strategy_history_lookback_days(
-            config,
-            timeframe,
-            include_signal_strategy=False,
-        )
-        if required_candles <= 0 or required_history_days <= 0:
-            return
-
-        if (
-            self._strategy_history_warmup_task
-            and not self._strategy_history_warmup_task.done()
-        ):
-            self._strategy_history_warmup_task.cancel()
-
-        config_snapshot = dict(config)
-        self._strategy_history_warmup_task = asyncio.create_task(
-            self._warmup_active_trade_strategy_history(
-                config_snapshot,
-                timeframe=timeframe,
-                required_candles=required_candles,
-                required_history_days=required_history_days,
-            ),
-            name="watcher:strategy_history_warmup",
-        )
-
-    async def _warmup_active_trade_strategy_history(
-        self,
-        config: dict[str, Any],
-        *,
-        timeframe: str,
-        required_candles: int,
-        required_history_days: int,
-    ) -> None:
-        """Ensure active-trade symbols have enough history for strategy evaluation."""
-        data = Data()
-        try:
-            trade_symbols = await self.trades.get_symbols()
-            if not trade_symbols:
-                return
-
-            warmed_symbols = 0
-            refreshed_symbols = 0
-            strategy_ready_symbols: list[str] = []
-            still_short_symbols: list[str] = []
-            for symbol in trade_symbols:
-                had_history = await data.has_sufficient_resampled_history(
-                    symbol,
-                    timeframe,
-                    required_candles,
-                )
-
-                success = await data.add_history_data_for_symbol(
-                    symbol,
-                    required_history_days,
-                    config,
-                    success_timeframe=timeframe,
-                    success_minimum_candles=required_candles,
-                )
-                if success and await data.has_sufficient_resampled_history(
-                    symbol,
-                    timeframe,
-                    required_candles,
-                ):
-                    if had_history:
-                        refreshed_symbols += 1
-                    else:
-                        warmed_symbols += 1
-                    strategy_ready_symbols.append(symbol)
-                    continue
-
-                still_short_symbols.append(symbol)
-
-            if warmed_symbols:
-                logging.info(
-                    "Strategy history warmup completed for %s active symbol(s) "
-                    "(timeframe=%s, required_candles=%s, lookback_days=%s).",
-                    warmed_symbols,
-                    timeframe,
-                    required_candles,
-                    required_history_days,
-                )
-            if refreshed_symbols:
-                logging.info(
-                    "Strategy history startup check refreshed %s active "
-                    "symbol(s) (timeframe=%s, required_candles=%s).",
-                    refreshed_symbols,
-                    timeframe,
-                    required_candles,
-                )
-            if still_short_symbols:
-                logging.warning(
-                    "Strategy history warmup remains insufficient for %s "
-                    "(timeframe=%s, required_candles=%s).",
-                    still_short_symbols,
-                    timeframe,
-                    required_candles,
-                )
-            await self._run_active_trade_strategy_health_check(
-                config,
-                timeframe=timeframe,
-                symbols=strategy_ready_symbols,
-            )
-        except asyncio.CancelledError:
-            raise
-        except (RuntimeError, TypeError, ValueError) as exc:
-            logging.error(
-                "Active trade strategy history warmup failed: %s",
-                exc,
-                exc_info=True,
-            )
-        finally:
-            await data.close()
-
-    async def _run_active_trade_strategy_health_check(
-        self,
-        config: dict[str, Any],
-        *,
-        timeframe: str,
-        symbols: list[str],
-    ) -> None:
-        """Log a startup health signal for active-trade strategy evaluation."""
-        if not symbols:
-            return
-        runtime_config = DcaRuntimeConfigView.from_config(config)
-        if not runtime_config.dynamic_dca or not runtime_config.dca_strategy:
-            return
-        await run_strategy_health_check(
-            runtime_config.dca_strategy,
-            timeframe,
-            symbols,
-            side="buy",
-        )
 
     # ------------------------------------------------------------------- #
     #                Queue-based symbol updates from app.py               #
@@ -694,13 +418,8 @@ class Watcher:
             self._reload_task = None
             await self._cancel_optional_task(reload_task)
 
-            btc_warmup_task = self._btc_warmup_task
-            self._btc_warmup_task = None
-            await self._cancel_optional_task(btc_warmup_task)
-
-            strategy_history_warmup_task = self._strategy_history_warmup_task
-            self._strategy_history_warmup_task = None
-            await self._cancel_optional_task(strategy_history_warmup_task)
+            await self._history_warmup.cancel_btc_warmup()
+            await self._history_warmup.cancel_strategy_history_warmup()
 
             consumer_task = self._consumer_task
             self._consumer_task = None
@@ -880,8 +599,8 @@ class Watcher:
     async def watch_tickers(self) -> None:
         """Main loop that syncs symbol watchers and restarts them if needed."""
         logging.info("Starting Watcher...")
-        await self._await_btc_warmup_if_needed()
-        await self._await_strategy_history_warmup_if_needed()
+        await self._history_warmup.await_btc_warmup_if_needed()
+        await self._history_warmup.await_strategy_history_warmup_if_needed()
 
         await self._refresh_symbol_targets_from_trades(notify=False)
 
