@@ -2,89 +2,85 @@
 
 ## Next up
 
-### Backend refactor Phase 6p — Watcher queue workers
+### Backend refactor Phase 6q — Watcher live candles
 
-**Implemented** on `codex/phase-6p-watcher-queue-workers` from
-`0377d469` (focused run: 411 tests passed — the 381-test baseline plus
-30 added; full backend suite: 4,254 passed, 9 skipped; coverage
-ratchet passed; `workers.py` at 14/16 branches and 50/51 lines,
-`engine.py` at 65/92 branches versus 66/108 before; the
-`MOONWALKER_RUN_E2E=1 ./ci.sh` ship gate, PR and merge record pending
-the ship step). This fourth PR of the
+**Implemented** on `codex/phase-6q-watcher-live-candles` from
+`596023ee` (focused run: 512 tests passed — the 500-test baseline plus
+12 added; full backend suite: 4,272 passed, 9 skipped; coverage
+ratchet passed; `candles.py` at 37/37 lines and 10/10 branches,
+`engine.py` at 77/92 branches, `runtime.py` at 26/28 lines and 1/2
+branches; the `MOONWALKER_RUN_E2E=1 ./ci.sh` ship gate, PR and merge
+record pending the ship step). This fifth PR of the
 [Watcher split](docs/designs/backend-target-architecture.md#migration-phases)
-extracts DCA dispatch and OHLCV batch writing into internal
-`orchestration/workers.py`. Preserve the prices, config and candle rows
-delivered to consumers, including overload, cancellation and restart behavior.
+groups live-candle updates, snapshot copying and eviction in internal
+`backend/service/orchestration/candles.py`. Each active runtime keeps one
+forming candle per symbol. Only a strictly newer timestamp produces a
+closed-candle payload for the OHLCV queue.
 
-Keep queue construction, `process_events`, task supervision and shutdown
-in Watcher. Keep backpressure helpers in `queue.py` and task management
-in `tasks.py`. Defer live-candle snapshots and trading decisions. Leave
-the watchdog, exchange recovery, warmup and symbol selection unchanged.
+Keep `marketdata/live_candles.py` as the public reader for charts and
+replay. Leave price gating, trading decisions, worker supervision, queue
+limits, database writes and exchange recovery unchanged. Defer trading
+decision coordination and Watcher completion checks to later slices.
 
-#### Phase 6p execution plan
+#### Phase 6q execution plan
 
-1. [x] **Characterize the workers.** Extend `test_watcher_ohlcv_merge.py`
-   and add `test_watcher_workers.py` before moving code. Drive real
-   Watcher queues with controlled tasks, synthetic ticks and isolated
-   SQLite. Capture dequeue order, config at dispatch, acknowledgements,
-   batch contents and worker failure behavior. Use events and controlled
-   timeouts instead of wall-clock sleeps.
-2. [x] **Extract the DCA loop.** Move `_process_dca_queue` into the new
-   module. Pass the original queue, pending map, queued-symbol set and
-   watcher logger. Read status and config at use time. Reuse the existing
-   DCA instance and `pop_pending_dca_payload`. Release the symbol before
-   awaiting `process_ticker_data` so a newer price can queue during a call.
-   Preserve exactly one `task_done()` per dequeued symbol, including
-   missing payloads, errors and cancellation.
-3. [x] **Extract the candle writer.** Move `_process_ohlcv_queue` and
-   `_flush_ohlcv_buffer` together. Keep the buffer local to each worker.
-   Copy and clear it before building `model.Tickers` rows, then call
-   `bulk_create` through `run_sqlite_write_with_retry` from `service.infra`.
-   Preserve existing exception boundaries and final flush behavior.
-   Do not add queue draining, acknowledgements, retry layers or requeueing.
-4. [x] **Wire and supervise.** Keep `_create_worker_task` in the engine
-   and preserve `watcher:dca_worker` and `watcher:ohlcv_worker`. Reuse
-   the same queues and pending state on replacement. Retarget tests and
-   patches to the new owners. Exercise real startup, restart and shutdown
-   through Watcher. Leave event consumption, heartbeat recording, DCA-first
-   dispatch and closed-candle preparation in their existing order.
-5. [x] **Guard the package.** Register `orchestration.workers` in
-   `test_context_dependency_guards.py` and update the member inventory
-   and import probes in `test_orchestration_package_guards.py`. Check
-   both import orders, one `watcher.log` handler and no tasks on import.
-   Keep `Watcher` the sole public export and `app.py` the only external
-   caller under D5. Compare model and infra imports against the baseline.
-   Add no new context cycles or exceptions.
-6. [ ] **Verify and document.** Compare coverage of moved branches and
-   run the full ratchet. The engine has no pinned module floor. Update
-   the target map, [current architecture](docs/explanation-backend-architecture.md)
-   and `AGENTS.md`. Clarify the idle timeout in the
-   [market data guide](docs/explanation-market-data.md#queue-topology-and-backpressure).
-   Record remaining Watcher work. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh`
-   before shipping and record the PR, merge SHA and green main checks.
+1. [x] **Characterize the current paths.** Extend `test_watcher_ohlcv_merge.py`
+   and `test_watcher_runtime.py` before moving code. Capture the live row,
+   returned payload, queue order and snapshots across equal, older and
+   newer timestamps. Exercise two symbols and replacement of the active
+   runtime. Save the dependency matrix and branch reports.
+2. [x] **Extract the candle operations.** Move `merge_candle` and
+   `prepare_ohlcv_write` from `runtime.py` into `candles.py`. Add snapshot
+   and discard helpers operating on the same `WatcherRuntimeState.candles`
+   mapping. Keep state allocation and active-runtime lookup in `runtime.py`.
+   Use no second store, cached active state, database access or engine
+   import in the new module. Retarget tests that call the moved helpers.
+3. [x] **Wire the engine.** Delegate from `Watcher.get_live_candle_snapshot`
+   through the runtime accessor that resolves the active state on every
+   read. Route candle preparation and dropped-symbol cleanup through the
+   extracted operations. Keep last-price cleanup before exchange checks.
+   Preserve `push_event` price filtering and accumulation notifications.
+   In `process_events`, record the heartbeat and dispatch DCA before
+   candle preparation. Enqueue only a returned closed payload.
+4. [x] **Verify consumer isolation.** Re-run `test_app_startup.py` for
+   binding before initialization and unbinding on failure and shutdown.
+   Exercise chart and replay cases below through the market-data reader.
+   Verify that a new runtime becomes visible without rebinding and that
+   mutating one caller's list cannot affect the next read.
+5. [x] **Guard the package.** Register `orchestration.candles` in
+   `test_context_dependency_guards.py` and update member and fresh-process
+   expectations in `test_orchestration_package_guards.py`. Probe both import
+   orders and keep `Watcher` the sole public export. Preserve D5 with one
+   incoming edge from `app.py`, no orchestration imports from market data
+   or analytics, no new cycles and no exceptions.
+6. [x] **Verify and document.** Compare coverage of moved branches and
+   run the full ratchet. Neither engine nor runtime has a pinned floor.
+   Update the target map, [current architecture](docs/explanation-backend-architecture.md),
+   [live-candle guide](docs/explanation-market-data.md#closed-candles-vs-the-live-candle)
+   and `AGENTS.md`. Run `cd scripts && MOONWALKER_RUN_E2E=1 ./ci.sh` before
+   shipping. Record the PR, merge SHA and green main checks.
 
 **Acceptance checks**
 
-- [x] **Backpressure.** Keep capacities of 1,000 DCA symbols and 5,000
-  OHLCV items. A queued symbol gets the newest payload without changing
-  its queue position. Overflow drops new work with worker liveness in
-  the warning and leaves no orphaned DCA payload. Verify distinct symbols,
-  invalid inputs and independent state across Watcher instances.
-- [x] **DCA recovery.** Verify config reload between enqueue and dispatch.
-  Keep processing after `RuntimeError`, `TypeError`, `ValueError` or
-  `OSError`. An unexpected exception must reach supervision. Confirm the
-  replacement consumes remaining work exactly once.
-- [x] **OHLCV timing.** Flush at 200 rows or when a single queue read
-  times out after 1.0 seconds. Continuous arrivals below the batch size
-  reset that wait. Test empty timeouts, ordered bulk writes, SQLite retry,
-  handled write failure and restart after an unexpected failure.
-- [x] **Shutdown.** Cancel during a pending read with a partial batch and
-  verify one final flush. Test cancellation during a write separately.
-  Preserve the existing clear-before-write behavior without promising
-  replay of an interrupted write. Confirm no surviving worker tasks.
+- [x] **Merge and rollover.** Use only the last row of a multi-row update.
+  The first row for a symbol seeds memory. Older timestamps leave it intact.
+  Equal timestamps keep the original open, maximum high, minimum low and
+  latest close. Use incoming volume when equal or greater, otherwise add
+  it to prior volume. A newer timestamp emits the previous merged row
+  once with its original timestamp and symbol, then retains the new row.
+- [x] **Lifecycle.** Missing symbols and an unbound reader return `None`.
+  Drop a symbol with no exchange attached and verify both its candle and
+  last price are cleared. Retain other symbols. Re-adding the dropped
+  symbol must start fresh without emitting the stale candle.
+- [x] **Charts and replay.** In `test_data_ohlcv_serialization.py` verify
+  bounded chart requests exclude the live candle and a live timestamp
+  equal to the start is excluded. In `test_trade_replay_archive.py` verify
+  inclusive window endpoints and live-row precedence on duplicate timestamps.
+  Re-run the Phase 6p worker tests for unchanged batching and overflow.
 
 **Focused verification** — Run from the repository root in Bash or Zsh.
-On `0377d469`, 381 tests passed and covered 66/108 engine branches.
+On `596023ee`, 500 tests passed, covering 65/92 engine branches and
+8/10 runtime branches.
 
 ```bash
 T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
@@ -96,16 +92,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     backend/tests/test_{app_startup,orchestration_package_guards,context_dependency_guards}.py \
     backend/tests/test_{config_views,marketdata_package_guards,coverage_thresholds}.py \
     backend/tests/test_{signal_reload,signal_runtime,trade_replay_archive}.py \
-    backend/tests/test_{dca_config_snapshot,database_init_regression}.py
+    backend/tests/test_{dca_config_snapshot,database_init_regression}.py \
+    backend/tests/test_{data_ohlcv_serialization,data_history_sync,trade_replay_indicators}.py
 ./.venvs/dev/bin/python backend/tests/test_context_dependency_guards.py
 env MYPYPATH=backend ./.venvs/dev/bin/python -m mypy --config-file mypy.ini backend/
 git diff --check
 ```
 
 **Full backend coverage** — Run before and after the extraction with
-localhost access for the shared Redis launcher test. On `0377d469`, 4,224
-tests passed and 9 skipped. The suite covered 67/108 engine branches,
-3/4 queue branches and 19/26 task branches. All 28 critical module
+localhost access for the shared Redis launcher test. On `596023ee`, 4,260
+tests passed and 9 skipped. The suite covered 66/92 engine branches,
+8/10 runtime branches and 15/16 worker branches. All 28 critical module
 floors passed.
 
 ```bash
@@ -117,6 +114,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/moonwalker-test.XXXXXX") &&
     --cov-report="json:$T/coverage.json" -q backend/tests/ &&
   ./.venvs/dev/bin/python scripts/check_coverage_thresholds.py "$T/coverage.json"
 ```
+
+### Backend refactor Phase 6p — Watcher queue workers
+
+**Complete** — [PR #276](https://github.com/TBMoonwalker/moonwalker/pull/276)
+merged at `596023ee`. [CI](https://github.com/TBMoonwalker/moonwalker/actions/runs/53158598518)
+and [CodeQL](https://github.com/TBMoonwalker/moonwalker/actions/runs/53158598077)
+passed on `main`.
+
+DCA dispatch and OHLCV batch writing now live in `orchestration/workers.py`.
+Watcher retains queue construction, event consumption, worker supervision
+and shutdown.
 
 ### Backend refactor Phase 6o — Watcher symbol targets
 

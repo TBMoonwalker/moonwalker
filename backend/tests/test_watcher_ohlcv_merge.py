@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+import service.orchestration.candles as watcher_candles
 import service.orchestration.engine as watcher_module
 import service.orchestration.runtime as watcher_runtime_module
 from service.analytics.replay import _get_live_archive_row
@@ -19,10 +20,20 @@ def test_prepare_ohlcv_write_merges_same_timestamp() -> None:
     symbol = "BTC/USDC"
 
     first = [1_000, 10.0, 10.0, 10.0, 10.0, 1.0]
-    assert watcher._Watcher__prepare_ohlcv_write(symbol, [first]) is None
+    assert (
+        watcher_candles.prepare_ohlcv_write(
+            watcher.runtime_state.candles, symbol, [first]
+        )
+        is None
+    )
 
     second = [1_000, 11.0, 12.0, 9.0, 11.0, 0.5]
-    assert watcher._Watcher__prepare_ohlcv_write(symbol, [second]) is None
+    assert (
+        watcher_candles.prepare_ohlcv_write(
+            watcher.runtime_state.candles, symbol, [second]
+        )
+        is None
+    )
 
     assert watcher.runtime_state.candles[symbol] == [
         1000.0,
@@ -42,9 +53,11 @@ def test_prepare_ohlcv_write_returns_merged_payload_on_rollover() -> None:
     second = [1_000, 11.0, 12.0, 9.0, 11.0, 0.5]
     next_candle = [2_000, 11.0, 13.0, 10.0, 12.0, 2.0]
 
-    watcher._Watcher__prepare_ohlcv_write(symbol, [first])
-    watcher._Watcher__prepare_ohlcv_write(symbol, [second])
-    payload = watcher._Watcher__prepare_ohlcv_write(symbol, [next_candle])
+    watcher_candles.prepare_ohlcv_write(watcher.runtime_state.candles, symbol, [first])
+    watcher_candles.prepare_ohlcv_write(watcher.runtime_state.candles, symbol, [second])
+    payload = watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles, symbol, [next_candle]
+    )
 
     assert payload == {
         "timestamp": 1000.0,
@@ -56,6 +69,323 @@ def test_prepare_ohlcv_write_returns_merged_payload_on_rollover() -> None:
         "volume": 1.5,
     }
     assert watcher.runtime_state.candles[symbol] == next_candle
+
+
+def test_prepare_ohlcv_write_uses_only_last_row_and_older_keeps_live() -> None:
+    # Value: protects=prepare_ohlcv_write reading only ticker[-1] and
+    #     leaving the stored live candle intact on an older timestamp;
+    #     fails_when=the first row of a multi-row update seeds memory or
+    #     an older row overwrites/re-emits the live candle;
+    #     why_new=existing tests fed single-row updates in timestamp
+    #     order only; seam=none; no_claim=database writing.
+    watcher = Watcher()
+    symbol = "BTC/USDC"
+
+    assert (
+        watcher_candles.prepare_ohlcv_write(
+            watcher.runtime_state.candles,
+            symbol,
+            [[500, 9.0, 9.0, 9.0, 9.0, 9.0], [1_000, 10.0, 10.0, 10.0, 10.0, 1.0]],
+        )
+        is None
+    )
+    assert watcher.runtime_state.candles[symbol] == [1_000, 10.0, 10.0, 10.0, 10.0, 1.0]
+
+    assert (
+        watcher_candles.prepare_ohlcv_write(
+            watcher.runtime_state.candles, symbol, [[500, 9.0, 9.0, 9.0, 9.0, 9.0]]
+        )
+        is None
+    )
+    assert watcher.runtime_state.candles[symbol] == [1_000, 10.0, 10.0, 10.0, 10.0, 1.0]
+
+
+def test_prepare_ohlcv_write_equal_timestamp_volume_uses_incoming_when_greater() -> (
+    None
+):
+    # Value: protects=merge_candle's volume rule when the incoming
+    #     volume is >= the stored one (incoming wins, not the sum);
+    #     fails_when=equal-timestamp merges always add volumes;
+    #     why_new=the existing same-timestamp case used a smaller
+    #     incoming volume only; seam=none; no_claim=other OHLC fields
+    #     (covered by the existing merge test).
+    watcher = Watcher()
+    symbol = "BTC/USDC"
+
+    watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles, symbol, [[1_000, 10.0, 10.0, 10.0, 10.0, 1.0]]
+    )
+    watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles, symbol, [[1_000, 11.0, 12.0, 9.0, 11.0, 2.0]]
+    )
+
+    assert watcher.runtime_state.candles[symbol] == [
+        1000.0,
+        10.0,
+        12.0,
+        9.0,
+        11.0,
+        2.0,
+    ]
+
+
+def test_prepare_ohlcv_write_two_symbols_roll_over_independently() -> None:
+    # Value: protects=per-symbol live state: interleaved updates for
+    #     two symbols emit each symbol's own closed payload, in the
+    #     order their newer timestamps arrive;
+    #     fails_when=candle state is shared across symbols;
+    #     why_new=existing rollover tests exercised one symbol only;
+    #     seam=none; no_claim=queue batching (Phase 6p workers).
+    watcher = Watcher()
+
+    watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles,
+        "BTC/USDC",
+        [[1_000, 10.0, 10.0, 10.0, 10.0, 1.0]],
+    )
+    watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles,
+        "ETH/USDC",
+        [[1_000, 20.0, 20.0, 20.0, 20.0, 2.0]],
+    )
+    watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles, "BTC/USDC", [[1_000, 11.0, 12.0, 9.0, 11.0, 0.5]]
+    )
+
+    eth_payload = watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles,
+        "ETH/USDC",
+        [[2_000, 21.0, 22.0, 19.0, 21.0, 3.0]],
+    )
+    btc_payload = watcher_candles.prepare_ohlcv_write(
+        watcher.runtime_state.candles,
+        "BTC/USDC",
+        [[2_000, 12.0, 13.0, 10.0, 12.0, 4.0]],
+    )
+
+    assert eth_payload == {
+        "timestamp": 1000,
+        "symbol": "ETH/USDC",
+        "open": 20.0,
+        "high": 20.0,
+        "low": 20.0,
+        "close": 20.0,
+        "volume": 2.0,
+    }
+    assert btc_payload == {
+        "timestamp": 1000.0,
+        "symbol": "BTC/USDC",
+        "open": 10.0,
+        "high": 12.0,
+        "low": 9.0,
+        "close": 11.0,
+        "volume": 1.5,
+    }
+    assert watcher.runtime_state.candles["ETH/USDC"] == [
+        2_000,
+        21.0,
+        22.0,
+        19.0,
+        21.0,
+        3.0,
+    ]
+    assert watcher.runtime_state.candles["BTC/USDC"] == [
+        2_000,
+        12.0,
+        13.0,
+        10.0,
+        12.0,
+        4.0,
+    ]
+
+
+def test_merge_candle_equal_timestamp_keeps_open_and_uses_latest_close() -> None:
+    # Value: protects=merge_candle field selection directly: original
+    #     open, max high, min low, latest close; volume rule above.
+    merged = watcher_candles.merge_candle(
+        [1_000, 10.0, 10.0, 10.0, 10.0, 1.0], [1_000, 11.0, 12.0, 9.0, 11.0, 0.5]
+    )
+    assert merged == [1000.0, 10.0, 12.0, 9.0, 11.0, 1.5]
+
+
+def test_merge_candle_inside_range_and_equal_volume_retains_stored_extrema() -> None:
+    # Value: protects=merge_candle's max/min selection when the incoming
+    #     high/low lie inside the stored range (stored extrema win) and
+    #     the >= volume boundary (equal volumes use the incoming volume,
+    #     not the sum); fails_when=high/low take the incoming value
+    #     unconditionally or the volume rule uses > instead of >=;
+    #     why_new=existing merge cases only expanded high/low and used
+    #     strictly greater/smaller volumes, leaving both sides of the
+    #     comparisons unexercised; seam=none; no_claim=rollover
+    #     (covered by the prepare_ohlcv_write tests).
+    merged = watcher_candles.merge_candle(
+        [1_000, 10, 12, 9, 10, 1], [1_000, 11, 11, 10, 11, 1]
+    )
+    assert merged == [1000.0, 10.0, 12.0, 9.0, 11.0, 1.0]
+
+
+@pytest.mark.asyncio
+async def test_unwatch_dropped_symbols_without_exchange_clears_candle_and_price() -> (
+    None
+):
+    # Value: protects=dropped-symbol eviction when no exchange is
+    #     attached: both the live candle and last price go, other
+    #     symbols are retained; fails_when=cleanup is gated on an
+    #     exchange or clears unrelated symbols;
+    #     why_new=no test exercised _unwatch_dropped_symbols at all;
+    #     seam=none; no_claim=exchange unsubscribe calls.
+    watcher = Watcher()
+    watcher.exchange = None
+    watcher.runtime_state.candles["BTC/USDC"] = [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+    watcher.runtime_state.candles["ETH/USDC"] = [1_000, 3.0, 4.0, 2.5, 3.5, 8.0]
+    watcher.last_price = {"BTC/USDC": 1.5, "ETH/USDC": 3.5}
+
+    await watcher._unwatch_dropped_symbols({"BTC/USDC"})
+
+    assert "BTC/USDC" not in watcher.runtime_state.candles
+    assert "BTC/USDC" not in watcher.last_price
+    assert watcher.runtime_state.candles["ETH/USDC"] == [1_000, 3.0, 4.0, 2.5, 3.5, 8.0]
+    assert watcher.last_price["ETH/USDC"] == 3.5
+
+    # Re-adding the dropped symbol starts fresh: no stale candle is
+    # emitted as a closed payload.
+    assert (
+        watcher_candles.prepare_ohlcv_write(
+            watcher.runtime_state.candles,
+            "BTC/USDC",
+            [[1_000, 1.0, 2.0, 0.5, 1.5, 7.0]],
+        )
+        is None
+    )
+    assert watcher.runtime_state.candles["BTC/USDC"] == [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+
+
+@pytest.mark.asyncio
+async def test_unwatch_dropped_symbols_clears_state_before_exchange_unwatch() -> None:
+    # Value: protects=cleanup-before-unsubscribe order and the
+    #     unsubscribe call itself; fails_when=exchange teardown runs
+    #     before local eviction or the unwatch call is skipped;
+    #     why_new=no test exercised _unwatch_dropped_symbols at all;
+    #     seam=fake exchange recording state at unwatch time.
+    watcher = Watcher()
+    watcher.runtime_state.candles["BTC/USDC"] = [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+    watcher.last_price = {"BTC/USDC": 1.5}
+    seen_at_unwatch: list[tuple[bool, bool]] = []
+
+    class FakeExchange:
+        async def un_watch_ohlcv(self, symbol: str, timeframe: str) -> None:
+            assert symbol == "BTC/USDC"
+            seen_at_unwatch.append(
+                (
+                    "BTC/USDC" not in watcher.runtime_state.candles,
+                    "BTC/USDC" not in watcher.last_price,
+                )
+            )
+
+    watcher.exchange = FakeExchange()
+
+    await watcher._unwatch_dropped_symbols({"BTC/USDC"})
+
+    assert seen_at_unwatch == [(True, True)]
+
+
+@pytest.mark.asyncio
+async def test_process_events_dispatches_dca_before_candle_and_enqueues_closed_only() -> (
+    None
+):
+    # Value: protects=process_events order (heartbeat + DCA dispatch
+    #     before candle preparation) and that only a returned closed
+    #     payload reaches the OHLCV queue; fails_when=candle
+    #     preparation runs before DCA dispatch or seeding/merge
+    #     events are enqueued; seam=instance-level DCA dispatch
+    #     recorder capturing the live candle at dispatch time.
+    watcher = Watcher()
+    dispatched: list[tuple[str, list | None]] = []
+
+    def fake_queue_dca_payload(payload: dict) -> None:
+        dispatched.append(
+            (
+                payload["ticker"]["symbol"],
+                watcher.runtime_state.get_live_candle(payload["ticker"]["symbol"]),
+            )
+        )
+
+    watcher._queue_dca_payload = fake_queue_dca_payload
+    await watcher.event_queue.put(
+        {
+            "symbol": "BTC/USDC",
+            "price": 10.0,
+            "ohlcv": [[1_000, 10.0, 10.0, 10.0, 10.0, 1.0]],
+        }
+    )
+    await watcher.event_queue.put(
+        {
+            "symbol": "BTC/USDC",
+            "price": 11.0,
+            "ohlcv": [[1_000, 11.0, 12.0, 9.0, 11.0, 0.5]],
+        }
+    )
+    await watcher.event_queue.put(
+        {
+            "symbol": "BTC/USDC",
+            "price": 12.0,
+            "ohlcv": [[2_000, 11.0, 13.0, 10.0, 12.0, 2.0]],
+        }
+    )
+
+    consumer = asyncio.create_task(watcher.process_events())
+    try:
+        for _ in range(200):
+            if watcher.ohlcv_queue.qsize() == 1 and len(dispatched) == 3:
+                break
+            await asyncio.sleep(0.01)
+        assert len(dispatched) == 3
+        assert watcher.ohlcv_queue.qsize() == 1
+        payload = await watcher.ohlcv_queue.get()
+        assert payload == {
+            "timestamp": 1000.0,
+            "symbol": "BTC/USDC",
+            "open": 10.0,
+            "high": 12.0,
+            "low": 9.0,
+            "close": 11.0,
+            "volume": 1.5,
+        }
+        # First dispatch: no live candle yet; second dispatch: still
+        # the seeded row, because candle preparation for the second
+        # event runs only after its DCA dispatch; third: merged row.
+        assert dispatched[0][1] is None
+        assert dispatched[1][1] == [1_000, 10.0, 10.0, 10.0, 10.0, 1.0]
+        assert dispatched[2][1] == [1000.0, 10.0, 12.0, 9.0, 11.0, 1.5]
+    finally:
+        watcher.status = False
+        consumer.cancel()
+        await asyncio.gather(consumer, return_exceptions=True)
+
+
+def test_snapshot_and_discard_helpers_operate_on_the_candle_mapping() -> None:
+    # Value: protects=candles.snapshot_live_candle / discard helpers:
+    #     missing symbols read None, snapshots are copies, discards
+    #     are idempotent and remove only the named symbols;
+    #     fails_when=snapshot returns the stored list or discard
+    #     raises for an absent symbol; seam=none.
+    store: dict[str, list] = {"BTC/USDC": [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]}
+
+    assert watcher_candles.snapshot_live_candle(store, "ETH/USDC") is None
+    snapshot = watcher_candles.snapshot_live_candle(store, "BTC/USDC")
+    assert snapshot == [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+    assert snapshot is not store["BTC/USDC"]
+    snapshot[0] = -1
+    assert store["BTC/USDC"][0] == 1_000
+
+    watcher_candles.discard_live_candle(store, "BTC/USDC")
+    watcher_candles.discard_live_candle(store, "BTC/USDC")
+    assert store == {}
+
+    store["BTC/USDC"] = [1_000, 1.0, 2.0, 0.5, 1.5, 7.0]
+    store["ETH/USDC"] = [1_000, 3.0, 4.0, 2.5, 3.5, 8.0]
+    watcher_candles.discard_live_candles(store, ["BTC/USDC", "SOL/USDC"])
+    assert store == {"ETH/USDC": [1_000, 3.0, 4.0, 2.5, 3.5, 8.0]}
 
 
 def test_get_live_candle_snapshot_returns_a_copy() -> None:

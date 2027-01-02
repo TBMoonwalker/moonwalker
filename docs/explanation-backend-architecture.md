@@ -265,8 +265,13 @@ This is where the weight is, and it is split fourteen ways:
   packaged by backend refactor Phase 5f: `engine` (`Watcher` lifecycle,
   stream recovery, event consumption and accumulation notifications),
   `queue` (latest DCA payload per symbol, bounded queues and overflow
-  cleanup), `runtime` (active runtime state, candle merging and
-  rollover), `history_warmup` (per-instance BTC pulse and active-trade
+  cleanup), `runtime` (active runtime state and the active-runtime
+  lookup), `candles` (live-candle merging, rollover, snapshot copying
+  and dropped-symbol eviction, extracted in Phase 6q: the helpers take
+  the `WatcherRuntimeState.candles` mapping, so state allocation stays
+  in `runtime` and `Watcher.get_live_candle_snapshot` resolves the
+  active state on every read), `history_warmup` (per-instance BTC pulse
+  and active-trade
   strategy history warmup, extracted in Phase 6n: one `HistoryWarmup`
   per `Watcher` owns the BTC deduplication key and both warmup tasks,
   while scheduling order, exchange reload and startup waits stay
@@ -290,7 +295,8 @@ This is where the weight is, and it is split fourteen ways:
   package carries a lazy public surface (`from service.orchestration
   import Watcher`); only the composition root (`backend/app.py`)
   imports it, while queue helpers, mutable runtime state, heartbeat
-  state, history warmup, target selection and queue workers stay
+  state, history warmup, target selection, queue workers and live
+  candles stay
   internal. See the
   [backend target architecture](designs/backend-target-architecture.md).
 - **`service/autopilot/`** — trading-mode decisions and AI Trust,
@@ -506,7 +512,8 @@ bringing the flat count to 30. Phase 6m added the internal
 and Phase 6n added the internal `history_warmup.py` module, making 6
 modules, and Phase 6o added the internal `symbol_targets.py` module,
 making 7 modules, and Phase 6p added the internal `workers.py`
-module, making 8 modules. Phase 5g moved the ten flat
+module, making 8 modules, and Phase 6q added the internal
+`candles.py` module, making 9 modules. Phase 5g moved the ten flat
 autopilot and AI Trust modules into `service/autopilot/` (5 modules
 + the internal `trust/` subpackage with 5 modules + lazy surface),
 bringing the flat count to 20. Phase 5h moved the six flat analytics

@@ -17,6 +17,7 @@ layer see [exchange reference](reference-exchange.md). Implementation:
 [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py),
 [orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py),
 [orchestration/runtime.py](../backend/service/orchestration/runtime.py),
+[orchestration/candles.py](../backend/service/orchestration/candles.py),
 [orchestration/queue.py](../backend/service/orchestration/queue.py),
 [orchestration/workers.py](../backend/service/orchestration/workers.py),
 [orchestration/tasks.py](../backend/service/orchestration/tasks.py),
@@ -127,6 +128,14 @@ candles only; charts get the still-forming candle from the in-memory snapshot
 (`get_live_candle_snapshot`) for unbounded requests. This is why a chart can
 show a candle that is not in the `tickers` table yet — it is the live candle,
 not missing data.
+
+The live-candle operations live in `orchestration/candles.py` (Phase 6q):
+`prepare_ohlcv_write` and `merge_candle` operate on the
+`WatcherRuntimeState.candles` mapping directly, snapshot reads return an
+independent copy, and dropped symbols are evicted before their last price is
+cleared, so a re-added symbol starts fresh. State allocation and the
+active-runtime lookup stay in `runtime`; `Watcher.get_live_candle_snapshot`
+resolves the active state on every read through that lookup.
 
 Both live-candle readers — chart data (`marketdata/data.py`) and replay
 archives (`analytics/replay.py`) — go through the market-data snapshot seam in
@@ -252,7 +261,8 @@ siblings directly and tests use deep paths.
 | History warmup (BTC pulse, active-trade strategy) | [orchestration/history_warmup.py](../backend/service/orchestration/history_warmup.py) |
 | Heartbeat state, stall detection | [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py) |
 | Watch targets (mandatory symbols, composition, refresh) | [orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py) |
-| Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
+| Runtime state, active-runtime lookup | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
+| Live-candle merging, rollover, snapshots, eviction | [orchestration/candles.py](../backend/service/orchestration/candles.py) |
 | Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
 | DCA dispatch, OHLCV batch writing | [orchestration/workers.py](../backend/service/orchestration/workers.py) |
 | Worker/symbol task sync | [orchestration/tasks.py](../backend/service/orchestration/tasks.py) |

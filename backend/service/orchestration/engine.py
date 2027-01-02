@@ -14,12 +14,16 @@ from service.config import (
 )
 from service.dca import Dca
 from service.ledger import Trades
+from service.orchestration.candles import (
+    discard_live_candles,
+    prepare_ohlcv_write,
+    snapshot_live_candle,
+)
 from service.orchestration.history_warmup import HistoryWarmup
 from service.orchestration.queue import queue_bounded_payload, queue_dca_payload
 from service.orchestration.runtime import (
     WatcherRuntimeState,
     get_active_runtime_state,
-    prepare_ohlcv_write,
     set_active_runtime_state,
 )
 from service.orchestration.stream_health import StreamHealth
@@ -84,7 +88,7 @@ class Watcher:
         the active state (for example by constructing a new watcher)
         takes effect without rebinding the market-data reader.
         """
-        return get_active_runtime_state().get_live_candle(symbol)
+        return snapshot_live_candle(get_active_runtime_state().candles, symbol)
 
     @property
     def runtime_state(self) -> WatcherRuntimeState:
@@ -512,8 +516,8 @@ class Watcher:
         """
         if not dropped_symbols:
             return
+        discard_live_candles(self.runtime_state.candles, dropped_symbols)
         for symbol in dropped_symbols:
-            self.runtime_state.candles.pop(symbol, None)
             self.last_price.pop(symbol, None)
         exchange = self.exchange
         if exchange is None:
@@ -774,7 +778,7 @@ class Watcher:
                     "ticker": {"symbol": symbol, "price": price},
                 }
                 self._queue_dca_payload(ticker_price)
-                payload = self.__prepare_ohlcv_write(symbol, ohlcv)
+                payload = prepare_ohlcv_write(self.runtime_state.candles, symbol, ohlcv)
                 if payload:
                     self._queue_put(self.ohlcv_queue, payload, "ohlcv")
             except asyncio.CancelledError:
@@ -802,9 +806,6 @@ class Watcher:
             worker_tasks=self._worker_tasks,
             logger=logging,
         )
-
-    def __prepare_ohlcv_write(self, symbol: str, ticker) -> dict | None:
-        return prepare_ohlcv_write(self.runtime_state.candles, symbol, ticker)
 
     # ------------------------------------------------------------------- #
     #                              Shutdown                               #

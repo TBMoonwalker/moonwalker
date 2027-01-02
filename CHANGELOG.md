@@ -39,6 +39,12 @@ All notable changes to Moonwalker are documented in this file.
 
 ### Changed
 
+- **Watcher live candles now live in their own module.** The live-candle
+  merging, rollover, snapshot copying and dropped-symbol eviction that
+  feed the OHLCV queue now live in `service/orchestration/candles.py`.
+  Which candles close and reach the queue, the order of heartbeat and
+  DCA dispatch before candle preparation, and the behavior for dropped
+  and re-added symbols are unchanged.
 - **Watcher queue workers now live in their own module.** The DCA
   dispatch and OHLCV batch writing that consume the watcher's queues
   now live in `service/orchestration/workers.py`. The prices, config
