@@ -17,6 +17,7 @@ layer see [exchange reference](reference-exchange.md). Implementation:
 [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py),
 [orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py),
 [orchestration/runtime.py](../backend/service/orchestration/runtime.py),
+[orchestration/candles.py](../backend/service/orchestration/candles.py),
 [orchestration/queue.py](../backend/service/orchestration/queue.py),
 [orchestration/workers.py](../backend/service/orchestration/workers.py),
 [orchestration/tasks.py](../backend/service/orchestration/tasks.py),
@@ -260,7 +261,8 @@ siblings directly and tests use deep paths.
 | History warmup (BTC pulse, active-trade strategy) | [orchestration/history_warmup.py](../backend/service/orchestration/history_warmup.py) |
 | Heartbeat state, stall detection | [orchestration/stream_health.py](../backend/service/orchestration/stream_health.py) |
 | Watch targets (mandatory symbols, composition, refresh) | [orchestration/symbol_targets.py](../backend/service/orchestration/symbol_targets.py) |
-| Runtime state, candle merge | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
+| Runtime state, active-runtime lookup | [orchestration/runtime.py](../backend/service/orchestration/runtime.py) |
+| Live-candle merging, rollover, snapshots, eviction | [orchestration/candles.py](../backend/service/orchestration/candles.py) |
 | Queue helpers | [orchestration/queue.py](../backend/service/orchestration/queue.py) |
 | DCA dispatch, OHLCV batch writing | [orchestration/workers.py](../backend/service/orchestration/workers.py) |
 | Worker/symbol task sync | [orchestration/tasks.py](../backend/service/orchestration/tasks.py) |
